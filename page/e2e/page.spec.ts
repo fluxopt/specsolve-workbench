@@ -157,6 +157,18 @@ test('a chart goes on a new board, which is a file that the review shows', async
   await expect(written, 'the board follows the cases that are ticked, rather than naming two').not.toContainText('carbon_cap')
 })
 
+test('a new board can be made beside more than the window has room for', async ({ page }) => {
+  await page.route('**/api/project', async (route) => {
+    const project = await (await route.fetch()).json()
+    const more = Object.fromEntries(Array.from({ length: 40 }, (_, at) => [`more-${at}`, `Board ${at}`]))
+    await route.fulfill({ json: { ...project, dashboards: { ...project.dashboards, ...more } } })
+  })
+  await page.goto('/#/explore?show=emissions&mark=line&x=year&color=scenario&case=base&case=carbon_cap')
+  await page.getByRole('button', { name: 'Add to board' }).click()
+  await page.getByRole('button', { name: 'Create' }).click({ trial: true })
+  await expect(page.getByLabel('Title of a new board')).toBeInViewport()
+})
+
 test('a board that somebody else has written meanwhile is not overwritten', async ({ page, request }) => {
   const tile = { title: 'CO2', show: 'emissions', mark: 'line', x: 'year', color: 'scenario' }
   const board = { digest: null, title: 'Shared', filters: { scenario: 'many' }, tiles: [{ tile }, { tile: { ...tile, title: 'Again' } }] }
