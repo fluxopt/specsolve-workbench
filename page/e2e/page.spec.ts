@@ -141,6 +141,7 @@ test('a menu longer than the screen scrolls beside its button, and its last fiel
   await page.getByRole('button', { name: 'Create' }).click({ trial: true })
   await page.getByRole('button', { name: 'Board 59', exact: true }).scrollIntoViewIfNeeded()
   await expect(page.getByRole('button', { name: 'Board 59', exact: true })).toBeInViewport()
+  await page.unrouteAll({ behavior: 'ignoreErrors' })
 })
 
 test('a chart goes on a new board, which is a file that the review shows', async ({ page }) => {
