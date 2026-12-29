@@ -291,7 +291,9 @@ def test_a_board_is_drawn_again_only_once_its_files_or_the_runs_change(fresh, mo
     settled(client, client.post('/api/jobs', json={'scenario': 'base'}).json()['id'])
     (first, times), again = cost(), cost()
     assert (len(first), times, again) == (1, 1, (first, 0)), 'the second visit has the same rows, and draws nothing'
-    assert cost('?scenario=base') == (first, 1), 'another selection is another drawing'
+    rows, times = cost('?scenario=base')
+    assert times == 1, 'another selection is another drawing'
+    assert rows == [pytest.approx(first[0])], 'of the same numbers, though DuckDB may add them up in another order'
     settled(client, client.post('/api/jobs', json={'scenario': 'no_new_gas'}).json()['id'])
     assert (len(cost()[0]), cost()[1]) == (2, 0), 'the new run is on the board at once'
     view = root / 'views' / 'headline.sql'
