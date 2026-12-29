@@ -7,7 +7,7 @@ is a rate, and what an equation hands on from one step to the next is a stock.
 
 from __future__ import annotations
 
-from collections.abc import Iterator, Mapping
+from collections.abc import Iterable, Iterator, Mapping
 from dataclasses import dataclass, fields, is_dataclass
 from functools import lru_cache
 from typing import Any, Literal
@@ -16,8 +16,6 @@ import mathspec
 import yaml
 from mathspec import program
 from mathspec.spec import Spec
-
-from workbench.project import PARSING
 
 
 @dataclass(frozen=True)
@@ -39,6 +37,7 @@ class Nature:
         uses: The parameters that the maths of an entry names.
         filled: What the model takes where the data of a parameter has no row.
         sparse: The entries that may have no row at a coordinate.
+        aliases: The dimensions that take the labels of another, each with that other.
     """
 
     rates: Mapping[str, str]
@@ -47,6 +46,7 @@ class Nature:
     uses: Mapping[str, frozenset[str]]
     filled: Mapping[str, float]
     sparse: frozenset[str]
+    aliases: Mapping[str, str]
 
     def usual(self, table: str, dim: str, handed: Mapping[str, str] | None = None) -> Usual | None:
         """How *table* is put together over *dim*, or ``None`` where the maths does not say.
@@ -84,8 +84,7 @@ def _carried(sweep: Mapping[str, Any] | None) -> Mapping[str, str]:
 @lru_cache(maxsize=64)
 def written(text: str) -> Nature:
     """The nature of the spec that *text* is, as an archive keeps one beside its answer."""
-    with PARSING:
-        return of(mathspec.to_spec(yaml.safe_load(text)))
+    return of(mathspec.to_spec(yaml.safe_load(text)))
 
 
 def of(spec: Spec) -> Nature:
@@ -109,7 +108,11 @@ def of(spec: Spec) -> Nature:
         if along:
             stocks[table] = along
 
-    numbers = {name: one.missing for name, one in spec.parameters.items() if type(one.missing) in (int, float)}
+    numbers = {
+        name: one.missing
+        for name, one in spec.parameters.items()
+        if type(one.missing) in (int, float) and not _picked(spec, one.dims)
+    }
     return Nature(
         rates=rates,
         stocks={table: frozenset(along) for table, along in stocks.items()},
@@ -117,17 +120,25 @@ def of(spec: Spec) -> Nature:
         uses={table: _named(found) for table, found in {**sides, **bodies}.items()},
         filled={f'source.{name}': float(missing) for name, missing in numbers.items()},
         sparse=frozenset(_sparse(spec)),
+        aliases={name: one.alias for name, one in spec.dimensions.items() if one.alias},
     )
 
 
 def _sparse(spec: Spec) -> Iterator[str]:
     built = spec.program
     for name, one in spec.parameters.items():
-        if one.missing == 'absent':
+        if one.missing == 'absent' or _picked(spec, one.dims):
             yield f'source.{name}'
     for schema, group in (('primal', built.variables), ('dual', built.constraints)):
-        yield from (f'{schema}.{name}' for name, one in group.items() if one.where is not None)
+        yield from (
+            f'{schema}.{name}' for name, one in group.items() if one.where is not None or _picked(spec, one.dims)
+        )
     yield from (f'expression.{name}' for name in built.expressions)
+
+
+def _picked(spec: Spec, dims: Iterable[str]) -> bool:
+    """Whether one of *dims* has members, and lists some of their combinations only."""
+    return any(spec.program.dimensions[dim].over for dim in dims)
 
 
 def _nodes(node: Any) -> Iterator[Any]:

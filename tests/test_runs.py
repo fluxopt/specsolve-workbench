@@ -80,7 +80,7 @@ def test_a_sweep_that_stops_is_a_run_and_the_others_stay_readable(pathway, tmp_p
         pytest.param("select unit, cost as value from raw.units where unit = 'gas'", "parameter 'cost' has no row at unit=coal", id='a missing row'),
         pytest.param("select unit, if(unit = 'gas', 1.0, null) as value from raw.units", "parameter 'cost'", id='an empty value'),
         pytest.param('select unit, cost as value from raw.units union all select unit, 1 from raw.units', "'cost' has more than one row", id='a repeated row'),
-        pytest.param("select unit || '1' as unit, cost as value from raw.units", "'cost' has label\\(s\\) in dimension 'unit' that are not labels of it", id='an unknown label'),
+        pytest.param("select unit || '1' as unit, cost as value from raw.units", "'cost' has value\\(s\\) in 'unit' that are not 'unit' labels: 'coal1'", id='an unknown label'),
         pytest.param('select unit, site::double as value from raw.units', 'bindings/cost.sql: Conversion Error', id='a query that fails on its rows'),
     ],
 )  # fmt: skip

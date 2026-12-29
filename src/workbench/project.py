@@ -14,7 +14,6 @@ Everything here is a text file or a table, so the folder is what a team versions
 
 from __future__ import annotations
 
-import threading
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from datetime import date
@@ -38,10 +37,6 @@ from pydantic import (
     ValidationError,
     model_validator,
 )
-
-#: Held while mathspec parses. Its parser settles how it calls each of its own functions the first time it
-#: does, and two threads that get there at once each spoil it for the other.
-PARSING = threading.Lock()
 
 type Value = StrictBool | StrictInt | StrictFloat | StrictStr
 #: A label of a dimension. YAML reads one such as 2030-06-01 as a date, and here it is the text again.
@@ -71,8 +66,7 @@ def parsed(named: str, read: Callable[[], Spec]) -> Spec:
         ProjectError: What it refuses, as a problem of *named*.
     """
     try:
-        with PARSING:
-            return read()
+        return read()
     except yaml.YAMLError as error:
         raise ProjectError(f'{named}: this is not YAML: {error}') from error
     except (MathSpecError, FileNotFoundError) as error:

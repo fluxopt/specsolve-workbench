@@ -36,7 +36,7 @@ def test_what_a_sweep_goes_along_has_a_unit_too(pathway, capsys):
     )
 
 
-def test_a_single_solve_with_dates_and_a_relation_has_no_problem(dispatch, capsys):
+def test_a_single_solve_with_dates_and_a_mapping_has_no_problem(dispatch, capsys):
     assert checked(dispatch({'views/out.sql': 'select time, unit, value from p'}), capsys) == []
 
 

@@ -8,7 +8,7 @@ from workbench import Project, run
 
 PATHWAY = Path(__file__).parents[1] / 'projects' / 'pathway'
 
-#: A project that is one solve rather than a sweep, over the types pathway has none of: a datetime, a relation, parquet.
+#: A project that is one solve rather than a sweep, over the types pathway has none of: a datetime, a mapping, parquet.
 DISPATCH = {
     'project.yaml': 'levers: {demand: {default: 1.0}}',
     'model.yaml': """
@@ -16,8 +16,8 @@ DISPATCH = {
           time: {dtype: datetime, ordered: true}
           unit: {dtype: str}
           site: {dtype: str}
-        relations:
-          located: {key: unit, values: site}
+        mappings:
+          unit: {located: {dim: site}}
         parameters:
           cost: {dims: [unit]}
           size: {dims: [unit], dtype: int}
@@ -33,7 +33,7 @@ DISPATCH = {
     'bindings/time.sql': 'select time from raw.demand order by time',
     'bindings/unit.sql': 'select unit from raw.units order by unit',
     'bindings/site.sql': 'select distinct site from raw.units order by site',
-    'bindings/located.sql': 'select unit, site from raw.units',
+    'bindings/unit.located.sql': 'select unit, site as located from raw.units',
     'bindings/cost.sql': 'select unit, cost as value from raw.units',
     'bindings/size.sql': 'select unit, size as value from raw.units',
     'bindings/load.sql': 'select time, mw * $demand as value from raw.demand',

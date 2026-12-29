@@ -92,7 +92,7 @@ def archived(runs: Path, table: str) -> tuple[list[str], Rows]:
     folder = 'sources' if schema == 'source' else f'answer/{schema}'
     found: Rows = {}
     for case in CASES:
-        frame = pl.read_parquet(runs / find(runs, case).run / folder / f'{name}.parquet').drop('specsolve_run')
+        frame = pl.read_parquet(runs / find(runs, case).run / folder / f'{name}.parquet')
         dims = [dim for dim in frame.columns if dim != 'value']
         found |= {(case, *(row[dim] for dim in dims)): row['value'] for row in frame.to_dicts()}
     if table == 'source.avail':
@@ -287,7 +287,7 @@ def test_a_typical_day_counts_as_often_as_it_stands_for(solved):
     project, runs = solved
     at = {'scenario': 'base'}
     p = drawn(solved, show='p', mark='bar', x='year', color='generator', at=at, over={'day': 'sum', 'hour': 'sum'})
-    cost = pl.read_parquet(runs / find(runs, 'base').run / 'sources' / 'cost.parquet').drop('specsolve_run')
+    cost = pl.read_parquet(runs / find(runs, 'base').run / 'sources' / 'cost.parquet')
     opex = drawn(solved, show='opex', mark='bar', x='year', color='generator', at=at)['rows']
     paid = p['rows'].join(cost, on=['year', 'generator'], suffix='_cost').sort('year', 'generator')
     want = opex.sort('year', 'generator')['value'].to_list()

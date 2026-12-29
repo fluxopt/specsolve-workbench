@@ -61,7 +61,7 @@ def _weights(project: Project, spec: Spec) -> list[str]:
             f"the spec has no dimension '{dim}'" if dim not in spec.dimensions
             else f"the spec has no parameter '{by}'" if one is None
             else f"'{by}' has the dimensions {', '.join(one.dims) or 'none'}, and has to have {dim} alone"
-            if one.dims != [dim]
+            if [*one.dims] != [dim]
             else f"'{by}' is {one.dtype}, and has to be a number" if one.dtype not in ('int', 'float')
             else f"'{by}' may leave a {dim} out, and each has to count for something" if one.missing == 'absent'
             else None

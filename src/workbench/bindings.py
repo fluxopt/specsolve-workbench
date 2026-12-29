@@ -38,13 +38,26 @@ READERS = {
 TYPES = {'float': pl.Float64, 'int': pl.Int64, 'str': pl.String, 'bool': pl.Boolean, 'datetime': pl.Datetime('us')}
 
 
+def labels(spec: Spec, dims: Iterable[str]) -> dict[str, str]:
+    """The columns that a label of each of *dims* is, with their dtypes: one, or one per member where it has members."""
+    dimensions = spec.program.dimensions
+    return {one: dimensions[one].dtype for dim in dims for one in dimensions[dim].over or (dim,)}
+
+
 def columns(spec: Spec) -> dict[str, dict[str, str]]:
-    """What each source holds: a dtype per column, by the name the spec declares."""
-    dtype = {name: dimension.dtype for name, dimension in spec.dimensions.items()}
+    """What each source holds: a dtype per column, by the name the spec declares, a mapping's being ``subject.mapping``.
+
+    An alias takes the labels of its dimension, and has no source.
+    """
+    dimensions = spec.program.dimensions
     return {
-        **{name: {name: dtype[name]} for name in spec.dimensions},
-        **{name: {c: dtype[dim] for c, dim in relation.columns} for name, relation in spec.program.relations.items()},
-        **{name: {**{d: dtype[d] for d in p.dims}, 'value': p.dtype} for name, p in spec.parameters.items()},
+        **{name: labels(spec, [name]) for name, dimension in dimensions.items() if not dimension.alias},
+        **{
+            f'{subject}.{name}': labels(spec, [subject]) | {name: dimensions[mapping.dim].dtype}
+            for subject, mappings in spec.mappings.items()
+            for name, mapping in mappings.items()
+        },
+        **{name: labels(spec, p.dims) | {'value': p.dtype} for name, p in spec.parameters.items()},
     }
 
 
@@ -135,7 +148,8 @@ class Bindings:
     def _python(self, name: str) -> pl.LazyFrame:
         data = _by_name(self.project.root / 'data', READERS)
         raw = {table: READERS[file.suffix][1](file) for table, file in data.items()}
-        return runpy.run_path(str(self.files[name]))[name](raw, dict(self.case.levers)).lazy()
+        function = runpy.run_path(str(self.files[name]))[name.replace('.', '_')]
+        return function(raw, dict(self.case.levers)).lazy()
 
 
 def files(project: Project) -> dict[str, Path]:

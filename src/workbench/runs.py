@@ -26,13 +26,14 @@ from typing import Any
 
 import mathspec
 import polars as pl
+import polars.selectors as cs
 import specsolve as sps
 from mathspec.spec import Spec
 from specsolve.errors import SpecsolveError
 
 from workbench import bindings
 from workbench.memory import ASKING, Memory
-from workbench.project import PARSING, Case, Project, ProjectError, Settings, Solver, Value
+from workbench.project import Case, Project, ProjectError, Settings, Solver, Value
 
 #: The run that answers a scenario, by the files that ask it.
 _NAMES = Memory(500)
@@ -232,8 +233,7 @@ def compare(runs: Path, one: str, other: str) -> dict[str, Any]:
     a, b = find(runs, one), find(runs, other)
     asked = [found.asked.get(named) or last(found) for found, named in ((a, one), (b, other))]
     levers = {name: tuple(one_.levers.get(name) for one_ in asked) for name in asked[0].levers | asked[1].levers}
-    with PARSING:
-        specs = [mathspec.to_spec(runs / found.run / 'spec.yaml') for found in (a, b)]
+    specs = [mathspec.to_spec(runs / found.run / 'spec.yaml') for found in (a, b)]
     texts = [spec.to_yaml(canonical=True).splitlines() for spec in specs]
     moved = [name for name in sorted(a.sources | b.sources) if a.sources.get(name) != b.sources.get(name)]
     return {
@@ -252,7 +252,7 @@ def _moved(runs: Path, a: Run, b: Run, name: str) -> pl.DataFrame | None:
     files = [runs / found.run / 'sources' / f'{name}.parquet' for found in (a, b)]
     if not all(file.is_file() for file in files):
         return None
-    tables = [pl.read_parquet(file).drop('specsolve_run', strict=False) for file in files]
+    tables = [pl.read_parquet(file).unnest(cs.struct()) for file in files]
     if 'value' not in tables[0].columns:
         return pl.concat([tables[0].join(tables[1], on=tables[0].columns, how='anti'),
                           tables[1].join(tables[0], on=tables[0].columns, how='anti')])  # fmt: skip
@@ -270,8 +270,7 @@ def _side_by_side(a: pl.DataFrame, b: pl.DataFrame, values: list[str]) -> pl.Dat
 
 def _record(archive: Path) -> pl.DataFrame:
     """How each solve in *archive* ended, one row per slice of a sweep."""
-    with PARSING:
-        answer = sps.scan_archive(archive)
+    answer = sps.scan_archive(archive)
     if not hasattr(answer, 'records'):
         return pl.DataFrame({'termination_condition': [answer.termination_condition], 'objective': [answer.objective]})
     return answer.records.select(answer.key_name, 'termination_condition', 'objective')
@@ -281,11 +280,10 @@ def _solve(asking: Question, settings: Settings, runs: Path) -> tuple[str, str |
     """Solve into ``runs/<name>/`` and return how it ended, and what conflicts where it is infeasible.
 
     Solved in a folder beside it and renamed once whole, so a run that was
-    interrupted leaves nothing a reader could take for an answer. The folder
-    has the run's own name, because specsolve writes that name in every table.
-    One already there has no ``<name>.json`` beside it, so it is the rest of a
-    run that stopped in between, and is replaced. The folder beside it names
-    this process, so that whoever kills the process can tell what to clear.
+    interrupted leaves nothing a reader could take for an answer. One already
+    there has no ``<name>.json`` beside it, so it is the rest of a run that
+    stopped in between, and is replaced. The folder beside it names this
+    process, so that whoever kills the process can tell what to clear.
     """
     runs.mkdir(parents=True, exist_ok=True)
     spec, sources, sweep, solver = asking.case.spec, asking.sources, settings.sweep, settings.solver

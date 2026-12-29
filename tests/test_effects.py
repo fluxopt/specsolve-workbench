@@ -83,7 +83,7 @@ def test_an_entry_is_shown_at_the_label_that_has_its_change_and_whole_without_on
 TRIFLE = {
     'model.yaml': """
         dimensions: {time: {dtype: datetime, ordered: true}, unit: {dtype: str}, site: {dtype: str}}
-        relations: {located: {key: unit, values: site}}
+        mappings: {unit: {located: {dim: site}}}
         parameters: {cost: {dims: [unit]}, size: {dims: [unit], dtype: int}, load: {dims: [time]}}
         variables: {p: {dims: [time, unit], bounds: {lower: 0, upper: size}}}
         expressions:

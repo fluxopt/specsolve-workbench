@@ -19,7 +19,7 @@ from mathspec.spec import Spec
 
 from workbench import bindings, nature, sql
 from workbench.dashboards import labelled
-from workbench.project import PARSING, Project, ProjectError
+from workbench.project import Project, ProjectError
 from workbench.warehouse import Warehouse
 
 #: What a node of the program is a use of: the schema of what it names, and the field that has the name.
@@ -104,7 +104,7 @@ def read(project: Project, runs: Path) -> dict[str, Any]:
         usual = {dim: one.usual(entry.table, dim, handed) for dim in entry.dims}
         entry.usual = {dim: how for dim, how in usual.items() if how}
         entry.unit = project.settings.unit(entry.table)
-    declared = {name: one for spec in specs.values() for name, one in spec.dimensions.items()}
+    declared = {name: one for spec in specs.values() for name, one in spec.program.dimensions.items() if not one.over}
     dimensions = [
         *([_dimension(warehouse, sliced, 'number', 'what the sweep solves one after the other', swept=True)] if sliced else []),
         *(_dimension(warehouse, name, KINDS.get(one.dtype, 'text'), one.description or '') for name, one in declared.items()),
@@ -152,22 +152,29 @@ def _entries(project: Project, spec: Spec) -> Iterator[Entry]:
         file = files.get(name)
         text = file.read_text() if file else None
         yield Entry(
-            f'source.{name}', list(one.dims), one.description or '', file=file and f'bindings/{file.name}', text=text
+            f'source.{name}',
+            [*bindings.labels(spec, one.dims)],
+            one.description or '',
+            file=file and f'bindings/{file.name}',
+            text=text,
         )
     for schema, group in (('primal', built.variables), ('expression', built.expressions), ('dual', built.constraints)):
         for name, one in group.items():
             uses = [f'{found}.{used}' for found, used in dict.fromkeys(_uses(one))]
             table = f'{schema}.{name}'
             yield Entry(
-                table, list(one.dims), one.description or '', _tex(spec, name), [use for use in uses if use != table]
+                table,
+                [*bindings.labels(spec, one.dims)],
+                one.description or '',
+                _tex(spec, name),
+                [use for use in uses if use != table],
             )
 
 
 def _tex(spec: Spec, name: str) -> str | None:
     """The line the typeset spec has for *name*; none where a variable and a constraint share it, which names two."""
     try:
-        with PARSING:
-            return mathspec.typeset_line(spec, name, 'latex', inline_expressions=False)
+        return mathspec.typeset_line(spec, name, 'latex', inline_expressions=False)
     except MathSpecError:
         return None
 

@@ -90,10 +90,8 @@ the page does not write over it. Data, bindings and patches are edited as files.
 The model is edited in [mathspec-editor](https://github.com/fluxopt/mathspec-editor),
 which colours, completes and explains what the file declares. A text that mathspec
 refuses is not written. It stays in the editor, with the refusal on its line. The
-editor follows a later mathspec than the one that solves here. A model that has
-`relations:` is therefore marked there, and is saved all the same: mathspec itself
-has the last word, and not the marks. The version of the editor is a commit in
-[`page/package.json`](page/package.json).
+editor and the solver both read mathspec 0.5.0a2. The version of the editor is a
+commit in [`page/package.json`](page/package.json).
 
 An edited file shows at once. What the server has drawn it remembers for as long
 as the project's files and the runs are as they were, so a second visit to a board
@@ -142,6 +140,11 @@ where outlook = $demand_outlook
   sweep by label it may also return the sweep's column, here `year`.
 - A dimension's query returns its labels, and needs an `order by`: the order of
   the rows is the order of the labels.
+- A mapping is bound under its subject and its own name: `bindings/unit.site.sql`
+  returns `unit` and `site`. As a polars function it is called `unit_site`.
+- A dimension with members, such as `link: {over: [from_site, to_site]}`, is one
+  column per member, in a binding, a query and a tile alike.
+- An alias has no binding: it takes the labels of its dimension.
 - A parameter's rows may come in any order. A missing row, a repeated one and a
   label the spec does not know are each refused, by name.
 
@@ -275,8 +278,8 @@ solver. Asking the same question again reads the run back, whichever scenario
 asked it. `base --set solar_cost=0.6` is the run of `cheap_solar`.
 
 ```text
-runs/a4627bad9471/         the archive, as specsolve writes it
-runs/a4627bad9471.json     a digest of each input, the bindings' text, how it ended, who asked and at which commit
+runs/afd3bce2b5e3/         the archive, as specsolve writes it
+runs/afd3bce2b5e3.json     a digest of each input, the bindings' text, how it ended, who asked and at which commit
 ```
 
 An infeasible scenario is a run too. It keeps the constraints and bounds that

@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import threading
 from collections.abc import Callable, Mapping
+from functools import cached_property
 from pathlib import Path
 
 import duckdb
@@ -32,6 +33,8 @@ SCHEMAS = {'primal': 'answer/primal', 'dual': 'answer/dual', 'expression': 'answ
 SEARCHED = ['primal', 'expression', 'source']
 #: How long a query that the page asks for may take.
 SECONDS = 30
+#: The file a row is from, by a name that no spec can give a dimension.
+FILE = sql.name('its file')
 SOLVES = {'termination_condition': pl.String, 'objective': pl.Float64, 'solved_at': pl.Datetime('us', 'UTC')}
 
 
@@ -137,8 +140,23 @@ class Warehouse:
         """What the spec that *run* was solved with says of its entries."""
         return nature.written((self.runs / run / 'spec.yaml').read_text())
 
+    @cached_property
+    def _aliases(self) -> dict[str, str]:
+        """The dimensions without a table of their own in any run, each with the one whose labels it takes."""
+        return {name: dim for one in self.known for name, dim in self.nature(one.run).aliases.items()}
+
     def _stored(self, schema: str, name: str) -> None:
-        """``<schema>.<name>`` over every run that has it: one file for a solve, one per slice for a sweep."""
+        """``<schema>.<name>`` over every run that has it, an alias being the labels of its dimension."""
+        if rows := self._rows(schema, name):
+            self._con.execute(f'create view {schema}.{sql.name(name)} as {rows}')
+        elif schema == 'source' and (dim := self._aliases.get(name)):
+            self._con.execute(
+                f'create view source.{sql.name(name)} as '
+                f'select * rename ({sql.name(dim)} as {sql.name(name)}) from ({self._rows(schema, dim)})'
+            )
+
+    def _rows(self, schema: str, name: str) -> str | None:
+        """The rows of a table over the runs, as SQL: from one file for a solve, and from one per slice for a sweep."""
         under = f'{SCHEMAS[schema]}/{name}'
         files = [
             file.as_posix()
@@ -146,11 +164,9 @@ class Warehouse:
             for file in [folder / f'{under}.parquet', *sorted((folder / under).glob('*.parquet'))]
             if file.is_file()
         ]
-        if files:
-            self._con.execute(
-                f'create view {schema}.{sql.name(name)} as '
-                f'select * exclude (specsolve_run), specsolve_run as run from {_parquet(files)}'
-            )
+        if not files:
+            return None
+        return _unpacked(self._con, f'select * exclude ({FILE}), {_run(self.runs)} as run from {_parquet(files)}')
 
 
 def check(
@@ -167,13 +183,22 @@ def check(
     """
     slices = bindings.sliced(project)
     key = next(({slices: found[slices]} for found in sources.values() if slices in found), {})
-    program, dtype = case.spec.program, {name: bindings.TYPES[d.dtype] for name, d in case.spec.dimensions.items()}
+    program = case.spec.program
     declared = {'primal': program.variables, 'dual': program.constraints, 'expression': program.expressions}
     shapes = {
-        (schema, name): key | {dim: dtype[dim] for dim in entry.dims} | {'value': pl.Float64}
+        (schema, name): key
+        | {column: bindings.TYPES[dtype] for column, dtype in bindings.labels(case.spec, entry.dims).items()}
+        | {'value': pl.Float64}
         for schema, entries in declared.items()
         for name, entry in entries.items()
     } | {('source', name): dict(found) for name, found in sources.items()}
+    shapes |= {
+        ('source', name): {
+            name if column == one.alias else column: dtype for column, dtype in sources[one.alias].items()
+        }
+        for name, one in program.dimensions.items()
+        if one.alias in sources
+    }
 
     con = _connection(project.root / 'views')
     _create(con, 'scenarios', _scenarios(project, {}))
@@ -241,11 +266,35 @@ def _solves(con: duckdb.DuckDBPyConnection, runs: Path, known: list[Run], slices
         column = sql.name(slices)
         ((_, dtype, *_),) = con.execute(f'describe select {column} from {_parquet(keys)}').fetchall()
         key = f'case slice_axis when {sql.quoted(slices)} then slice::{dtype} end as {column}, '
-    con.execute(f'create view solves as select specsolve_run as run, {key}{", ".join(SOLVES)} from {record}')
+    con.execute(f'create view solves as select {_run(runs)} as run, {key}{", ".join(SOLVES)} from {record}')
 
 
 def _parquet(files: list[str]) -> str:
-    return f'read_parquet([{", ".join(map(sql.quoted, files))}], union_by_name = true)'
+    """The rows of *files*, each with the file it is from as ``FILE``."""
+    return f'read_parquet([{", ".join(map(sql.quoted, files))}], union_by_name = true, filename = {FILE})'
+
+
+def _unpacked(con: duckdb.DuckDBPyConnection, rows: str) -> str:
+    """*rows* with one column per member in place of a label that is a struct of them, as an archive stores it.
+
+    A run whose spec had the members as dimensions of the entry has those
+    columns already, and the two are one column.
+    """
+    columns = dict(zip((found := con.sql(rows)).columns, found.dtypes, strict=True))
+    packed = {column: dtype.children for column, dtype in columns.items() if dtype.id == 'struct'}
+    if not packed:
+        return rows
+    members = {one: f'{sql.name(column)}.{sql.name(one)}' for column, some in packed.items() for one, _ in some}
+    taken = [f'{of} as {sql.name(one)}' for one, of in members.items() if one not in columns]
+    for column in (one for one in columns if one not in packed):
+        named = sql.name(column)
+        taken.append(f'coalesce({named}, {members[column]}) as {named}' if column in members else named)
+    return f'select {", ".join(taken)} from ({rows})'
+
+
+def _run(runs: Path) -> str:
+    """The run a row of :func:`_parquet` is from, which is the folder below *runs* that its file is in."""
+    return f"split_part({FILE}, '/', {len(runs.as_posix().split('/')) + 1})"
 
 
 def _latest(known: list[Run]) -> dict[str, Run]:

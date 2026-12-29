@@ -1,0 +1,142 @@
+"""An alias and a dimension with members, from the bindings to a tile."""
+
+from pathlib import Path
+
+import pytest
+from conftest import write
+
+from workbench import Project, dashboards, entries, run
+from workbench.check import check
+from workbench.project import Tile
+from workbench.runs import compare
+from workbench.warehouse import Warehouse, query
+
+#: Two sites with a unit each, and one link between them, which carries 3 of the 4 that the south needs.
+TRADE = {
+    'project.yaml': 'levers: {room: {default: 3.0}}',
+    'model.yaml': """
+        dimensions:
+          site: {dtype: str}
+          to_site: {alias: site}
+          unit: {dtype: str}
+          link: {over: [site, to_site], missing: absent}
+        mappings:
+          unit: {place: {dim: site}}
+        parameters:
+          cost: {dims: [unit]}
+          need: {dims: [site]}
+          room: {dims: [link]}
+          toll: {dims: [link], missing: 0}
+        variables:
+          p: {dims: [unit], bounds: {lower: 0}}
+          f: {dims: [link], bounds: {lower: 0, upper: room}}
+        constraints:
+          most: {dims: [link], expression: f <= room}
+          supply: {dims: [], expression: sum(p) == sum(need)}
+          sent: {dims: [], expression: sum(f) >= 1}
+        objective: {sense: minimize, expression: sum(p * cost) + sum(f) + sum(f * toll)}
+        """,
+    'data/units.csv': 'unit,site,cost\na,south,1\nb,north,5\n',
+    'data/links.csv': 'site,to_site,room\nsouth,north,1\n',
+    'bindings/site.sql': 'select distinct site from raw.units order by site desc',
+    'bindings/unit.sql': 'select unit from raw.units order by unit',
+    'bindings/unit.place.py': "def unit_place(raw, levers): return raw['units'].select('unit', place='site')",
+    'bindings/link.sql': 'select site, to_site from raw.links order by all',
+    'bindings/cost.sql': 'select unit, cost as value from raw.units',
+    'bindings/need.sql': 'select site, 4 as value from raw.units',
+    'bindings/room.sql': 'select site, to_site, room * $room as value from raw.links',
+    'bindings/toll.sql': 'select site, to_site, 1 as value from raw.links where false',
+    'views/sent.sql': 'select f.site, t.to_site, value from f join source.to_site t using (run, to_site)',
+    'scenarios/base.yaml': '',
+    'scenarios/wide.yaml': 'levers: {room: 5}',
+    'dashboards/out.yaml': """
+        title: out
+        tiles:
+        - {title: flow, show: f, mark: bar, x: site, color: to_site, at: {scenario: base}}
+        """,
+}
+
+
+@pytest.fixture(scope='module')
+def trade(tmp_path_factory: pytest.TempPathFactory) -> tuple[Project, Path]:
+    root = tmp_path_factory.mktemp('trade')
+    project = write(root, TRADE)
+    for scenario in project.scenarios:
+        run(project, scenario, runs=root / 'runs')
+    return project, root / 'runs'
+
+
+def test_a_project_with_members_and_an_alias_has_no_problem(trade):
+    assert check(trade[0]) == {}
+
+
+def test_a_label_with_members_is_a_column_per_member(trade):
+    project, runs = trade
+    for table in ('primal.f', 'dual.most', 'source.room'):
+        found = query(project, f'select * exclude (run) from {table}', runs=runs)
+        assert found.columns == ['site', 'to_site', 'value'], f'{table}: the members in place of the label'
+        assert set(found.select('site', 'to_site').rows()) == {('south', 'north')}
+
+
+def test_an_alias_has_the_labels_of_its_dimension_in_their_order(trade):
+    project, runs = trade
+    found = query(project, 'select distinct to_site from source.to_site', runs=runs)
+    assert sorted(found['to_site']) == ['north', 'south']
+    dims = {one['name']: one['labels'] for one in entries.read(project, runs)['dimensions']}
+    assert dims == {'site': ['south', 'north'], 'to_site': ['south', 'north'], 'unit': ['a', 'b']}, (
+        'an alias is in the order of its dimension, and link is no column to choose'
+    )
+
+
+def test_an_entry_names_the_members_as_its_dimensions(trade):
+    found = {one.table: one.dims for one in entries.read(*trade)['entries']}
+    assert (found['primal.f'], found['source.room'], found['dual.most']) == (['site', 'to_site'],) * 3
+
+
+def test_a_tile_is_drawn_along_a_member(trade):
+    drawn = dashboards.draw(Warehouse(*trade), trade[0].dashboards['out'].tiles[0])
+    assert drawn['rows'].select('site', 'to_site').rows() == [('south', 'north')]
+    assert drawn['labels']['to_site'] == ['south', 'north'], 'the colours are given in the order of the dimension'
+
+
+@pytest.mark.parametrize(
+    ('show', 'values'),
+    [
+        pytest.param('room', [3.0, 5.0], id='a parameter with a row per link'),
+        pytest.param('f', [1.0, 1.0], id='a variable'),
+        pytest.param('toll', [], id='a parameter without a row, where 0 stands for a link and for nothing else'),
+    ],
+)
+def test_a_combination_that_is_no_label_counts_for_nothing(trade, show: str, values: list[float]):
+    over = {'site': 'mean', 'to_site': 'mean'}
+    drawn = dashboards.draw(Warehouse(*trade), Tile(title='t', show=show, mark='bar', x='scenario', over=over))
+    assert drawn['rows'].sort('scenario')['value'].to_list() == values
+    (said,) = drawn['mind']
+    assert said.startswith(f'{show} has no row at some labels')
+
+
+def test_a_run_from_before_the_members_were_one_dimension_is_read_beside_the_others(tmp_path: Path):
+    runs = tmp_path / 'runs'
+    before = TRADE['model.yaml'].replace('dims: [link]', 'dims: [site, to_site], missing: absent')
+    before = before.replace('missing: absent, missing: 0', 'missing: 0')
+    before = before.replace('f: {dims: [site, to_site], missing: absent,', 'f: {dims: [site, to_site], where: room,')
+    before = before.replace(
+        'most: {dims: [site, to_site], missing: absent,', 'most: {dims: [site, to_site], where: room,'
+    )
+    run(write(tmp_path, TRADE | {'model.yaml': before}), 'base', runs=runs)
+    project = write(tmp_path, TRADE)
+    run(project, 'wide', runs=runs)
+    found = query(
+        project, 'select scenario, site, to_site from primal.f join scenarios using (run) order by all', runs=runs
+    )
+    assert found.rows() == [('base', 'south', 'north'), ('wide', 'south', 'north')]
+
+
+def test_two_runs_are_compared_by_the_members(trade):
+    moved = compare(trade[1], 'base', 'wide')['sources']['room']
+    assert moved.rows(named=True) == [{'site': 'south', 'to_site': 'north', 'value': 3.0, 'value_other': 5.0}]
+
+
+def test_a_mapping_that_is_not_bound_is_named_by_its_file(tmp_path: Path):
+    project = write(tmp_path, TRADE | {'bindings/unit.place.py': None})
+    assert [*check(project)] == ["bindings/unit.place.sql does not exist, and model.yaml declares 'unit.place'"]

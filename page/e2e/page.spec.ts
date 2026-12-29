@@ -85,7 +85,7 @@ test('a tooltip names each case once', async ({ page }) => {
   const box = (await plot.boundingBox())!
   await page.mouse.move(box.x + box.width * 0.66, box.y + box.height / 2)
   const tooltip = page.getByRole('status', { name: /^year 2040/ })
-  await expect(tooltip, 'two cases, though their lines run on top of each other').toHaveAccessibleName(/^year 2040\s+carbon_cap: [\d,]+ t\s+base: [\d,]+ t$/)
+  await expect(tooltip, 'two cases, though their lines run on top of each other').toHaveAccessibleName(/^year 2040\s+(base: [\d,]+ t\s+carbon_cap|carbon_cap: [\d,]+ t\s+base): [\d,]+ t$/)
 })
 
 test('levers are tried, compared, and kept as a scenario', async ({ page }) => {

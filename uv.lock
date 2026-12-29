@@ -230,17 +230,26 @@ wheels = [
 ]
 
 [[package]]
+name = "lark"
+version = "1.3.1"
+source = { registry = "https://pypi.org/simple" }
+sdist = { url = "https://files.pythonhosted.org/packages/da/34/28fff3ab31ccff1fd4f6c7c7b0ceb2b6968d8ea4950663eadcb5720591a0/lark-1.3.1.tar.gz", hash = "sha256:b426a7a6d6d53189d318f2b6236ab5d6429eaf09259f1ca33eb716eed10d2905", size = 382732, upload-time = "2025-10-27T18:25:56.653Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/82/3d/14ce75ef66813643812f3093ab17e46d3a206942ce7376d31ec2d36229e7/lark-1.3.1-py3-none-any.whl", hash = "sha256:c629b661023a014c37da873b4ff58a817398d12635d3bbb2c5a03be7fe5d1e12", size = 113151, upload-time = "2025-10-27T18:25:54.882Z" },
+]
+
+[[package]]
 name = "mathspec"
-version = "0.4.0"
+version = "0.5.0a2"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
+    { name = "lark" },
     { name = "pydantic" },
-    { name = "pyparsing" },
     { name = "pyyaml" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/35/bb/1e366dafeb11858332d0e47e11b57aa6e61bc2b2f0be46a017dba6f4421a/mathspec-0.4.0.tar.gz", hash = "sha256:183822f956dcd3a0eb1aefba5bbdee2715ba5f5e9230fab301d9636fe26bc972", size = 180003, upload-time = "2026-10-22T11:52:28.679Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/f8/fd/609cd61c653785fd8d4e1aaed61123790a09c530a104b240bc382b8c7100/mathspec-0.5.0a2.tar.gz", hash = "sha256:5236212d9245bf2efbd7e6424fe7b47843ea095e1c5ac0d7c9a7b524ccfc70d0", size = 230189, upload-time = "2026-12-18T18:04:25.685Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/80/b6/8b3c314d6124bf4b81289eb469fcb9e78c6e785374daf0c45686aa626924/mathspec-0.4.0-py3-none-any.whl", hash = "sha256:17f6c64ab0023b8d3f28e60438fea1e288c712a4e91055c8c9babad2f9f4edc8", size = 187812, upload-time = "2026-10-22T11:52:27.296Z" },
+    { url = "https://files.pythonhosted.org/packages/c0/03/53d08902e7cd2d6b88041f55f201fe86d19d24fb4b10e324ce219afe72b0/mathspec-0.5.0a2-py3-none-any.whl", hash = "sha256:427f481855c235b497595865053197a56ece74568eb825c20a8539d5cb9d1b38", size = 240067, upload-time = "2026-12-18T18:04:24.258Z" },
 ]
 
 [[package]]
@@ -566,15 +575,6 @@ wheels = [
 ]
 
 [[package]]
-name = "pyparsing"
-version = "3.3.4"
-source = { registry = "https://pypi.org/simple" }
-sdist = { url = "https://files.pythonhosted.org/packages/c7/e0/19c8f1e51bdf2c0d288cf7a626aaec489fe1f523510b9a2844bbbc36b74e/pyparsing-3.3.4.tar.gz", hash = "sha256:dc235457bb2f8ec8dd7c902195634c4287a65c7a8cd616570a530538299fc260", size = 1058047, upload-time = "2026-12-16T03:21:24.356Z" }
-wheels = [
-    { url = "https://files.pythonhosted.org/packages/ec/8b/ce4d6756098c77d74e9a6d7c9c3f705d72c66f9e05f4af7a0305c6a2dbb3/pyparsing-3.3.4-py3-none-any.whl", hash = "sha256:908d480b884e4c8418067f47abf4c4a90ac920b2b4e9436d6ca18080337b2dac", size = 124815, upload-time = "2026-12-16T03:21:23.247Z" },
-]
-
-[[package]]
 name = "pytest"
 version = "9.2.0"
 source = { registry = "https://pypi.org/simple" }
@@ -704,17 +704,13 @@ wheels = [
 
 [[package]]
 name = "specsolve"
-version = "0.13.0"
-source = { registry = "https://pypi.org/simple" }
+version = "0.13.1.dev144+g2f17ea103"
+source = { git = "https://github.com/fluxopt/specsolve?rev=2f17ea10398c897ba6388dedf716fe5322ab9053#2f17ea10398c897ba6388dedf716fe5322ab9053" }
 dependencies = [
     { name = "highspy" },
     { name = "mathspec" },
     { name = "numpy" },
     { name = "polars" },
-]
-sdist = { url = "https://files.pythonhosted.org/packages/b5/5b/f007f8770e569a7dbce37ef23e048a3d01b72d04d93d69266793e2822ff0/specsolve-0.13.0.tar.gz", hash = "sha256:c980125a9c7524b592bcd79c8d7a84710989c7a581f65a47b1f7a4bb339bbbe1", size = 191624, upload-time = "2026-11-25T15:15:30.728Z" }
-wheels = [
-    { url = "https://files.pythonhosted.org/packages/5b/81/0d8a09f84144a932f249f7f5b4d7485bbce584401ad53ae743174b1ee1a4/specsolve-0.13.0-py3-none-any.whl", hash = "sha256:c3d29d74ced0f9fb72b903de6528785eed37b69456d378b4f154ad22ea65fabe", size = 221395, upload-time = "2026-11-25T15:15:29.108Z" },
 ]
 
 [[package]]
@@ -746,13 +742,13 @@ dev = [
 requires-dist = [
     { name = "duckdb", specifier = ">=2.0" },
     { name = "fastapi", specifier = ">=0.132" },
-    { name = "mathspec", specifier = ">=0.4,<0.5" },
+    { name = "mathspec", specifier = ">=0.5.0a2,<0.6" },
     { name = "polars", specifier = ">=2.0" },
     { name = "pyarrow", specifier = ">=17" },
     { name = "pydantic", specifier = ">=2.1" },
     { name = "pyyaml", specifier = ">=6.0" },
     { name = "ruamel-yaml", specifier = ">=0.18" },
-    { name = "specsolve", specifier = ">=0.13,<0.14" },
+    { name = "specsolve", git = "https://github.com/fluxopt/specsolve?rev=2f17ea10398c897ba6388dedf716fe5322ab9053" },
     { name = "uvicorn", specifier = ">=0.30" },
 ]
 
