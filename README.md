@@ -1,4 +1,4 @@
-# workbench
+# specsolve-workbench
 
 Run a [specsolve](https://github.com/fluxopt/specsolve) model from a project
 folder: SQL turns raw tables into the model's data, a scenario is a few lines of
@@ -10,7 +10,7 @@ Each command below prints JSON with `--json`, so a script or an agent uses the
 same ones as a person.
 
 ```bash
-cd workbench && uv sync
+uv sync
 cd projects/pathway
 
 uv run workbench check                              # hold everything to the spec, solve nothing
@@ -42,9 +42,9 @@ pathway: by that sum, forbidding new gas would look cheaper than `base`.
 Build it once, with Node 22 or later, and serve the project folder:
 
 ```bash
-npm --prefix workbench/page ci
-npm --prefix workbench/page run build
-uv run --project workbench workbench serve --project workbench/projects/pathway
+npm --prefix page ci
+npm --prefix page run build
+uv run workbench serve --project projects/pathway
 ```
 
 It is then at <http://localhost:8000>. The cases and everything the model is made
@@ -85,8 +85,8 @@ save dashboards and scenarios.
 
 ## The project folder
 
-[`projects/pathway`](projects/pathway) is the planner this repository already
-solves, as a folder:
+[`projects/pathway`](projects/pathway) is the planner of
+[specsolve-showcase](https://github.com/fluxopt/specsolve-showcase), as a folder:
 
 ```text
 project.yaml       the levers, the sweep, the solver, the key figures and colours
@@ -223,10 +223,8 @@ names a column the model no longer has is found before anything is solved.
 
 ## What the tests hold
 
-`uv run pytest`, in this folder:
+`uv run pytest`:
 
-- the bindings return the rows the solve job in [`../src`](../src/showcase/scenarios.py)
-  builds in Python, for its four scenarios, and the spec is the same;
 - 47 mistakes in a project folder are each named by their file, before a solve;
 - the same question is one run, and another question is another;
 - a query cannot write, read outside `runs/`, or reach the network;

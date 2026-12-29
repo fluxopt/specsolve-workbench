@@ -1,38 +1,11 @@
-"""The project folder asks what the solve job asks: the same spec, and the same rows from SQL as from Python."""
+"""The pathway project, solved: its patch, and its views over every scenario."""
 
 from pathlib import Path
 
-import mathspec
 import polars as pl
 import pytest
-from conftest import PATHWAY
-from showcase.scenarios import SCENARIOS
 
 from workbench import Project, query
-from workbench.bindings import Bindings
-
-SHOWCASE = Path(__file__).parents[2]
-
-
-def test_the_spec_is_the_one_the_solve_job_solves():
-    theirs = mathspec.to_spec(SHOWCASE / 'models' / 'pathway.yaml')
-    assert Project(PATHWAY).case('base').spec == theirs
-
-
-@pytest.mark.parametrize('scenario', SCENARIOS)
-def test_the_bindings_return_the_rows_the_solve_job_builds(scenario: str):
-    project = Project(PATHWAY)
-    ours, theirs = Bindings(project, project.case(scenario)).resolve(), SCENARIOS[scenario].sources()
-    assert ours.keys() == theirs.keys(), 'every name the model declares has a binding, and no other has'
-    for name, table in theirs.items():
-        labels = [column for column in table.columns if column != 'value']
-        if 'value' not in table.columns:
-            assert ours[name].equals(table), f'{name}: the labels come in the same order'
-            continue
-        both = ours[name].join(table, on=labels, how='full', suffix='_theirs')
-        assert both.height == ours[name].height == table.height, f'{name}: the same coordinates'
-        apart = (both['value'] - both['value_theirs']).abs().max()
-        assert apart < 1e-9, f'{name}: a value differs by {apart}, and rounding alone stays under 1e-9'
 
 
 def test_a_patch_changes_the_spec_of_the_scenario_that_names_it(solved: tuple[Project, Path]):

@@ -1,0 +1,44 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+        with:
+          enable-cache: true
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: page/package-lock.json
+      - run: uv sync --locked
+      - run: uv run ruff check .
+      - run: uv run ruff format --check .
+      - run: uv run pytest
+      # The project as committed, from its folder, as a person runs it.
+      - run: uv run workbench check
+        working-directory: projects/pathway
+      - run: uv run workbench run
+        working-directory: projects/pathway
+      - run: uv run workbench query headline
+        working-directory: projects/pathway
+      # The page over a copy of the project, in a browser.
+      - run: npm ci
+        working-directory: page
+      - run: npm run build
+        working-directory: page
+      - run: npx playwright install --with-deps chromium
+        working-directory: page
+      - run: npm test
+        working-directory: page

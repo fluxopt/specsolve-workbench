@@ -1,0 +1,13 @@
+__pycache__/
+*.py[cod]
+*.egg-info/
+dist/
+.venv/
+.ruff_cache/
+.pytest_cache/
+# What `workbench run` writes.
+runs/
+# The page: dependencies, the build the server serves, and what its browser tests leave.
+page/node_modules/
+page/test-results/
+src/workbench/page/
