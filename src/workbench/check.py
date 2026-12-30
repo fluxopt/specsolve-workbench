@@ -5,7 +5,7 @@ from __future__ import annotations
 import polars as pl
 from mathspec.spec import Spec
 
-from workbench import bindings, dashboards, places, terms, warehouse
+from workbench import bindings, dashboards, nature, places, terms, warehouse
 from workbench.project import Project, ProjectError
 
 
@@ -30,7 +30,8 @@ def check(project: Project) -> dict[str, list[str]]:
             if not problems:
                 limits = terms.refused(case.spec, project.settings.sweep)
                 problems, views, tables = warehouse.check(project, case, bound.schemas, limits)
-                problems += _figures(project, views) + dashboards.check(project, views, tables, limits)
+                aliases = nature.of(case.spec).aliases
+                problems += _figures(project, views) + dashboards.check(project, views, tables, limits, aliases)
         except ProjectError as error:
             problems = error.problems
         for problem in problems:

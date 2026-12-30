@@ -351,9 +351,9 @@ def _project(app: FastAPI, name: str, root: Path, folder: Path, queue: Queue, dr
         most = dashboards.ROWS if tile else ROWS
         found = warehouse.query(asked.sql, limit=most + 1, seconds=SECONDS)
         problem, placed = dashboards.problem(tile, found) if tile else None, {}
-        if tile and tile.mark == 'map' and not problem:
+        if tile and not problem:
             try:
-                placed = {'places': places.read(warehouse.project, tile.x)}
+                placed = places.drawn(warehouse.project, tile, warehouse.aliases)
             except ProjectError as error:
                 problem = str(error)
         labels = dashboards.labels(warehouse, tile, found) if tile and not problem else {}

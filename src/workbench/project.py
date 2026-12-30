@@ -48,6 +48,8 @@ type Label = Annotated[Value, BeforeValidator(lambda one: one.isoformat() if isi
 type Period = Literal['hour', 'day', 'week', 'month', 'quarter', 'year']
 #: What a label may be drawn in, in the order a chart hands them out.
 type Color = Literal['blue', 'orange', 'teal', 'yellow', 'pink', 'green', 'purple', 'red']
+#: The keys of a tile that name a column to draw by.
+CHANNELS = ('x', 'y', 'color', 'facet', 'to')
 
 
 class ProjectError(Exception):
@@ -203,7 +205,12 @@ class Tile(_File):
     what ``over`` says of it.
 
     ``map`` has a circle at the place of each ``x``, which ``places/<x>.sql``
-    says. ``color`` makes it a pie, so the numbers of a circle add up.
+    says. ``color`` makes it a pie, so the numbers of a circle add up. With
+    ``to``, it has an arrow from the place of each ``x`` to that of each ``to``.
+
+    ``sankey`` has a ribbon from each ``x`` to each ``to``, as wide as its
+    number. Of an entry, one column stands on the left and the other on the
+    right. In a view, a name in both columns is one, so rows make a chain.
 
     With ``summary``, it is one the page knows how to make: ``figures``, the key
     figures of every scenario side by side, or ``differences``, what each of the
@@ -238,11 +245,12 @@ class Tile(_File):
     summary: Literal['figures', 'differences'] | None = None
     view: str | None = None
     show: str | None = None
-    mark: Literal['table', 'bar', 'grouped', 'line', 'area', 'cells', 'map'] = 'table'
+    mark: Literal['table', 'bar', 'grouped', 'line', 'area', 'cells', 'map', 'sankey'] = 'table'
     x: str | None = None
     y: str | None = None
     color: str | None = None
     facet: str | None = None
+    to: str | None = None
     at: dict[str, Label | Annotated[list[Label], Field(min_length=1)]] = {}
     range: dict[str, Annotated[list[Label], Field(min_length=2, max_length=2)]] = {}
     every: dict[str, Period | Annotated[StrictInt, Field(gt=1)]] = {}
@@ -283,11 +291,30 @@ class Tile(_File):
         if self.mark == 'map' and self.color is not None:
             raise ValueError('a pie has the parts of a whole, and a change can be below zero, so leave color out')
 
+    def _flowing(self) -> None:
+        """Refuse an end of a flow on a chart that has none, or one that nothing can run to."""
+        if self.to is None:
+            return
+        if self.mark not in ('map', 'sankey'):
+            raise ValueError(f"a {self.mark} has no 'to': only a map and a sankey run from one column to another")
+        if self.to == self.x:
+            raise ValueError(f"'{self.to}' is where the flows come from, so 'to' names another column")
+        if self.color is not None:
+            raise ValueError("a flow has one colour, so leave color out where there is a 'to'")
+        if 'scenario' in (self.x, self.to):
+            raise ValueError(
+                'scenarios are alternatives, so nothing runs from one to another. Give each a chart of its own with facet'
+            )
+        if self.mark == 'sankey' and self.against is not None:
+            raise ValueError(
+                "a sankey has the parts of a whole, and a change can be below zero. Draw 'against' on a map"
+            )
+
     @model_validator(mode='after')
     def _reaching(self) -> Self:
         if self.axis is None:
             return self
-        if self.mark in ('table', 'map'):
+        if self.mark in ('table', 'map', 'sankey'):
             raise ValueError(f"a {self.mark} has no 'axis'")
         low, high = self.axis
         if low is not None and high is not None and low >= high:
@@ -300,8 +327,13 @@ class Tile(_File):
     @property
     def parts(self) -> dict[str, str]:
         """The time that each channel of an entry is of, where it names a part of one, as ``snapshot.hour``."""
-        named = [self.x, self.y, self.color, self.facet] if self.show else []
-        return {column: column.partition('.')[0] for column in named if column and '.' in column}
+        named = self.channels if self.show else []
+        return {column: column.partition('.')[0] for column in named if '.' in column}
+
+    @property
+    def channels(self) -> list[str]:
+        """Every column the tile names to draw by."""
+        return [column for column in (getattr(self, one) for one in CHANNELS) if column is not None]
 
     @property
     def drawn(self) -> Self:
@@ -336,10 +368,11 @@ class Tile(_File):
             raise ValueError(f"the value of '{self.show}' is drawn as {self._implied}, so leave {self._implied} out")
         self._lasting()
         self._changing()
-        needed = {'table': [], 'cells': ['x', 'y', 'color']}.get(self.mark, ['x', 'y'])
+        self._flowing()
+        needed = {'table': [], 'cells': ['x', 'y', 'color'], 'sankey': ['x', 'to', 'y']}.get(self.mark, ['x', 'y'])
         if missing := [channel for channel in needed if getattr(self.drawn, channel) is None]:
             raise ValueError(f"a tile with mark '{self.mark}' names a column as {' and '.join(missing)}")
-        channels = {self.x, self.y, self.color, self.facet}
+        channels = {*self.channels}
         if twice := (self.over.keys() & channels) - self.every.keys():
             raise ValueError(
                 f"'{min(twice)}' is on a channel, so 'over' cannot put it together, unless 'every' cuts it into steps"

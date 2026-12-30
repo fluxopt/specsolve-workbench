@@ -37,6 +37,7 @@ class Nature:
         uses: The parameters that the maths of an entry names.
         filled: What the model takes where the data of a parameter has no row.
         sparse: The entries that may have no row at a coordinate.
+        picked: The dimensions of an entry that list some combinations of others only, each with those others.
         aliases: The dimensions that take the labels of another, each with that other.
     """
 
@@ -46,6 +47,7 @@ class Nature:
     uses: Mapping[str, frozenset[str]]
     filled: Mapping[str, float]
     sparse: frozenset[str]
+    picked: Mapping[str, Mapping[str, tuple[str, ...]]]
     aliases: Mapping[str, str]
 
     def usual(self, table: str, dim: str, handed: Mapping[str, str] | None = None) -> Usual | None:
@@ -131,6 +133,7 @@ def of(spec: Spec) -> Nature:
         uses={table: _named(found) for table, found in {**sides, **balances, **bodies}.items()},
         filled={f'source.{name}': float(missing) for name, missing in numbers.items()},
         sparse=frozenset(_sparse(spec)),
+        picked=_members(spec),
         aliases={name: one.alias for name, one in spec.dimensions.items() if one.alias},
     )
 
@@ -145,6 +148,19 @@ def _sparse(spec: Spec) -> Iterator[str]:
             f'{schema}.{name}' for name, one in group.items() if one.where is not None or _picked(spec, one.dims)
         )
     yield from (f'expression.{name}' for name in built.expressions)
+
+
+def _members(spec: Spec) -> dict[str, dict[str, tuple[str, ...]]]:
+    """Every dimension with members that an entry has, by the entry's table."""
+    built, over = spec.program, {name: tuple(one.over) for name, one in spec.program.dimensions.items() if one.over}
+    groups = [('source', spec.parameters), ('primal', built.variables), ('expression', built.expressions)]
+    groups += [('dual', built.constraints), ('terms', built.constraints)]
+    found = {
+        f'{schema}.{name}': {dim: over[dim] for dim in one.dims if dim in over}
+        for schema, group in groups
+        for name, one in group.items()
+    }
+    return {table: some for table, some in found.items() if some}
 
 
 def _picked(spec: Spec, dims: Iterable[str]) -> bool:

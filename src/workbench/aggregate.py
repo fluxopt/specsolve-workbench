@@ -105,7 +105,7 @@ class _Entry:
         self.table = warehouse.named(tile.show)
         self.dims = [dim for dim in warehouse.columns(self.table) if dim not in ('run', 'value')]
         asked = ('scenario', *self.dims)
-        channels = (tile.x, tile.y, tile.color, tile.facet)
+        channels = tile.channels
         self.lasting = tile.duration or []
         self.moving = [dim for dim in asked if dim in (*channels, *self.how, *self.lasting)]
         self.shown = [*(dim for dim in asked if dim in channels), *self.parts]
@@ -147,6 +147,12 @@ class _Entry:
             raise ProjectError(
                 f'The numbers of {self._name} do not add up over {self.tile.color}, so a pie of them is no whole. '
                 'Give each a map of its own with facet, or hold one'
+            )
+        ends = (self.tile.x, self.tile.to) if self.tile.mark == 'sankey' else ()
+        if apart := next((dim for dim in ends if not self._is_whole(dim)), None):
+            raise ProjectError(
+                f'The numbers of {self._name} do not add up over {apart}, so they are no amounts that run from one to another. '
+                'Draw them on a map, as cells or as bars'
             )
         columns = [dim for dim in self.dims if dim == self.slices and dim not in self.moving]
         columns = ['scenario', 'run', *columns, *(dim for dim in self.moving if dim != 'scenario')]
@@ -453,6 +459,16 @@ class _Entry:
             f'from (select distinct run, {named} from {there}) left join ({kept}) as k using (run, {named}) group by run'
         )
 
+    def _rows_at_most(self, run: str, maths: nature.Nature, dims: Sequence[str]) -> int:
+        """How many rows *run* has over *dims* if none is left out. Two regions without a line have none to leave out."""
+        count, free = 1, list(dims)
+        for one, members in maths.picked.get(self.table, {}).items():
+            if some := [dim for dim in members if dim in free]:
+                listed = f'select distinct {_list(some)} from ({self._rows(f"source.{one}")}{self._where(members)}) where run = {sql.quoted(run)}'
+                count *= self.warehouse.query(f'select count(*) as n from ({listed})')['n'][0]
+                free = [dim for dim in free if dim not in some]
+        return count * prod(dict(self._count(dim).select('run', 'kept').iter_rows()).get(run, 0) for dim in free)
+
     def _left_out(self, text: str, columns: list[str]) -> list[str]:
         """Whether a mean is one of fewer than all, or a curve is shorter, because an entry has no row somewhere."""
         dims = [one for one in columns if one not in ('scenario', 'run', *self.parts)]
@@ -460,8 +476,10 @@ class _Entry:
         sliced = any(self.slices in self._columns(dim) for dim in dims if dim != self.slices)
         if stepped or sliced or not any(self.table in one.sparse for one in self.natures):
             return []
-        counts = [dict(self._count(dim).select('run', 'kept').iter_rows()) for dim in dims]
-        whole = sum(times * prod(count.get(run, 0) for count in counts) for run, times in self.cases.items())
+        whole = sum(
+            times * self._rows_at_most(run, one, dims)
+            for (run, times), one in zip(self.cases.items(), self.natures, strict=True)
+        )
         found = self.warehouse.query(f'select count(*) as n from ({text})', seconds=SECONDS)['n'][0]
         if found >= whole:
             return []

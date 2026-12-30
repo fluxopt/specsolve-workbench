@@ -1,0 +1,16 @@
+one,other,mw,back_mw,loss
+Rhine,Elbe,6000,8000,0.015
+Rhine,Seine,4000,4500,0.020
+Rhine,Thames,1000,1000,0.030
+Rhine,Danube,3000,3000,0.020
+Rhine,Po,3500,1500,0.025
+Rhine,Glomma,1400,1400,0.050
+Elbe,Oder,2500,2000,0.015
+Elbe,Glomma,1700,1700,0.040
+Elbe,Danube,2000,2000,0.025
+Seine,Thames,3000,3000,0.025
+Seine,Ebro,2800,2600,0.025
+Seine,Po,3300,1200,0.025
+Danube,Po,1200,800,0.020
+Danube,Oder,1000,1500,0.020
+Thames,Glomma,1400,1400,0.050

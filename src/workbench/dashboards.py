@@ -9,13 +9,14 @@ from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
 from datetime import datetime
+from graphlib import CycleError, TopologicalSorter
 from pathlib import Path
 from typing import Any
 
 import polars as pl
 
 from workbench import aggregate, places, sql, terms
-from workbench.project import Dashboard, Project, ProjectError, Tile
+from workbench.project import CHANNELS, Dashboard, Project, ProjectError, Tile
 from workbench.warehouse import SEARCHED, SECONDS, Warehouse
 
 #: What a summary has to be narrowed by.
@@ -25,7 +26,11 @@ ROWS = 20_000
 
 
 def check(
-    project: Project, views: Mapping[str, pl.Schema], tables: Mapping[str, pl.Schema], limits: Mapping[str, str]
+    project: Project,
+    views: Mapping[str, pl.Schema],
+    tables: Mapping[str, pl.Schema],
+    limits: Mapping[str, str],
+    aliases: Mapping[str, str],
 ) -> list[str]:
     """Every tile and filter that names a view, an entry or a column there is none of.
 
@@ -35,8 +40,9 @@ def check(
             another view is left alone, because the view is reported already.
         tables: The columns of each entry of the spec, by its table, as ``primal.p``.
         limits: Why a constraint is no balance, by its name.
+        aliases: The dimensions that take the labels of another, each with that other.
     """
-    problems, placed = [], places.files(project)
+    problems = []
     for name, dashboard in project.dashboards.items():
         where, used = f'dashboards/{name}.yaml', []
         for at, tile in enumerate(dashboard.tiles):
@@ -52,8 +58,8 @@ def check(
                     problems.append(f'{where}: tiles.{at}: {wrong}')
                 elif tile.against is not None and tile.against not in project.scenarios:
                     problems.append(f'{where}: tiles.{at}: against: scenarios/{tile.against}.yaml does not exist')
-                elif tile.mark == 'map' and tile.x not in placed:
-                    problems.append(f'{where}: tiles.{at}: x: {places.NOWHERE.format(tile.x)}')
+                elif nowhere := places.missing(project, tile, aliases):
+                    problems.append(f'{where}: tiles.{at}: {nowhere}')
             elif tile.view not in project.views:
                 problems.append(f'{where}: tiles.{at}: views/{tile.view}.sql does not exist')
         for column in dashboard.filters:
@@ -97,7 +103,7 @@ def _part(column: str) -> str:
 
 def _mismatch(tile: Tile, schema: Mapping[str, pl.DataType]) -> str | None:
     """The first column *tile* names that it does not have, or that is no number where a number is drawn."""
-    for channel in ('x', 'y', 'color', 'facet'):
+    for channel in CHANNELS:
         column = getattr(tile, channel)
         if column is not None and column not in schema:
             what = f"views/{tile.view}.sql returns no column '{column}'. It returns" if tile.view else (
@@ -146,7 +152,7 @@ def _unsettled(tile: Tile, schema: Mapping[str, pl.DataType], held: set[str], we
     if wrong := _parted(tile, schema):
         return wrong
     held = held | {column for column, kept in tile.at.items() if len(_listed(kept)) == 1}
-    shown = {tile.x, tile.y, tile.color, tile.facet, *lasting, *tile.parts.values()} | tile.over.keys()
+    shown = {*tile.channels, *lasting, *tile.parts.values()} | tile.over.keys()
     if loose := [column for column in dims if column not in shown | held]:
         return (
             f"nothing says what to do with '{loose[0]}'. "
@@ -157,7 +163,7 @@ def _unsettled(tile: Tile, schema: Mapping[str, pl.DataType], held: set[str], we
 
 def _parted(tile: Tile, schema: Mapping[str, pl.DataType]) -> str | None:
     """A channel that names a part of what is no time, or a part that a time has not."""
-    for channel in ('x', 'y', 'color', 'facet'):
+    for channel in CHANNELS:
         column = getattr(tile, channel)
         if (dim := tile.parts.get(column)) is None:
             continue
@@ -357,7 +363,7 @@ class _Page:
                 said |= {'lasting': drawn.lasting} if tile.duration else {}
                 said |= {'rate': drawn.rate} if tile.mark == 'map' else {}
                 said |= {'terms': terms.told(self.parts[tile.show])} if tile.show in self.parts else {}
-            said |= {'places': places.read(self.warehouse.project, tile.x)} if tile.mark == 'map' else {}
+            said |= places.drawn(self.warehouse.project, tile, self.warehouse.aliases)
         except ProjectError as error:
             return {'problem': str(error)}
         found = problem(tile.drawn, rows)
@@ -393,15 +399,32 @@ def problem(tile: Tile, rows: pl.DataFrame) -> str | None:
     if (mismatch := _mismatch(tile, rows.schema)) or tile.mark == 'table':
         return mismatch
     drawn = value(tile, rows.schema)
-    keys = [column for column in dict.fromkeys([tile.x, tile.y, tile.color, tile.facet]) if column not in (None, drawn)]
+    keys = [column for column in dict.fromkeys(tile.channels) if column != drawn]
     repeated = rows.select(keys).filter(rows.select(keys).is_duplicated()).sort(keys)
     if repeated.is_empty():
-        return None
+        return _circle(tile, rows) if tile.mark == 'sankey' and tile.view is not None else None
     at = ', '.join(f'{column} {repeated[column][0]}' for column in keys)
     return (
         f'There are several rows for {at}. '
         'Name the column that tells them apart as color or facet, or let a filter pick one of it'
     )
+
+
+def _circle(tile: Tile, rows: pl.DataFrame) -> str | None:
+    """Why the chain that *rows* make has no first and no last name to put on the left and on the right."""
+    some = rows.filter(pl.col(tile.y) > 0, pl.col(tile.y).is_finite())
+    for _, panel in some.group_by(tile.facet, maintain_order=True) if tile.facet else [(None, some)]:
+        before: dict[Any, set[Any]] = {}
+        for one, other in panel.select(tile.x, tile.to).iter_rows():
+            before.setdefault(other, set()).add(one)
+        try:
+            TopologicalSorter(before).prepare()
+        except CycleError as error:
+            return (
+                f'The rows run in a circle, from {" to ".join(map(str, error.args[1]))}. '
+                'Give a name that both sends and gets another one on either side in the query'
+            )
+    return None
 
 
 def labels(warehouse: Warehouse, tile: Tile, rows: pl.DataFrame) -> dict[str, list[Any]]:
@@ -414,7 +437,7 @@ def _labelled(tile: Tile, schema: Mapping[str, pl.DataType]) -> list[str]:
     """Every column of a chart that is read as labels: all but the number it draws, and a scale such as a time."""
     if tile.mark == 'table':
         return [column for column in (tile.x, tile.color, tile.facet) if column is not None]
-    named = [column for column in (tile.x, tile.y, tile.color, tile.facet) if column not in (None, value(tile, schema))]
+    named = [column for column in tile.channels if column != value(tile, schema)]
     return [column for column in named if not (schema[column].is_float() or schema[column].is_temporal())]
 
 
