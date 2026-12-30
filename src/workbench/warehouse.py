@@ -235,7 +235,7 @@ class Warehouse:
         return found
 
     @cached_property
-    def _aliases(self) -> dict[str, str]:
+    def aliases(self) -> dict[str, str]:
         """The dimensions without a table of their own in any run, each with the one whose labels it takes."""
         return {name: dim for one in self.known for name, dim in self.nature(one.run).aliases.items()}
 
@@ -245,7 +245,7 @@ class Warehouse:
             self.apart(name, [one.run for one in self.cases.values()])
         elif rows := self._rows(schema, name):
             self._con.execute(f'create view {schema}.{sql.name(name)} as {rows}')
-        elif schema == 'source' and (dim := self._aliases.get(name)):
+        elif schema == 'source' and (dim := self.aliases.get(name)):
             self._con.execute(
                 f'create view source.{sql.name(name)} as '
                 f'select * rename ({sql.name(dim)} as {sql.name(name)}) from ({self._rows(schema, dim)})'

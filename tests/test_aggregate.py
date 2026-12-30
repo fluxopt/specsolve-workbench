@@ -493,7 +493,9 @@ def test_a_weight_that_cannot_be_one_is_a_problem_and_no_wrong_number(seasons, t
 )  # fmt: skip
 def test_a_map_has_the_places_and_whether_a_size_says_something(seasons, tile: dict, rate: bool):
     found = drawn(seasons, mark='map', x='season', at={'scenario': 'base'}, **tile)
-    assert found['places'] == {'winter': (11, 47.5)}, 'summer has none, which the page says'
+    assert found['places'] == {'season': {'file': 'places/season.sql', 'at': {'winter': (11, 47.5)}}}, (
+        'summer has none, which the page says'
+    )
     assert {row['season'] for row in found['rows'].to_dicts()} == {'winter', 'summer'}, (
         'and has its numbers all the same'
     )
@@ -524,6 +526,14 @@ def test_a_pie_of_technologies_adds_up(seasons, over: str):
 def test_a_pie_of_days_adds_up_once_each_is_a_sum(seasons):
     tile = {'show': 'p', 'color': 'time', 'every': {'time': 'day'}, 'over': {'unit': 'sum', 'time': 'sum'}}
     assert 'rows' in drawn(seasons, mark='map', x='season', at={'scenario': 'base'}, **tile)
+
+
+@pytest.mark.parametrize(('x', 'to'), [('unit', 'time'), ('time', 'unit')])
+def test_both_ends_of_a_sankey_add_up(seasons, x: str, to: str):
+    days = {'show': 'p', 'x': x, 'to': to, 'every': {'time': 'day'}, 'at': {'scenario': 'base'}}
+    found = drawn(seasons, mark='sankey', **days, over={'season': 'sum'})
+    assert 'The numbers of p do not add up over time' in found['problem'], 'the mean of a day is no part of a whole'
+    assert 'problem' not in drawn(seasons, mark='sankey', **days, over={'season': 'sum', 'time': 'sum'})
 
 
 def test_a_map_without_its_places_is_a_problem_of_its_own(seasons):

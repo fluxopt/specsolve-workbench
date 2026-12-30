@@ -1,5 +1,5 @@
 /**
- * A tile whose labels have places: a circle at each, over the land and its borders.
+ * A tile whose labels have places: a circle at each, or an arrow from one to another, over the land and its borders.
  *
  * The borders come with the page, so a map asks nobody else for anything. They are most of a megabyte, which a page
  * without a map does not load.
@@ -14,8 +14,9 @@ import { feature, mesh } from 'topojson-client'
 import type { GeometryCollection, Topology } from 'topojson-specification'
 import atlas from 'world-atlas/countries-50m.json'
 
-import type { Cell, Row } from './api'
-import { shade, shareOf, type Frame } from './chart'
+import type { Cell, Drawing, Row } from './api'
+import { NOISE, shade, shareOf, type Frame } from './chart'
+import { arrow, pointOf, thick, type Found } from './flows'
 import { label, quantity } from './format'
 import { stepOf } from './steps'
 
@@ -24,6 +25,11 @@ const LAND = feature(world, world.objects.land)
 const LINES = mesh(world, world.objects.countries)
 
 export type Place = [number, number]
+export interface Stop {
+  name: string
+  at: Place
+}
+type Placed = NonNullable<Drawing['places']>
 interface Box {
   x: number
   y: number
@@ -94,6 +100,8 @@ function grounded(places: Place[], box: Box, margin: number): Ground {
   return ground
 }
 
+const isOne = (a: Place, b: Place) => a[0] === b[0] && a[1] === b[1]
+
 const turn = 2 * Math.PI
 
 /** A slice of a pie from one share of the turn to another, clockwise from the top. */
@@ -118,27 +126,84 @@ function drawn({ name, parts, together, radius, shaded }: Spot, x: number, y: nu
 
 const [FONT, WIDE] = [11, 6]
 
-/** A name beside each circle where it covers no other circle and no other name, the largest circle first. */
-function names(spots: { spot: Spot; x: number; y: number }[], box: Box): SceneNode[] {
+/** A name beside each circle where it covers no other circle and no other name, and the least of *others*, the largest circle first. */
+function names(spots: { spot: Pick<Spot, 'name' | 'radius'>; x: number; y: number }[], box: Box, others: Box[] = []): SceneNode[] {
   const taken = spots.map(({ spot, x, y }) => ({ x: x - spot.radius, y: y - spot.radius, width: 2 * spot.radius, height: 2 * spot.radius }))
+  const meet = (one: Box, other: Box) => one.x + one.width >= other.x && other.x + other.width >= one.x && one.y + one.height >= other.y && other.y + other.height >= one.y
   const isFree = (one: Box, own: number) =>
-    one.x >= box.x && one.y >= box.y && one.x + one.width <= box.x + box.width && one.y + one.height <= box.y + box.height &&
-    taken.every((other, at) => at === own || one.x + one.width < other.x || other.x + other.width < one.x || one.y + one.height < other.y || other.y + other.height < one.y) // prettier-ignore
+    one.x >= box.x && one.y >= box.y && one.x + one.width <= box.x + box.width && one.y + one.height <= box.y + box.height && taken.every((other, at) => at === own || !meet(one, other))
+  const covered = (one: Box) => others.filter((other) => meet(one, other)).length
   return spots.flatMap(({ spot, x, y }, own) => {
     const [width, height, off] = [spot.name.length * WIDE, FONT + 2, spot.radius + 3]
-    const beside = [
+    const slant = off * Math.SQRT1_2
+    const [beside] = [
       { x: x - width / 2, y: y + off, width, height },
       { x: x - width / 2, y: y - off - height, width, height },
       { x: x + off, y: y - height / 2, width, height },
       { x: x - off - width, y: y - height / 2, width, height },
-    ].find((one) => isFree(one, own))
+      { x: x + slant, y: y + slant, width, height },
+      { x: x + slant, y: y - slant - height, width, height },
+      { x: x - slant - width, y: y + slant, width, height },
+      { x: x - slant - width, y: y - slant - height, width, height },
+    ].filter((one) => isFree(one, own)).sort((a, b) => covered(a) - covered(b)) // prettier-ignore
     if (!beside) return []
     taken.push(beside)
     return [{ kind: 'label', key: `name|${spot.name}`, x: beside.x + width / 2, y: beside.y + height / 2, text: spot.name, anchor: 'middle', baseline: 'middle', fontSize: FONT, style: { fill: 'var(--ink)' } }]
   })
 }
 
-function spotted({ tile, value, along, rate, kinds, colour, widest, ...frame }: Frame, rows: Row[], places: Record<string, Place>): Spot[] {
+/** What runs from one place to another, and how its arrow looks. Two can run the same way, so `key` has the ends of the row. */
+interface Run {
+  key: string
+  from: Place
+  to: Place
+  wide: number
+  side: -1 | 0 | 1
+  colour: string
+  shaded: boolean
+  found: Found
+}
+
+/** A tile whose rows run from one place to another. A number below zero runs the other way, but for a price or a change, whose colour says so. */
+function running(frame: Frame, rows: Row[], places: Placed, said: (some: number) => string): Run[] {
+  const { tile, value, rate } = frame
+  const [x, to] = [tile.x!, tile.to!]
+  const ends = (row: Row) => `${row[x]}|${row[to]}`
+  const both = new Set(rows.map(ends))
+  const runs = rows.flatMap((row): Run[] => {
+    const amount = row[value] as number
+    const [from, end] = [places[x]!.at[String(row[x])], places[to]!.at[String(row[to])]]
+    if (!from || !end || isOne(from, end) || (!rate && shareOf(frame, amount) <= NOISE)) return []
+    const turned = amount < 0 && !rate && !tile.against
+    const names = [x, to].map((column) => label(row[column], stepOf(tile, column)))
+    const colour = rate ? shade(frame, amount) : amount < 0 && !turned ? 'var(--orange)' : 'var(--blue)'
+    const wide = thick(frame, amount)
+    return [{
+      key: names.join(' to '), from: turned ? end : from, to: turned ? from : end, wide, side: both.has(`${row[to]}|${row[x]}`) ? (turned ? -1 : 1) : 0, colour, shaded: rate,
+      found: { title: (turned ? names.toReversed() : names).join(' to '), rows: [{ label: tile.show?.split('.').at(-1) ?? value, value: said(turned ? -amount : amount), color: colour }] },
+    }] // prettier-ignore
+  })
+  return runs.sort((a, b) => b.wide - a.wide)
+}
+
+/** The arrows of *runs*, the widest at the bottom, and a dot with its name at each of the places that they can run between. */
+function arrows(id: string, runs: Run[], stops: Stop[], projection: Ground['projection'], box: Box) {
+  const drawn = runs.map((run, at) => {
+    const shape = arrow(projection(run.from)!, projection(run.to)!, run.wide, run.side)
+    return { ...run, ...shape, point: pointOf(id, run.found, at, shape.along[shape.along.length >> 1]!, run.colour) }
+  })
+  const nodes: SceneNode[] = drawn.map(({ key, corners, colour, shaded, point }) => ({
+    kind: 'area', key, className: 'arrow', points: corners, interaction: { point }, style: { fill: colour, stroke: shaded ? 'var(--field)' : 'var(--land)', strokeWidth: 1, lineJoin: 'round' },
+  })) // prettier-ignore
+  const dots = stops.map(({ name, at }) => ({ spot: { name, radius: 3 }, x: projection(at)![0], y: projection(at)![1] }))
+  const covered = drawn.flatMap(({ along, wide }) => along.map(([x, y]) => ({ x: x - wide / 2, y: y - wide / 2, width: wide, height: wide })))
+  return {
+    nodes: [...nodes, ...dots.map(({ spot, x, y }): SceneNode => ({ kind: 'dot', key: `at|${spot.name}`, x, y, radius: 3, style: { fill: 'var(--field)', stroke: 'var(--land)', strokeWidth: 1.5 } })), ...names(dots, box, covered)],
+    points: drawn.map(({ point }) => point),
+  }
+}
+
+function spotted({ tile, value, along, rate, kinds, colour, widest, ...frame }: Frame, rows: Row[], places: Placed[string]['at']): Spot[] {
   const spots = new Map<Cell, Spot>()
   for (const kind of tile.color === null ? [null] : kinds)
     for (const row of rows) {
@@ -158,29 +223,36 @@ function spotted({ tile, value, along, rate, kinds, colour, widest, ...frame }: 
 interface Mapped {
   frame: Frame
   rows: Row[]
-  places: Record<string, Place>
-  /** The places of all labels there are, so that a filter moves no map. */
+  places: Placed
+  /** Every label there is with its place, and the places alone, so that a filter moves no map. */
+  stops: Stop[]
   around: Place[]
   height: number
   title: string
 }
 
-export default function Places({ frame, rows, places, around, height, title }: Mapped) {
+export default function Places({ frame, rows, places, stops, around, height, title }: Mapped) {
   const definition = useMemo(() => {
-    const spots = spotted(frame, rows, places)
-    const { unit, against } = frame.tile
+    const { unit, against, x, to } = frame.tile
     const said = (some: number) => `${against && some > 0 ? '+' : ''}${quantity(some + 0)} ${unit}`.trimEnd()
-    const mark = createMarkWithScaleValues<Spot, number, number, never, never>(({ markIndex }) => {
+    const [spots, runs] = to === null ? [spotted(frame, rows, places[x!]!.at), []] : [[], running(frame, rows, places, said)]
+    const found = ({ name, parts, together }: Spot): Found => {
+      const each = parts.map((part) => ({ label: part.name, value: said(part.amount), color: part.colour }))
+      return { title: name, rows: parts.length > 1 ? [...each, { label: 'together', value: said(together) }] : each }
+    }
+    const mark = createMarkWithScaleValues<Found, number, number, never, never>(({ markIndex }) => {
       const id = `map-${markIndex}`
       return {
         id,
         channels: {},
         render: ({ chart }) => {
           const { projection, nodes } = grounded(around, chart, frame.widest + 6)
+          if (to !== null) {
+            const over = arrows(id, runs, stops, projection, chart)
+            return { nodes: [...nodes, ...over.nodes], points: over.points }
+          }
           const stand = spots.map((spot) => ({ spot, x: projection(spot.at)![0], y: projection(spot.at)![1] }))
-          const points = stand.map(({ spot, x, y }, datumIndex) => ({
-            key: spot.name, markId: id, group: null, groupLabel: id, datum: spot, datumIndex, xValue: spot.at[0], yValue: spot.at[1], x, y, color: spot.parts[0]!.colour,
-          })) // prettier-ignore
+          const points = stand.map(({ spot, x, y }, at) => pointOf(id, found(spot), at, [x, y], spot.parts[0]!.colour))
           const spotsDrawn: SceneNode[] = stand.map(({ spot, x, y }) => ({ kind: 'group', key: spot.name, className: 'spot', ariaHidden: true, children: drawn(spot, x, y) }))
           return { nodes: [...nodes, ...spotsDrawn, ...names(stand, chart)], points }
         },
@@ -191,15 +263,8 @@ export default function Places({ frame, rows, places, around, height, title }: M
       scales: { x: null, y: null },
       margin: 0,
       focus: 'nearest',
-      tooltip: {
-        use: tooltip,
-        content: ([point]: readonly ChartPoint<Spot, number, number>[]) => {
-          const { name, parts, together } = point!.datum
-          const rows = parts.map((part) => ({ label: part.name, value: said(part.amount), color: part.colour }))
-          return { title: name, rows: parts.length > 1 ? [...rows, { label: 'together', value: said(together) }] : rows }
-        },
-      },
+      tooltip: { use: tooltip, content: ([point]: readonly ChartPoint<Found, number, number>[]) => ({ title: point!.datum.title, rows: point!.datum.rows }) },
     })
-  }, [frame, rows, places, around])
+  }, [frame, rows, places, stops, around])
   return <Chart definition={definition} height={height} ariaLabel={title} />
 }

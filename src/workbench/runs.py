@@ -21,7 +21,6 @@ import json
 import os
 import shutil
 import tempfile
-import threading
 from collections.abc import Mapping
 from dataclasses import asdict, dataclass, field, replace
 from datetime import UTC, datetime
@@ -37,7 +36,7 @@ from specsolve.errors import SpecsolveError
 
 from workbench import bindings, git
 from workbench.memory import ASKING, Memory
-from workbench.project import Case, Project, ProjectError, Settings, Solver, Value
+from workbench.project import Case, Project, ProjectError, Settings, Solver, Value, whole
 
 #: Where the drafts of a project are, below its folder of runs.
 DRAFTS = '.drafts'
@@ -129,7 +128,8 @@ def held(project: Project, runs: Path, name: str) -> Run | None:
 def note(runs: Path, one: Run, label: str, asked: Asked) -> Run:
     """*one* with *asked* among those who asked it, which its file says from then on."""
     one = replace(one, asked=one.asked | {label: asked})
-    _write(runs / f'{one.run}.json', json.dumps(asdict(one), indent=1))
+    with whole(runs / f'{one.run}.json') as file:
+        file.write_text(json.dumps(asdict(one), indent=1))
     return one
 
 
@@ -392,13 +392,3 @@ def commit(root: Path) -> str | None:
     """The commit the project folder is at, ending in ``+`` where a file in it has changed since."""
     head = git.asked(root, 'rev-parse', '--short=12', 'HEAD')
     return head and head + ('+' if git.asked(root, 'status', '--porcelain', '.') else '')
-
-
-def _write(file: Path, text: str) -> None:
-    """*text* at *file*, renamed into place so that a reader finds it whole or not at all.
-
-    A server writes the same file from many threads, so each has a name of its own for the part.
-    """
-    part = file.with_name(f'.{file.name}.{os.getpid()}.{threading.get_ident()}')
-    part.write_text(text)
-    part.replace(file)

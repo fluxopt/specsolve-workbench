@@ -116,19 +116,48 @@ def test_an_equation_is_taken_apart_along_a_name(trade, name: str, terms: list[s
 
 
 @pytest.mark.parametrize(
-    ('show', 'values'),
+    ('show', 'values', 'left_out'),
     [
-        pytest.param('room', [3.0, 5.0], id='a parameter with a row per link'),
-        pytest.param('f', [1.0, 1.0], id='a variable'),
-        pytest.param('toll', [], id='a parameter without a row, where 0 stands for a link and for nothing else'),
+        pytest.param('room', [3.0, 5.0], False, id='a parameter with a row per link'),
+        pytest.param('f', [1.0, 1.0], False, id='a variable'),
+        pytest.param('toll', [], True, id='a parameter without a row for the one link there is'),
     ],
 )
-def test_a_combination_that_is_no_label_counts_for_nothing(trade, show: str, values: list[float]):
+def test_a_combination_that_is_no_label_counts_for_nothing(trade, show: str, values: list[float], left_out: bool):
     over = {'site': 'mean', 'to_site': 'mean'}
     drawn = dashboards.draw(Warehouse(*trade), Tile(title='t', show=show, mark='bar', x='scenario', over=over))
     assert drawn['rows'].sort('scenario')['value'].to_list() == values
-    (said,) = drawn['mind']
-    assert said.startswith(f'{show} has no row at some labels')
+    minds = [said for said in drawn['mind'] if said.startswith(f'{show} has no row at some labels')]
+    assert len(minds) == left_out, 'north to south is no link, so nothing is missing there'
+
+
+@pytest.fixture(scope='module')
+def three(tmp_path_factory: pytest.TempPathFactory) -> Warehouse:
+    """The south sends to the north alone, and the north to both, which is three links of the four that there could be."""
+    model = TRADE['model.yaml'].replace('variables:', 'variables:\n          used: {dims: [link]}')
+    model = model.replace('constraints:', 'constraints:\n          same: {dims: [link], expression: used == f}')
+    model = model.replace('objective:', 'expressions:\n          share: {expression: f / room}\n        objective:')
+    links = 'site,to_site,room\nsouth,north,1\nnorth,north,1\nnorth,south,1\n'
+    root = tmp_path_factory.mktemp('three')
+    project = write(root, TRADE | {'model.yaml': model, 'data/links.csv': links})
+    run(project, 'base', runs=root / 'runs')
+    return Warehouse(project, root / 'runs')
+
+
+@pytest.mark.parametrize(
+    'tile',
+    [
+        pytest.param({'over': {'site': 'mean', 'to_site': 'mean'}}, id='of all links'),
+        pytest.param({'over': {'to_site': 'mean'}, 'at': {'site': 'south'}}, id='of the links from one site'),
+        pytest.param({'over': {'site': 'sum', 'to_site': 'mean'}}, id='of what each site gets over all its links'),
+    ],
+)
+@pytest.mark.parametrize('show', ['room', 'f', 'share', 'dual.most', 'terms.same'])
+def test_no_link_is_missing_where_there_is_none(three, show: str, tile: dict):
+    color = {'color': 'term'} if show.startswith('terms') else {}
+    drawn = dashboards.draw(three, Tile(title='t', show=show, mark='bar', x='scenario', **color, **tile))
+    assert drawn['rows'].height == (2 if color else 1), drawn
+    assert not [said for said in drawn['mind'] if 'has no row at some labels' in said]
 
 
 def test_a_run_from_before_the_members_were_one_dimension_is_read_beside_the_others(tmp_path: Path):

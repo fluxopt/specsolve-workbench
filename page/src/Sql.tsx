@@ -9,8 +9,8 @@ import { BLANK, nameOf } from './view'
 import { useWorkspace } from './workspace'
 
 const FIRST = 'select * from scenarios'
-const MARKS: Mark[] = ['table', 'bar', 'grouped', 'line', 'area', 'cells', 'map']
-const CHANNELS = ['x', 'y', 'color', 'facet'] as const
+const MARKS: Mark[] = ['table', 'bar', 'grouped', 'line', 'area', 'cells', 'map', 'sankey']
+const CHANNELS = ['x', 'y', 'color', 'facet', 'to'] as const
 const NONE: Tile = { ...BLANK, title: 'Your chart', view: 'your_view' }
 const SCHEMAS = { source: 'inputs', primal: 'decisions', expression: 'results', terms: 'balances', dual: 'prices' }
 
@@ -81,7 +81,7 @@ export function Sql() {
 }
 
 /** Whether every column the mark needs is chosen, as the server asks of a tile in a file. */
-const named = (tile: Tile) => tile.mark !== 'table' && tile.x !== null && tile.y !== null && (tile.mark !== 'cells' || tile.color !== null)
+const named = (tile: Tile) => tile.mark !== 'table' && tile.x !== null && tile.y !== null && (tile.mark !== 'cells' || tile.color !== null) && (tile.mark !== 'sankey' || tile.to !== null)
 
 function Names({ title, names, pick }: { title: string; names: string[]; pick: (name: string) => void }) {
   return (

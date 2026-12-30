@@ -9,11 +9,11 @@ import { narrowed, Values } from './Values'
 import { across, again, CHANNELS, chosen, drawnAs, held, isDrawn, isFree, isLong, keeping, kindOf, labels, marks, misfit, moved, SCENARIO, several, stepping, together, traded, settled, usual, without, type Channel, type Drawn, type Left, type Scope, type View } from './view'
 import { useWorkspace } from './workspace'
 
-export const MARKS: Record<Drawn, string> = { area: 'Area', line: 'Line', duration: 'Duration curve', bar: 'Bars', cells: 'Heat map', days: 'Hour by day', map: 'Map', table: 'Table' }
+export const MARKS: Record<Drawn, string> = { area: 'Area', line: 'Line', duration: 'Duration curve', bar: 'Bars', cells: 'Heat map', days: 'Hour by day', map: 'Map', flows: 'Flows', sankey: 'Sankey', table: 'Table' }
 const FEATURES: Record<Channel, string> = { x: 'X axis', color: 'Colour', facet: 'Panels' }
 /** What a channel is called where it is not what its name says. */
 const OTHERS: Partial<Record<Drawn, Partial<Record<Channel, string>>>> = {
-  cells: { color: 'Y axis' }, days: { color: 'Y axis' }, duration: { x: 'Sorted' }, map: { x: 'Place', color: 'Slices' }, table: { x: 'Across', color: 'Down' },
+  cells: { color: 'Y axis' }, days: { color: 'Y axis' }, duration: { x: 'Sorted' }, map: { x: 'Place', color: 'Slices' }, flows: { x: 'From', color: 'To' }, sankey: { x: 'From', color: 'To' }, table: { x: 'Across', color: 'Down' },
 } // prettier-ignore
 const HOWS: [How, string][] = [['sum', 'Sum'], ['mean', 'Average'], ['max', 'Highest'], ['min', 'Lowest']]
 const HOW = Object.fromEntries(HOWS) as Record<How, string>
@@ -421,6 +421,8 @@ const ICONS: Record<string, ReactNode> = {
   Sorted: <path d="M3 13V3M7 13V6M11 13V9" />,
   Place: <path d="M8 14.5S3.5 10 3.5 6.5a4.5 4.5 0 0 1 9 0C12.5 10 8 14.5 8 14.5zM8 7.2v-.1" />,
   Slices: <path d="M8 2.5a5.5 5.5 0 1 0 5.5 5.5H8z" />,
+  From: <path d="M7 8a2.5 2.5 0 1 1-5 0 2.5 2.5 0 0 1 5 0zM7 8h7M11.5 5.5L14 8l-2.5 2.5" />,
+  To: <path d="M14 8a2.5 2.5 0 1 1-5 0 2.5 2.5 0 0 1 5 0zM2 8h7M6.5 5.5L9 8l-2.5 2.5" />,
   Across: <path d="M2 4h12v8H2zM2 7.5h12" />,
   Down: <path d="M2 4h12v8H2zM6 4v8" />,
 } // prettier-ignore

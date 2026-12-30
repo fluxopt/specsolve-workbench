@@ -11,7 +11,7 @@ test.beforeEach(({ page }) => {
 type Row = Record<string, string | number>
 interface Answer {
   rows: Row[]
-  places: Record<string, [number, number]>
+  places: Record<string, { file: string; at: Record<string, [number, number]> }>
   labels: Record<string, string[]>
 }
 const map = (page: Page) => page.locator('main figure.map')
@@ -109,7 +109,7 @@ test('a pie leaves out what is below zero, and says so', async ({ page }) => {
 })
 
 test('a label without a place is named, and is in the table', async ({ page }) => {
-  await answered(page, ({ places }) => (delete places.Isar, delete places.Oker))
+  await answered(page, ({ places }) => (delete places.bus!.at.Isar, delete places.bus!.at.Oker))
   await page.goto(OUTPUT)
   await expect(page.getByText('Isar and Oker have no place in places/bus.sql, and are in the table alone.')).toBeVisible()
   await expect(spots(map(page))).toHaveCount(8)
@@ -118,7 +118,7 @@ test('a label without a place is named, and is in the table', async ({ page }) =
 })
 
 test('where no label has a place, there is no map to look at', async ({ page }) => {
-  await answered(page, (answer) => (answer.places = { Ems: [7, 53] }))
+  await answered(page, (answer) => (answer.places.bus!.at = { Ems: [7, 53] }))
   await page.goto(OUTPUT)
   await expect(page.getByText('No bus of this selection has a place in places/bus.sql. The table has the numbers.')).toBeVisible()
   await expect(map(page)).toHaveCount(0)
@@ -148,7 +148,7 @@ test.describe('places anywhere', () => {
   }
   for (const [name, places] of Object.entries(PLACES))
     test(name, async ({ page }) => {
-      await answered(page, (answer) => (answer.places = places))
+      await answered(page, (answer) => (answer.places.bus!.at = places))
       await page.goto(OUTPUT)
       await expect(spots(map(page))).toHaveCount(Object.keys(places).length)
       const box = (await map(page).locator('svg').first().boundingBox())!

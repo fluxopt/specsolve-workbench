@@ -10,6 +10,11 @@ const plain = new Intl.NumberFormat('en', { maximumFractionDigits: 3, signDispla
 /** A tick of an axis: in full under 10,000, and compact above. */
 export const tick = (value: number) => (Math.abs(value) < 10_000 ? plain : compactFormat).format(value)
 
+const rough = new Intl.NumberFormat('en', { maximumSignificantDigits: 4, signDisplay: 'negative' })
+
+/** A number written in a chart, where there is room for few digits. */
+export const brief = (value: number) => (Math.abs(value) < 10_000 ? rough : compactFormat).format(value)
+
 /** A key figure, and how far another is from it. */
 export const short = (value: number) => (Math.abs(value) >= 10_000 ? compactFormat.format(value) : quantity(value))
 export const change = (from: number, to: number) => {

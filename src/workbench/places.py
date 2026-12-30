@@ -7,13 +7,15 @@ leaves every run as it is.
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from pathlib import Path
+from typing import Any
 
 import duckdb
 import polars as pl
 
 from workbench import bindings, sql
-from workbench.project import Project, ProjectError
+from workbench.project import Project, ProjectError, Tile
 
 #: What is wrong with a map of a column that has no such query.
 NOWHERE = 'places/{0}.sql does not exist, so nothing says where each {0} is'
@@ -22,6 +24,35 @@ NOWHERE = 'places/{0}.sql does not exist, so nothing says where each {0} is'
 def files(project: Project) -> dict[str, Path]:
     """The query for the places of each column that has one."""
     return bindings.by_name(project.root / 'places', ['.sql'])
+
+
+def missing(project: Project, tile: Tile, aliases: Mapping[str, str]) -> str | None:
+    """What keeps *tile* from being a map: the first of its columns that has no places."""
+    known = files(project)
+    for channel in ('x', 'to'):
+        column = getattr(tile, channel)
+        if tile.mark == 'map' and column is not None and (name := _of(column, known, aliases)) not in known:
+            return f'{channel}: {NOWHERE.format(name)}'
+    return None
+
+
+def _of(column: str, known: Mapping[str, Path], aliases: Mapping[str, str]) -> str:
+    """The query that has the places of *column*: its own, or that of the dimension whose labels it takes."""
+    return column if column in known else aliases.get(column, column)
+
+
+def drawn(project: Project, tile: Tile, aliases: Mapping[str, str]) -> dict[str, Any]:
+    """The places that *tile* needs, if it is a map: for each of its columns the ``file`` and where each label is ``at``.
+
+    Raises:
+        ProjectError: There is no query for one, or it returns something else.
+    """
+    if tile.mark != 'map':
+        return {}
+    names = {column: _of(column, files(project), aliases) for column in (tile.x, tile.to) if column is not None}
+    return {
+        'places': {column: {'file': f'places/{name}.sql', 'at': read(project, name)} for column, name in names.items()}
+    }
 
 
 def check(project: Project) -> list[str]:
@@ -51,7 +82,8 @@ def read(project: Project, column: str) -> dict[str, tuple[float, float]]:
         raise ProjectError(f'{where}: {str(error).splitlines()[0]}') from error
     if wrong := _wrong(rows, column):
         raise ProjectError(f'{where}: {wrong}')
-    return {str(label): (lon, lat) for label, lon, lat in rows.select(column, 'lon', 'lat').iter_rows()}
+    degrees = rows.select(column, pl.col('lon', 'lat').cast(pl.Float64))
+    return {str(label): (lon, lat) for label, lon, lat in degrees.iter_rows()}
 
 
 def _wrong(rows: pl.DataFrame, column: str) -> str | None:

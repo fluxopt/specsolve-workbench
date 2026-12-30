@@ -1,5 +1,6 @@
 """A run is named by its question, so the same question is one run however it was asked."""
 
+import json
 import shutil
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
@@ -9,6 +10,7 @@ import pytest
 from specsolve.errors import SpecsolveError
 
 from workbench import ProjectError, compare, query, run, runs
+from workbench.project import whole
 
 
 def test_a_question_asked_again_is_read_back(dispatch, tmp_path: Path):
@@ -30,14 +32,23 @@ def test_two_scenarios_with_one_question_are_one_run(solved, tmp_path: Path):
     assert {'cheap_solar', 'base solar_cost=0.6'} <= by_hand.asked.keys(), 'the run lists everyone who asked'
 
 
-def test_a_run_is_noted_by_many_threads_at_once(solved, tmp_path: Path):
-    project, shared = solved
-    folder = shutil.copytree(shared, tmp_path / 'runs')
-    one, _ = run(project, 'base', runs=folder)
-    with ThreadPoolExecutor(8) as threads:
-        noted = list(threads.map(lambda _: runs.note(folder, one, 'base', one.asked['base']), range(400)))
-    assert len(noted) == 400
-    assert not [file.name for file in folder.iterdir() if file.name.startswith(f'.{one.run}')], 'no part is left behind'
+def test_requests_that_note_one_run_at_once_leave_it_whole(tmp_path: Path):
+    """Two threads of a server wrote one file beside it, and the second had none left to rename."""
+    one = runs.Run('abc', 'optimal', None, {}, {})
+    asked = runs.Asked({}, '2030-01-01T00:00:00.000+00:00', None)
+    with ThreadPoolExecutor(8) as pool:
+        list(pool.map(lambda at: runs.note(tmp_path, one, f'case {at % 3}', asked), range(400)))
+    assert [file.name for file in tmp_path.iterdir()] == ['abc.json'], 'nothing is left beside it'
+    assert json.loads((tmp_path / 'abc.json').read_text())['run'] == 'abc'
+
+
+def test_a_file_that_is_not_written_to_the_end_leaves_the_one_before(tmp_path: Path):
+    file = tmp_path / 'one.json'
+    file.write_text('before')
+    with pytest.raises(OSError, match='full'), whole(file) as part:
+        part.write_text('hal')
+        raise OSError('the disk is full')
+    assert {one.name: one.read_text() for one in tmp_path.iterdir()} == {'one.json': 'before'}, 'and no half of it'
 
 
 @pytest.mark.parametrize(

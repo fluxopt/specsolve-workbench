@@ -90,8 +90,8 @@ and can be kept as a scenario file. The address of the page has all that is on
 screen, so a link shows somebody else the same view.
 
 A year of hours is drawn in steps that fit the screen, such as the average of each
-day, and the chart says which. Drag over a part of it to look closer, and the steps
-get finer. As a *Duration curve* it is every hour from the highest to the lowest, and
+day, and the chart says which. Drag over a part of it to look closer, or type its first and
+last day in the menu of its card, and the steps get finer. As a *Duration curve* it is every hour from the highest to the lowest, and
 the pointer says for how many hours a price is at least so high. *Hour by day* has the
 hours of a day down and the days across, so a noon in summer and an evening in winter are
 each in one corner. A line over the *Hour of the day* is the average day.
@@ -108,6 +108,13 @@ in which dear gas moves the price are seen without comparing two pictures by eye
 Regions with [places](#places) go on a *Map*. A circle is as large as its number, and has
 the technologies as slices. Prices do not add up, so they have a shade and all one size.
 The borders come with the page, so a map asks no other server for anything.
+
+What runs from one region to another is an arrow on that map, by a click on *Flows*. It is as
+wide as its number, and keeps to the right of its way, so both directions are seen. How full
+a line is, or what more of it would be worth, does not add up. Those arrows have a shade
+and all one width. *Sankey* draws the same as ribbons, and also what has no place on a map,
+such as which technology supplies which region. On both, a column is *From* one end or *To*
+the other.
 
 What breaks stays small. A tile that cannot be drawn says so in its own place, and
 the others stay. While the server is away the page says that too, keeps what is on
@@ -200,6 +207,9 @@ uv run workbench serve --project projects/pathway \
 [specsolve-showcase](https://github.com/fluxopt/specsolve-showcase), as a folder.
 [`projects/regions`](projects/regions) is another model for the same tool, at real
 size: a year of 8,760 hours in ten regions with batteries.
+[`projects/trade`](projects/trade) is a third: nine zones that trade power over 15 lines, a
+year in steps of three hours, with invented numbers. It is made of files alone, and so is
+every chart on its boards.
 
 ```text
 project.yaml       the levers, the sweep, the solver, the weights and units, the key figures and colours
@@ -275,8 +285,10 @@ select bus, lon, lat from raw.region
 No solve reads it, so a place that is corrected leaves every run as it is. `check` refuses
 a label that is in two places, and a number that is no longitude or latitude, such as the
 metres of a projected grid. A label that has no place is named under the map, and is in
-its table. The borders are those of [Natural Earth](https://www.naturalearthdata.com),
-which draws them as they are held rather than as they are claimed.
+its table. Another name for the labels of a dimension, such as `origin: {alias: bus}`, has
+the places of that dimension. The borders are those of
+[Natural Earth](https://www.naturalearthdata.com), which draws them as they are held rather
+than as they are claimed.
 
 ### Dashboards
 
@@ -324,11 +336,19 @@ tiles:
   and as high as its content. A row is 20 pixels. Each tile goes up as far as the ones
   before it in the file let it. So a tile that is moved is a few lines that are moved,
   and one that is resized is one line that is changed.
-- `mark` is `table`, `bar`, `grouped`, `line`, `area`, `cells` or `map`. `bar` stacks
-  what `color` tells apart, and `grouped` puts it side by side.
+- `mark` is `table`, `bar`, `grouped`, `line`, `area`, `cells`, `map` or `sankey`. `bar`
+  stacks what `color` tells apart, and `grouped` puts it side by side.
 - `mark: map` has a circle at the place of each `x`, and `color` cuts it into slices. A pie
   of what does not add up is refused, such as one of scenarios, prices or peaks. Give each
   a map of its own with `facet`.
+- `mark: map` with a `to` has arrows, from the place of each `x` to that of its `to`, such
+  as `x: origin, to: bus`. A flow below zero runs the other way. A change keeps its
+  direction and has a colour for more and one for less.
+- `mark: sankey` has a ribbon from each `x` to its `to`, as wide as its number. All panels
+  of a `facet` share one scale. It is refused for what does not add up, such as prices, and
+  for a change. A view can chain steps, from fuel to region to use, with a row per ribbon.
+  Rows that run in a circle are refused, with the names on it. Of more than 40 names the
+  page draws the largest and says so.
 - `axis: [0, 40000]` sets where the axis of the number starts and ends, or the colours of
   `cells`, and `axis: [null, 40000]` one end alone. The page says how many numbers are
   beyond it. Bars and areas start at 0, so an axis that cuts them off there is refused.
@@ -492,6 +512,9 @@ project:
   elsewhere, and a change is on its own side of zero in every hour;
 - a circle on a map is as large as its number and stands where its place is, anywhere on the
   globe, and the page asks no other server for the borders;
+- an arrow starts and ends at its zones, is as wide as its number in every panel, and covers
+  nothing of the way back; a ribbon is worth the same in every panel; the pointer names the
+  one that it is on;
 - a draft is started, changed, pushed and discarded, and an agent in it is followed, stopped
   and asked again;
 - a broken answer takes its own tile alone, and the page gets over a server that is away;
