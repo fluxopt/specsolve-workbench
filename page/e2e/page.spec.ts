@@ -1,5 +1,7 @@
 import { expect, test, type Page } from '@playwright/test'
 
+import { column, feature, pull, put } from './columns'
+
 /** Every test fails on an error the page logs, whatever else it looks at. */
 test.beforeEach(({ page }) => {
   page.on('pageerror', (error) => expect.soft(error.message, 'an uncaught error on the page').toBe(''))
@@ -9,15 +11,9 @@ test.beforeEach(({ page }) => {
 })
 
 const region = (page: Page, name: string) => page.getByRole('region', { name, exact: true })
-const well = (page: Page, name: string) => page.getByRole('group', { name, exact: true })
 const tab = (page: Page, name: string) => page.getByRole('navigation', { name: 'Pages' }).getByRole('link', { name, exact: true })
 const tick = (page: Page, name: string) => page.getByRole('button', { name: `Compare ${name}`, exact: true })
 const lines = (page: Page, hue: string) => page.locator(`main svg path[stroke="var(--${hue})"]`)
-/** Move a dimension to another place by its menu. */
-async function move(page: Page, dim: string, to: string) {
-  await page.locator('.chip').filter({ hasText: new RegExp(`^${dim}`) }).click()
-  await page.locator('.pop').getByRole('button', { name: to }).click()
-}
 /** The refusal of a request is an answer here, which the browser logs as an error of its own. */
 const expectRefusal = (page: Page) => page.removeAllListeners('console')
 
@@ -29,28 +25,114 @@ test('a quantity is found, and turned by moving its dimensions', async ({ page }
   await expect(region(page, 'Decisions').getByRole('link')).toHaveCount(1)
   await page.keyboard.press('Enter')
   await expect(page.getByRole('heading', { name: 'total', level: 1 })).toBeVisible()
-  await expect(well(page, 'Panels')).toContainText('scenario')
+  await expect(column(page, 'scenario')).toContainText('Panels')
   await expect(page.locator('main figure')).toHaveCount(2)
-  await move(page, 'generator', 'Added up')
-  await expect(well(page, 'Put together')).toContainText('generator')
+  await put(page, 'generator', 'All in one', 'Sum')
+  await expect(column(page, 'generator')).toContainText('sum of all')
   await expect(page.getByRole('button', { name: 'Area', exact: true }), 'nothing is left to stack').toHaveCount(0)
-  await move(page, 'scenario', 'In colours')
+  await put(page, 'scenario', 'On the chart', 'Colour')
   await expect(page.locator('main figure')).toHaveCount(1)
   await expect(page).toHaveURL(/color=scenario.*over.generator=sum/)
   await page.reload()
-  await expect(well(page, 'Colour'), 'the address has the whole view').toContainText('scenario')
+  await expect(column(page, 'scenario'), 'the address has the whole view').toContainText('Colour')
   await page.goBack()
-  await expect(well(page, 'Panels'), 'Back undoes one move').toContainText('scenario')
+  await expect(column(page, 'scenario'), 'Back undoes one move').toContainText('Panels')
 })
 
-test('a dimension is dragged from one place to another', async ({ page }) => {
-  await page.goto('/#/explore?show=p&case=base&case=carbon_cap')
-  await well(page, 'One at a time').getByRole('button', { name: 'day' }).dragTo(well(page, 'Panels'))
-  await expect(well(page, 'Panels')).toContainText('day')
+/** What every card says under the name of its column. */
+const cards = async (page: Page) =>
+  Object.fromEntries(await page.locator('.column[data-dim]').evaluateAll((all) => all.map((one) => [(one as HTMLElement).dataset.dim!, (one as HTMLElement).innerText.replace(/\s+/g, ' ').replace(/^\S+ | [×‹›]/g, '')])))
+const COLOURED = '/#/explore?show=p&mark=area&x=hour&color=generator&facet=scenario&at.year=2045&over.day=mean&case=base&case=carbon_cap'
+
+test('a feature is pulled to another column, and nothing but the two of them changes', async ({ page }) => {
+  await page.goto(COLOURED)
+  await expect(page.locator('main figure')).toHaveCount(2)
+  const before = await cards(page)
+  expect(before).toEqual({ year: '2045', day: 'average of all', generator: 'Colour', hour: 'X axis', scenario: 'Panels' })
+  const after = { ...before, year: 'Colour', generator: 'sum of all' }
+  await pull(page, feature(page, 'generator'), column(page, 'year'), async () => {
+    await expect(page.locator('.column.next'), 'both say what they are about to be').toHaveCount(2)
+    expect(await cards(page)).toEqual(after)
+    await expect(page, 'and nothing is done yet').toHaveURL(/color=generator/)
+  })
+  await expect(page).toHaveURL(/color=year.*over.generator=sum/)
+  expect(await cards(page), 'all that the technologies put out is still there').toEqual(after)
+  await pull(page, feature(page, 'year'), column(page, 'generator'))
+  await expect(page).toHaveURL(/color=generator/)
+  expect(await cards(page), 'the year is the one it was before').toEqual(before)
+})
+
+test('a pull that is given up, or ends beside the columns, does nothing', async ({ page }) => {
+  await page.goto(COLOURED)
+  await expect(page.locator('main figure')).toHaveCount(2)
+  const [url, before] = [page.url(), await cards(page)]
+  await pull(page, feature(page, 'generator'), column(page, 'year'), () => page.keyboard.press('Escape'))
+  await pull(page, feature(page, 'generator'), page.getByRole('heading', { level: 1 }))
+  await pull(page, column(page, 'year'), column(page, 'day'))
+  expect([page.url(), await cards(page)]).toEqual([url, before])
+  await expect(page.locator('.pop'), 'nor does it open a menu').toHaveCount(0)
+})
+
+test('a column gives up its feature, and another one takes it', async ({ page }) => {
+  await page.goto(COLOURED)
+  await page.getByRole('button', { name: 'Take scenario off the chart' }).click()
+  await expect(column(page, 'scenario')).toContainText('base')
+  await expect(page.locator('main figure')).toHaveCount(1)
+  await expect(page.getByRole('button', { name: 'Take hour off the chart' }), 'something has to run across').toHaveCount(0)
+  await pull(page, column(page, 'day'), page.locator('.unused'))
+  await expect(column(page, 'day')).toContainText('Panels')
   await expect(page.locator('main figure')).toHaveCount(3)
-  await expect(well(page, 'One at a time'), 'the cases were the panels, so now one is held').toContainText('scenario base')
-  await page.getByRole('button', { name: 'carbon_cap', exact: true }).last().click()
-  await expect(well(page, 'One at a time')).toContainText('scenario carbon_cap')
+  await column(page, 'scenario').getByRole('button', { name: 'Next scenario' }).click()
+  await expect(column(page, 'scenario')).toContainText('carbon_cap')
+  await expect(column(page, 'scenario').getByRole('button', { name: 'Next scenario' }), 'there are two of them').toBeDisabled()
+  await page.getByRole('button', { name: 'Take day off the chart' }).click()
+  await page.getByRole('button', { name: 'Panels: no column' }).click()
+  await expect(page.locator('.pop').getByRole('button', { name: /^hour/ })).toBeDisabled()
+  await page.locator('.pop').getByRole('button', { name: /^year/ }).click()
+  await expect(page.locator('main figure')).toHaveCount(4)
+})
+
+test('the chart that was asked for comes back once it can be drawn', async ({ page }) => {
+  await page.goto(COLOURED)
+  const mark = (name: string) => page.getByRole('group', { name: 'Draw as' }).getByRole('button', { name, exact: true })
+  await expect(mark('Area')).toHaveAttribute('aria-pressed', 'true')
+  await put(page, 'day', 'All in one', 'Highest')
+  await expect(mark('Line')).toHaveAttribute('aria-pressed', 'true')
+  await expect(page.locator('main')).toContainText('Area does not fit: highest and lowest values do not add up.')
+  await put(page, 'day', 'Only one day', 'summer')
+  await expect(mark('Area')).toHaveAttribute('aria-pressed', 'true')
+  await expect(page.locator('main')).not.toContainText('does not fit')
+})
+
+test('the menu of a column says what else a move changes, and has the keyboard', async ({ page }) => {
+  await page.goto(COLOURED)
+  const opener = column(page, 'year').getByRole('button', { name: 'year: 2045' })
+  await opener.focus()
+  await page.keyboard.press('Enter')
+  const ways = page.locator('.pop').getByRole('group', { name: 'On the chart' })
+  await expect(ways.getByRole('button')).toHaveText([/^X axis.*hour: sum of all$/, /^Colour.*generator: sum of all$/, /^Panels.*scenario: base$/])
+  await expect(ways.getByRole('button').first()).toBeFocused()
+  await page.keyboard.press('Tab')
+  await page.keyboard.press('Enter')
+  await expect(column(page, 'year')).toContainText('Colour')
+  await expect(column(page, 'year').getByRole('button', { name: 'year: Colour' }), 'and is where it was').toBeFocused()
+})
+
+test.describe('by finger', () => {
+  test.use({ hasTouch: true, isMobile: true, viewport: { width: 390, height: 844 } })
+  test('a feature is pulled, and the page is no wider than the phone', async ({ page }) => {
+    await page.goto(COLOURED)
+    await expect(page.locator('main figure')).toHaveCount(2)
+    const middle = async (of: ReturnType<typeof column>) => (({ x, y, width, height }) => ({ x: x + width / 2, y: y + height / 2 }))((await of.boundingBox())!)
+    const [from, to] = [await middle(feature(page, 'generator')), await middle(column(page, 'year'))]
+    const touch = await page.context().newCDPSession(page)
+    const send = (type: 'touchStart' | 'touchMove' | 'touchEnd', at?: { x: number; y: number }) => touch.send('Input.dispatchTouchEvent', { type, touchPoints: at ? [at] : [] })
+    await send('touchStart', from)
+    for (const far of [0.3, 0.7, 1]) await send('touchMove', { x: from.x + (to.x - from.x) * far, y: from.y + (to.y - from.y) * far })
+    await send('touchEnd')
+    await expect(column(page, 'year')).toContainText('Colour')
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390)
+  })
 })
 
 test('a case keeps its colour when another goes', async ({ page }) => {
@@ -59,7 +141,7 @@ test('a case keeps its colour when another goes', async ({ page }) => {
   await expect(lines(page, 'orange'), 'carbon_cap is the second').toHaveCount(1)
   await tick(page, 'base').click()
   await expect(page).toHaveURL(/case=carbon_cap$/)
-  await move(page, 'year', 'Across the chart')
+  await put(page, 'year', 'On the chart', 'X axis')
   await expect(tick(page, 'base')).toHaveAttribute('aria-pressed', 'false')
   await expect(tick(page, 'carbon_cap'), 'the last case stays').toBeDisabled()
   await page.goto('/#/boards/pathway?case=carbon_cap')

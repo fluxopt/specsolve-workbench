@@ -184,8 +184,8 @@ export function Pick({ name, of, on, pick }: { name: string; of: string[]; on: s
   )
 }
 
-/** A button that opens a small panel under it, over all there is, whatever it is in. It closes on Escape, on a click elsewhere, and when *children* say so. */
-export function Menu({ button, className, title, name, children, ...drag }: MenuProps) {
+/** A button that opens a small panel under it, over all there is, whatever it is in. It closes on Escape, on a click elsewhere, and when *children* say so, and the button has the focus again. */
+export function Menu({ button, className, title, name, disabled, children }: MenuProps) {
   const [open, setOpen] = useState(false)
   const opener = useRef<HTMLButtonElement>(null)
   const panel = useRef<HTMLDivElement>(null)
@@ -218,25 +218,25 @@ export function Menu({ button, className, title, name, children, ...drag }: Menu
   }, [open])
   return (
     <>
-      <button ref={opener} className={className} title={title} aria-label={name} aria-haspopup="true" aria-expanded={open} onClick={() => setOpen(!open)} {...drag}>
+      <button ref={opener} className={className} title={title} aria-label={name} aria-haspopup="true" aria-expanded={open} disabled={disabled} onClick={() => setOpen(!open)}>
         {button}
       </button>
       {open && (
         <div className="pop" ref={panel} popover="manual">
-          {children(() => setOpen(false))}
+          {children(() => (setOpen(false), opener.current?.focus()))}
         </div>
       )}
     </>
   )
 }
-interface MenuProps extends Dragged {
+interface MenuProps {
   button: ReactNode
   className?: string
   title?: string
   name?: string
+  disabled?: boolean
   children: (close: () => void) => ReactNode
 }
-type Dragged = globalThis.Pick<React.ButtonHTMLAttributes<HTMLButtonElement>, 'draggable' | 'onDragStart' | 'disabled'>
 
 /** A panel over the page. Escape and a click beside it close it. */
 export function Dialog({ title, close, children }: { title: string; close: () => void; children: ReactNode }) {

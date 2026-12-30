@@ -1,5 +1,7 @@
 import { expect, test, type Locator, type Page } from '@playwright/test'
 
+import { column } from './columns'
+
 /** What has a place is drawn there: a circle as large as its number, a pie of its parts, or a shade for a price. */
 test.use({ baseURL: 'http://localhost:8766' })
 test.beforeEach(({ page }) => {
@@ -12,7 +14,6 @@ interface Answer {
   places: Record<string, [number, number]>
   labels: Record<string, string[]>
 }
-const well = (page: Page, name: string) => page.getByRole('group', { name, exact: true })
 const map = (page: Page) => page.locator('main figure.map')
 const spots = (figure: Locator) => figure.locator('g.spot')
 const middles = (figure: Locator) =>
@@ -37,9 +38,9 @@ test('a click puts a year of output on the map: a pie a region, as large as its 
   const asked = page.waitForResponse((response) => response.url().endsWith('/api/tile') && response.request().postData()!.includes('"map"'))
   await page.getByRole('button', { name: 'Map', exact: true }).click()
   const { rows }: Answer = await (await asked).json()
-  await expect(well(page, 'Places')).toContainText('bus')
-  await expect(well(page, 'Slices')).toContainText('tech')
-  await expect(well(page, 'Put together'), 'the whole year, and not one hour of it').toContainText('snapshot')
+  await expect(column(page, 'bus')).toContainText('Place')
+  await expect(column(page, 'tech')).toContainText('Slices')
+  await expect(column(page, 'snapshot'), 'the whole year, and not one hour of it').toContainText('sum of all')
   await expect(page.locator('main')).toContainText('Added up over snapshot (8760, counted by hours). So MW become MWh.')
   await expect(map(page), 'a panel each scenario').toHaveCount(2)
   const first = map(page).first()
@@ -73,7 +74,7 @@ test('a click puts a year of output on the map: a pie a region, as large as its 
 test('a price has a shade and no size, between the lowest and the highest there are', async ({ page }) => {
   await page.goto('/#/explore?show=dual.balance&case=base&case=dear_gas')
   await page.getByRole('button', { name: 'Map', exact: true }).click()
-  await expect(well(page, 'Panels'), 'cases are no parts of a whole').toContainText('scenario')
+  await expect(column(page, 'scenario'), 'cases are no parts of a whole').toContainText('Panels')
   await expect(page.locator('main')).toContainText('The average over snapshot (8760, counted by hours).')
   await expect(page.locator('main .scale')).toHaveText(/^4\d\.\d\d6\d\.\d\d EUR\/MWh$/)
   await expect(spots(map(page).first())).toHaveCount(10)
@@ -172,7 +173,7 @@ test('a map is on a board, has its numbers as a table, and opens in the explorer
   await expect(region.locator('table').first()).toContainText('Alster')
   await region.getByRole('button', { name: 'Open', exact: true }).click()
   await expect(page.getByRole('button', { name: 'Map', exact: true })).toHaveAttribute('aria-pressed', 'true')
-  await expect(well(page, 'Slices')).toContainText('tech')
+  await expect(column(page, 'tech')).toContainText('Slices')
   await expect(map(page)).toHaveCount(2)
 })
 

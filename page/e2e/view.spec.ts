@@ -2,7 +2,7 @@ import { expect, test, type APIRequestContext } from '@playwright/test'
 
 import type { Dimension, Entry, How } from '../src/api'
 import { moment, stepOf } from '../src/steps'
-import { arranged, asked, CHANNELS, choices, closer, drawnAs, labels, lasting, marks, moved, onBoard, ranged, settled, stacks, stepping, tileOf, viewIn, viewOf, withTerms, type Scope, type View } from '../src/view'
+import { arranged, asked, CHANNELS, choices, closer, drawnAs, isJoined, labels, lasting, marks, moved, onBoard, ranged, settled, stacks, stepping, tileOf, traded, viewIn, viewOf, withTerms, without, type Scope, type View } from '../src/view'
 import { params } from '../src/place'
 
 /** The same numbers on every run, so that a failure can be repeated. */
@@ -61,10 +61,22 @@ async function wander(request: APIRequestContext): Promise<{ wrong: string[]; ti
         view = moved(view, dim, to, scope)
         look()
         const place = together ? 'over' : to
+        const [some, more] = [one(known), one(known)]
+        const swapped = traded(before, some, more, scope)
+        wrong.push(...faults(swapped, scope))
+        const isCurve = before.mark === 'duration' && swapped.mark !== 'duration'
+        const third = known.filter((other) => other !== some && other !== more && !(isCurve && before.sorted.includes(other)))
+        const is = (of: View, dim: string) => JSON.stringify([placesOf(of, dim), of.at[dim] ?? null, placesOf(of, dim)[0] === 'over' ? of.over[dim] : null])
+        wrong.push(...third.filter((dim) => is(before, dim) !== is(swapped, dim)).map((dim) => `${dim} moved though ${some} and ${more} traded places in ${JSON.stringify(before)}`))
         const others = known.some((other) => other !== dim && !(other in before.over))
         if (others && placesOf(view, dim)[0] !== place) wrong.push(`${dim} did not go to ${to} from ${JSON.stringify(before)}`)
         const mark = one([view.mark!, ...choices(view, scope)])
-        view = drawnAs(view, mark, scope)
+        const drawn = drawnAs(view, mark, scope)
+        /** Held at one label, though it was on the chart, nobody asked for that, and its maths says how to put it together. */
+        const lost = (was: View, now: View) => entry.dims.filter((dim) => !['over', 'at'].includes(placesOf(was, dim)[0]!) && placesOf(now, dim)[0] === 'at' && !dims[dim]!.swept && isJoined(scope, dim) && entry.usual[dim])
+        const shrunk = [...lost(before, view).filter((other) => other !== dim || to !== 'at'), ...lost(before, swapped), ...lost(view, drawn)]
+        if (shrunk.length) wrong.push(`only one ${shrunk} is left of ${JSON.stringify([before, view, swapped, drawn])}`)
+        view = drawn
         look()
         if (view.mark !== mark) wrong.push(`it is not drawn as ${mark}, but ${JSON.stringify(view)}`)
       }
@@ -121,6 +133,32 @@ test('what was on a channel takes the place that is left', () => {
   expect([swapped.color, swapped.facet], 'they change places').toEqual(['scenario', 'generator'])
   const held = moved(arranged(P), 'year', 'facet', P)
   expect([held.facet, held.at], 'year was held, so now the cases are').toEqual(['year', { scenario: 'base' }])
+})
+
+test('what leaves the chart shows all of it, or what it did before', () => {
+  const coloured = moved(arranged(P), 'year', 'color', P)
+  expect([coloured.color, coloured.over, coloured.at], 'not the output of the first technology alone').toEqual(['year', { generator: 'sum' }, {}])
+  const left = { at: { generator: 'gas' }, over: {} }
+  expect(moved(arranged(P), 'year', 'color', P, left).at).toEqual({ generator: 'gas' })
+  expect(without(coloured, 'year', P).at, 'a sweep is a solve each, the last one first').toEqual({ year: '2045' })
+  expect(without(arranged(P), 'generator', { ...P, entry: entryOf('source.avail', P.entry.dims, null) }).at, 'no maths says how').toMatchObject({ generator: 'solar' })
+})
+
+test('two dimensions trade places, on the chart and off it', () => {
+  const start = arranged(P)
+  expect(traded(start, 'generator', 'scenario', P)).toMatchObject({ color: 'scenario', facet: 'generator', x: 'hour', at: { year: '2045' }, over: {} })
+  const across = traded(start, 'hour', 'year', P)
+  expect(across, 'the other way round is the same').toEqual(traded(start, 'year', 'hour', P))
+  expect(across).toMatchObject({ x: 'year', color: 'generator', facet: 'scenario', over: { hour: 'sum' }, at: {} })
+  const curve = settled(lasting(arranged(DAYS), DAYS), DAYS)
+  expect(traded(curve, 'day', 'scenario', DAYS), 'cases are not sorted, so one is held').toMatchObject({ mark: 'duration', x: 'hour', color: 'day', sorted: [], facet: null, at: { scenario: 'base' } })
+  expect(traded(curve, 'hour', 'scenario', DAYS), 'whichever of the two it is').toMatchObject({ mark: 'duration', x: 'day', color: 'hour', sorted: [], facet: null, at: { scenario: 'base' } })
+})
+
+test('a curve that is no longer one averages the days that it sorted', () => {
+  const curve = settled(lasting(arranged(DAYS), DAYS), DAYS)
+  expect(curve.sorted).toEqual(['day'])
+  for (const next of [drawnAs(curve, 'line', DAYS), moved(curve, 'year', 'x', DAYS)]) expect([next.mark, next.over.day, next.at.day]).toEqual(['line', 'mean', undefined])
 })
 
 const BALANCE: Entry = {
@@ -311,13 +349,13 @@ test('the hours of a day run down in place of a colour, which gets a panel each'
   expect(tileOf(days, price)).toMatchObject({ mark: 'cells', x: 'snapshot', y: 'snapshot.hour', color: null, facet: 'scenario', every: { snapshot: 'week' } })
   const alone = { ...price, cases: ['base'] }
   expect(every(drawnAs(arranged(alone), 'days', alone), alone), 'one panel has room for each day').toEqual({ snapshot: 'day' })
-  expect(drawnAs(arranged(YEAR), 'days', YEAR), 'the panels are taken, so technologies are looked at one by one').toMatchObject({ facet: 'scenario', at: { generator: 'solar' } })
+  expect(drawnAs(arranged(YEAR), 'days', YEAR), 'the panels are taken, so technologies are added up').toMatchObject({ facet: 'scenario', over: { bus: 'sum', generator: 'sum' }, at: {} })
   const daily = (cases: string[]) => every(settled({ ...days, every: { snapshot: 'day' } }, { ...price, cases }), { ...price, cases })
   expect([daily(['a', 'b']), daily(['a', 'b', 'c'])], '17,520 numbers can be asked for, and 26,280 cannot').toEqual([{ snapshot: 'day' }, { snapshot: 'week' }])
   const single = { ...YEAR, cases: ['base'] }
   expect(drawnAs(arranged(single), 'days', single), 'and beside each other where they are free').toMatchObject({ facet: 'generator', at: {} })
   const beside = settled({ ...arranged(YEAR), color: 'scenario', facet: 'generator' }, YEAR)
-  expect(drawnAs(beside, 'days', YEAR), 'cases are compared before technologies are').toMatchObject({ mark: 'days', facet: 'scenario', at: { generator: 'solar' } })
+  expect(drawnAs(beside, 'days', YEAR), 'cases are compared before technologies are').toMatchObject({ mark: 'days', facet: 'scenario', over: { bus: 'sum', generator: 'sum' }, at: {} })
   expect(moved(days, 'bus', 'color', price), 'a region down the side makes it a plain heat map').toMatchObject({ mark: 'cells', color: 'bus' })
 })
 

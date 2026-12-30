@@ -56,11 +56,13 @@ of are on the left. Tick two cases, and every chart compares them.
   quantities and prices that moves most. Each of these is a link to its chart.
   *Add to board* puts a chart of yours on a board.
 - **Explore** draws any input, decision, result or price of the spec, without SQL
-  and without a file. Each of its dimensions is a chip: show it across the chart,
-  in colours or in panels, put it together into one number, or look at one label
-  at a time. A line under the chart says what was done to the numbers. Beside it
-  are the entry's maths, what it is made from, and for an input the binding that
-  made it.
+  and without a file. Each of its columns is a card, and what a chart has to show
+  them with are the blue features: the X axis, colour and panels. Drag a feature to
+  another column, and the two change places. The cards say what comes of it before
+  you let go, and no other column changes. A column without a feature shows the sum,
+  the average or one label of it, and a click on it offers all of that. A line under
+  the chart says what was done to the numbers. Beside it are the entry's maths, what
+  it is made from, and for an input the binding that made it.
 - **Review** puts what a change writes beside what it does: the files that differ
   from the last commit or from `main`, and for each scenario they touch, the
   results before and after. Two cases compare the same way.
@@ -407,7 +409,8 @@ project:
 - levers are tried, compared and kept as a scenario; a chart goes on a new board,
   and the review shows the file; a changed scenario is beside what it was;
 - wherever a dimension is moved, every dimension is in one place, and the server
-  draws a sample of 120 of the charts that this leads to;
+  draws a sample of 120 of the charts that this leads to; two that trade places move no
+  third one, and what leaves the chart is put together where its maths says how;
 - a change of the model is saved as it was typed, and what mathspec refuses is marked on
   its line and not written;
 - a board is dragged, resized and written on, by pointer and by keyboard, and its file

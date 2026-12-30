@@ -1,4 +1,6 @@
-import { expect, test, type APIRequestContext, type Page } from '@playwright/test'
+import { expect, test, type APIRequestContext } from '@playwright/test'
+
+import { column, put } from './columns'
 
 /** A duration curve: every number of a year from the highest, over how long there is one as high. */
 test.beforeEach(({ page }) => {
@@ -8,18 +10,13 @@ test.beforeEach(({ page }) => {
 type Row = Record<string, string | number>
 const rowsOf = async (request: APIRequestContext, tile: object): Promise<Row[]> =>
   (await (await request.post('/api/tile', { data: { tile: { title: 't', mark: 'table', ...tile } } })).json()).rows
-const well = (page: Page, name: string) => page.getByRole('group', { name, exact: true })
-const put = async (page: Page, from: string, dim: string, to: string) => {
-  await well(page, from).getByRole('button', { name: dim, exact: true }).click()
-  await page.locator('.pop').getByRole('button', { name: to, exact: true }).click()
-}
 const PRICE = '/#/explore?show=dual.balance&case=base&case=carbon_cap'
 
 test('the typical days are sorted into a year, and the pointer says what holds for how long', async ({ page, request }) => {
   await page.goto(PRICE)
   await page.getByRole('button', { name: 'Duration curve', exact: true }).click()
   await expect(page.locator('main')).toContainText('Sorted from the highest, over hour (24) and day (3, counted by weight). At year 2045.')
-  await expect(well(page, 'Sorted over').getByRole('button')).toHaveText(['hour', 'day'])
+  for (const dim of ['hour', 'day']) await expect(column(page, dim)).toContainText('Sorted')
   await expect(page.locator('main figure svg text').filter({ hasText: /^h$/ }), 'what the hours of the days come to').toHaveCount(1)
 
   const at = { year: 2045 }
@@ -69,10 +66,10 @@ test('a curve starts at no time at all, on the axis, and ends with the year', as
 
 test('a dimension is taken out of what is sorted, and put back', async ({ page }) => {
   await page.goto(`${PRICE}&mark=duration&x=hour&sorted=day&color=scenario&at.year=2045`)
-  await put(page, 'Sorted over', 'day', 'A panel each')
+  await put(page, 'day', 'On the chart', 'Panels')
   await expect(page.locator('main figure')).toHaveCount(3)
   await expect(page).toHaveURL(/facet=day/)
-  await put(page, 'Panels', 'day', 'Sorted')
+  await put(page, 'day', 'On the chart', 'Sorted')
   await expect(page.locator('main figure')).toHaveCount(1)
   await expect(page).toHaveURL(/sorted=day/)
 })
