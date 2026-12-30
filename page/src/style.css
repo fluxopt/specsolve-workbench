@@ -25,6 +25,8 @@
   --ramp-low: light-dark(#cce3fd, #10294a);
   --ramp-high: light-dark(#338ced, #257de0);
   --ramp-top: light-dark(#0e3d7e, #cce3fd);
+  --land: light-dark(#f1f1ee, #1e1e1e);
+  --shore: light-dark(#cbcbc6, #3d3d3c);
   --mathspec-ink: var(--ink);
   --mathspec-page: var(--bg);
   --mathspec-surface: var(--side);
@@ -87,14 +89,14 @@ input[type='range'] { accent-color: var(--fill); width: 200px; }
 .act { display: flex; flex-wrap: wrap; gap: 8px 10px; align-items: center; margin: 8px 0; }
 .act label { display: flex; align-items: center; gap: 6px; }
 .act .problems { flex-basis: 100%; }
-.pop { color: var(--ink); position: fixed; inset: auto; margin: 0; z-index: 10; background: var(--bg); border: 1px solid var(--line); border-radius: 9px; box-shadow: 0 8px 26px #0003; padding: 5px; min-width: 190px; max-width: calc(100vw - 16px); max-height: calc(100dvh - 16px); overflow-y: auto; }
+.pop { color: var(--ink); position: fixed; inset: auto; margin: 0; z-index: 10; background: var(--bg); border: 1px solid var(--line); border-radius: 9px; box-shadow: 0 8px 26px #0003; padding: 5px; min-width: 190px; max-width: calc(100vw - 16px); overflow: auto; overscroll-behavior: contain; }
 .pop > :is(button, a) { display: block; width: 100%; padding: 7px 10px; border-radius: 6px; }
 .pop > :is(button, a):is(:hover, :focus-visible) { background: var(--wash); }
 .pop > :is(button, a)[aria-current] { font-weight: 600; color: var(--accent); }
 .pop small { display: block; color: var(--dim); font-weight: 400; }
 .pop > button + p { border-top: 1px solid var(--line); margin-top: 5px; padding-top: 7px; }
 .pop p { margin: 3px 10px 4px; color: var(--dim); font-size: 12px; font-weight: 600; }
-.pop form { display: flex; gap: 6px; padding: 6px 5px 5px; border-top: 1px solid var(--line); margin-top: 4px; }
+.pop form { display: flex; gap: 6px; padding: 6px 5px 5px; border-top: 1px solid var(--line); margin-top: 4px; position: sticky; bottom: -5px; background: var(--bg); }
 .pop form input { width: 150px; }
 .pop .look { display: grid; gap: 8px; border-top: 1px solid var(--line); margin-top: 5px; padding: 9px 10px 7px; max-width: 250px; }
 .pop .look fieldset { display: flex; flex-wrap: wrap; gap: 4px 10px; border: 0; margin: 0; padding: 0; }
@@ -194,6 +196,9 @@ button.item:hover, a.item:hover { background: color-mix(in srgb, var(--ink) 6%, 
 .legend button:hover { background: var(--side); }
 .scale { display: flex; align-items: center; gap: 8px; color: var(--dim); font-size: 13px; margin: 0 0 6px; }
 .scale i { width: 120px; height: 10px; border-radius: 3px; background: linear-gradient(90deg in oklab, var(--ramp-low), var(--ramp-high), var(--ramp-top)); }
+.sizes { gap: 14px; }
+.sizes > span { display: flex; align-items: center; gap: 6px; }
+.sizes b { border: 1.5px solid var(--field); border-radius: 50%; box-sizing: border-box; }
 .panels { display: grid; gap: 10px 18px; grid-template-columns: repeat(var(--n), minmax(0, 1fr)); }
 figure { margin: 0; }
 figcaption { font-size: 13.5px; line-height: 20px; height: 22px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
@@ -362,3 +367,5 @@ dialog h2 { font-size: 18px; overflow-wrap: anywhere; }
   .top, .left, .tabs, .boards, .away, .notice, .pop, .head :is(.btn, .seg), .tile header > :not(.title), .react-resizable-handle { display: none !important; }
   .tile { break-inside: avoid; }
 }
+.cells rect { shape-rendering: crispEdges; }
+.map text { paint-order: stroke; stroke: var(--land); stroke-width: 3px; stroke-linejoin: round; }

@@ -125,6 +125,25 @@ test('an infeasible case says which constraints exclude a solution', async ({ pa
   await expect(page.getByRole('dialog')).toContainText('no_power')
 })
 
+test('a menu longer than the screen scrolls beside its button, and its last field stays in reach', async ({ page }) => {
+  const boards = Object.fromEntries(Array.from({ length: 60 }, (_, at) => [`board-${at}`, `Board ${at}`]))
+  await page.route('**/api/project', async (route) => {
+    const response = await route.fetch()
+    await route.fulfill({ response, json: { ...(await response.json()), dashboards: boards } })
+  })
+  await page.goto('/#/explore?show=emissions')
+  const opener = page.getByRole('button', { name: 'Add to board' })
+  await opener.click()
+  await expect(page.getByLabel('Title of a new board')).toBeInViewport({ ratio: 1 })
+  const [button, menu] = [(await opener.boundingBox())!, (await page.locator('.pop').boundingBox())!]
+  expect(menu.y, 'it does not cover its button').toBeGreaterThanOrEqual(button.y + button.height)
+  expect(menu.y + menu.height, 'and ends on the screen').toBeLessThanOrEqual(page.viewportSize()!.height)
+  await page.getByRole('button', { name: 'Create' }).click({ trial: true })
+  await page.getByRole('button', { name: 'Board 59', exact: true }).scrollIntoViewIfNeeded()
+  await expect(page.getByRole('button', { name: 'Board 59', exact: true })).toBeInViewport()
+  await page.unrouteAll({ behavior: 'ignoreErrors' })
+})
+
 test('a chart goes on a new board, which is a file that the review shows', async ({ page }) => {
   await page.goto('/#/explore?show=emissions&mark=line&x=year&color=scenario&case=base&case=carbon_cap')
   await page.getByRole('button', { name: 'Add to board' }).click()
@@ -155,18 +174,6 @@ test('a chart goes on a new board, which is a file that the review shows', async
   await expect(written).toContainText('dashboards/for-the-council.yaml')
   await expect(written).toContainText('+    mark: grouped')
   await expect(written, 'the board follows the cases that are ticked, rather than naming two').not.toContainText('carbon_cap')
-})
-
-test('a new board can be made beside more than the window has room for', async ({ page }) => {
-  await page.route('**/api/project', async (route) => {
-    const project = await (await route.fetch()).json()
-    const more = Object.fromEntries(Array.from({ length: 40 }, (_, at) => [`more-${at}`, `Board ${at}`]))
-    await route.fulfill({ json: { ...project, dashboards: { ...project.dashboards, ...more } } })
-  })
-  await page.goto('/#/explore?show=emissions&mark=line&x=year&color=scenario&case=base&case=carbon_cap')
-  await page.getByRole('button', { name: 'Add to board' }).click()
-  await page.getByRole('button', { name: 'Create' }).click({ trial: true })
-  await expect(page.getByLabel('Title of a new board')).toBeInViewport()
 })
 
 test('a board that somebody else has written meanwhile is not overwritten', async ({ page, request }) => {

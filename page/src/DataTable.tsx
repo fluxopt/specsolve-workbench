@@ -3,6 +3,7 @@ import { Fragment, useMemo, useState, type ReactNode } from 'react'
 import type { Cell, Labels, Row, Table, Tile } from './api'
 import { heading } from './chart'
 import { label, printer } from './format'
+import { stepOf } from './steps'
 
 const FIRST = 50
 
@@ -61,11 +62,12 @@ export function DataTable({ table, caption }: { table: Table; caption?: string }
 /**
  * The numbers of a tile laid out as its chart is: what runs across in columns, and what colour tells apart in rows.
  *
- * A tile of a view has its rows as they come, because a view says itself how it wants to be read.
+ * A tile of a view has its rows as they come, because a view says itself how it wants to be read. So has a duration
+ * curve, in which every number lasts for another time.
  */
 export function Pivot({ tile, table, labels }: { tile: Tile; table: Table; labels: Labels }) {
   const print = useMemo(() => printer(table.rows, 'value', 'number'), [table])
-  if (tile.show === null) return <DataTable table={table} caption={tile.title} />
+  if (tile.show === null || tile.duration) return <DataTable table={table} caption={tile.title} />
   if (table.rows.length === 0) return <p className="note">There is no row for this selection.</p>
   const down = tile.mark === 'cells' ? tile.y : tile.color
   const of = (column: string | null): Cell[] => {
@@ -82,10 +84,10 @@ export function Pivot({ tile, table, labels }: { tile: Tile; table: Table; label
       {of(tile.facet).map((panel) => (
         <Fragment key={String(panel)}>
           {tile.facet !== null && <h3>{heading(tile.facet, { [tile.facet]: panel }, tile)}</h3>}
-          <Grid head={[down ?? '', ...across.map((one) => (tile.x === null ? 'value' : label(one, tile.every[tile.x])))]} label={tile.title}>
+          <Grid head={[down ?? '', ...across.map((one) => (tile.x === null ? 'value' : label(one, stepOf(tile, tile.x))))]} label={tile.title}>
             {of(down).map((one) => (
               <tr key={String(one)}>
-                <th scope="row">{down === null ? '' : label(one, tile.every[down])}</th>
+                <th scope="row">{down === null ? '' : label(one, stepOf(tile, down))}</th>
                 {across.map((x) => (
                   <td key={String(x)}>{print(cells.get(JSON.stringify([panel, one, x])) ?? null)}</td>
                 ))}

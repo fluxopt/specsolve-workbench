@@ -86,7 +86,14 @@ screen, so a link shows somebody else the same view.
 
 A year of hours is drawn in steps that fit the screen, such as the average of each
 day, and the chart says which. Drag over a part of it to look closer, and the steps
-get finer.
+get finer. As a *Duration curve* it is every hour from the highest to the lowest, and
+the pointer says for how many hours a price is at least so high. *Hour by day* has the
+hours of a day down and the days across, so a noon in summer and an evening in winter are
+each in one corner. A line over the *Hour of the day* is the average day.
+
+Regions with [places](#places) go on a *Map*. A circle is as large as its number, and has
+the technologies as slices. Prices do not add up, so they have a shade and all one size.
+The borders come with the page, so a map asks no other server for anything.
 
 What breaks stays small. A tile that cannot be drawn says so in its own place, and
 the others stay. While the server is away the page says that too, keeps what is on
@@ -126,6 +133,7 @@ project.yaml       the levers, the sweep, the solver, the weights and units, the
 model.yaml         the spec, in mathspec's language
 data/              raw tables, csv or parquet
 bindings/          one query per name the spec declares
+places/            where the labels of a dimension are, for a map
 scenarios/         levers and patches, by name
 patches/           changes to the spec
 views/             queries over the runs
@@ -182,6 +190,21 @@ patches: [no_new_gas]
 A lever may list its `choices` in `project.yaml`. A scenario that sets another
 value is refused, and the page offers them as a list.
 
+### Places
+
+A query under `places/` says where the labels of a dimension are, in degrees.
+`places/bus.sql` is all that a map of regions needs:
+
+```sql
+select bus, lon, lat from raw.region
+```
+
+No solve reads it, so a place that is corrected leaves every run as it is. `check` refuses
+a label that is in two places, and a number that is no longitude or latitude, such as the
+metres of a projected grid. A label that has no place is named under the map, and is in
+its table. The borders are those of [Natural Earth](https://www.naturalearthdata.com),
+which draws them as they are held rather than as they are claimed.
+
 ### Dashboards
 
 A tile shows an entry of the spec, or a view:
@@ -203,6 +226,12 @@ tiles:
   and all of the last day included. `every: {snapshot: day}` draws a scale in steps,
   or `every: {hour: 6}` where its labels are numbers. A step is the average of what is
   in it, unless `over` says otherwise.
+- A channel may name a part of a time: `x: snapshot.hour` is the average day, and there
+  are `snapshot.weekday` and `snapshot.month`. With `mark: cells`, `x: snapshot`,
+  `every: {snapshot: day}` and `y: snapshot.hour`, each hour of each day is a cell.
+- `duration: [snapshot]` in place of `x` makes a `line` a duration curve. It sorts every
+  number of the dimensions it lists from the highest, over how long each lasts.
+  `duration: [hour, day]` sorts the hours of typical days into a year.
 - `view` is a query under `views/`, for what one entry cannot say. The tile names
   the columns to draw.
 - `summary` is a tile the page lays out on its own: `figures`, the key figures of each
@@ -215,8 +244,11 @@ tiles:
   and as high as its content. A row is 20 pixels. Each tile goes up as far as the ones
   before it in the file let it. So a tile that is moved is a few lines that are moved,
   and one that is resized is one line that is changed.
-- `mark` is `table`, `bar`, `grouped`, `line`, `area` or `cells`. `bar` stacks
+- `mark` is `table`, `bar`, `grouped`, `line`, `area`, `cells` or `map`. `bar` stacks
   what `color` tells apart, and `grouped` puts it side by side.
+- `mark: map` has a circle at the place of each `x`, and `color` cuts it into slices. A pie
+  of what does not add up is refused, such as one of scenarios, prices or peaks. Give each
+  a map of its own with `facet`.
 - `axis: [0, 40000]` sets where the axis of the number starts and ends, or the colours of
   `cells`, and `axis: [null, 40000]` one end alone. The page says how many numbers are
   beyond it. Bars and areas start at 0, so an axis that cuts them off there is refused.
@@ -258,6 +290,9 @@ units: {hour: h, p: MW, weight: 1} # what a quantity is in, and what one label o
 - **Order.** What is added up comes first, then averages, then the highest and the
   lowest. So the peak of a region's output is the peak of its plants together, and not
   the sum of peaks at different hours.
+- **Duration.** A curve is sorted after everything else is put together. A label lasts
+  as long as its weight, so 24 hours of three typical days come to 8,760. The page gets
+  the points that a chart can tell apart, at most 800 a curve, and each of them is exact.
 - **Units.** Added up over hours, MW become MWh, and EUR/h become EUR. Regions beside
   each other add up to more MW. Where `units` says too little, the number has no unit,
   and a line says what is missing. Nothing is converted.
@@ -330,9 +365,9 @@ names a column the model no longer has is found before anything is solved.
 
 `uv run pytest`:
 
-- 75 mistakes in a project folder are each named by their file, before a solve;
+- 105 mistakes in a project folder are each named by their file, before a solve;
 - what a tile puts together is what a plain loop over the archive's rows makes of it,
-  for 240 tiles drawn at random over six kinds of entry;
+  for 240 tiles drawn at random over six kinds of entry, and for 100 duration curves;
 - what moves between two scenarios is the number that its own chart draws;
 - the same question is one run, and another question is another;
 - a query cannot write, read outside `runs/`, or reach the network;
@@ -354,7 +389,10 @@ project:
   puts every tile where it was dropped, on 3,000 boards drawn at random; every step is
   taken back; every tile of every board is as high as its content on three screens;
 - a year of hours opens in steps, a drag looks closer, and what is on screen goes on a
-  board;
+  board; what the pointer says of a duration curve, and of an hour of a day, is true of
+  the prices behind it;
+- a circle on a map is as large as its number and stands where its place is, anywhere on the
+  globe, and the page asks no other server for the borders;
 - a broken answer takes its own tile alone, and the page gets over a server that is away;
 - no page logs an error, or is wider than a phone.
 

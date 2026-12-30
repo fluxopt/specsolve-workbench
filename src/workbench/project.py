@@ -5,6 +5,7 @@
     patches/*.yaml     changes to the spec, laid over it by the scenarios that name them
     data/*             raw tables, csv or parquet
     bindings/*         one query per name the spec declares, .sql or .py
+    places/*.sql       where the labels of a dimension are, for a map
     scenarios/*.yaml   levers and patches, by name
     views/*.sql        queries over the runs
     dashboards/*.yaml  views as tables and charts
@@ -184,9 +185,21 @@ class Tile(_File):
     ``{snapshot: day}`` or ``{hour: 24}``, and draws the average of each, or
     what ``over`` says of it.
 
+    ``map`` has a circle at the place of each ``x``, which ``places/<x>.sql``
+    says. ``color`` makes it a pie, so the numbers of a circle add up.
+
     With ``summary``, it is one the page knows how to make: ``figures``, the key
     figures of every scenario side by side, or ``differences``, what each of the
     others sets and does otherwise than the first.
+
+    A channel may name a part of a time, as ``snapshot.hour``, and also
+    ``weekday`` and ``month``. Its labels are then put together by it, all the
+    hours at six for one, or those of one step where ``every`` cuts the time on
+    another channel. That is an average too, or what ``over`` says of the time.
+
+    ``duration`` makes the line a duration curve: the numbers of the dimensions
+    it lists, sorted from the highest, over how long each lasts, which is the
+    weight of its label.
 
     ``axis`` sets the first and the last number of the axis, or of the colours
     of ``cells``, with null for an end that the rows decide. ``order: size``
@@ -201,7 +214,7 @@ class Tile(_File):
     summary: Literal['figures', 'differences'] | None = None
     view: str | None = None
     show: str | None = None
-    mark: Literal['table', 'bar', 'grouped', 'line', 'area', 'cells'] = 'table'
+    mark: Literal['table', 'bar', 'grouped', 'line', 'area', 'cells', 'map'] = 'table'
     x: str | None = None
     y: str | None = None
     color: str | None = None
@@ -210,18 +223,36 @@ class Tile(_File):
     range: dict[str, Annotated[list[Label], Field(min_length=2, max_length=2)]] = {}
     every: dict[str, Period | Annotated[StrictInt, Field(gt=1)]] = {}
     over: dict[str, Literal['sum', 'mean', 'max', 'min']] = {}
+    duration: Annotated[list[str], Field(min_length=1)] | None = None
     axis: Annotated[list[StrictInt | Finite | None], Field(min_length=2, max_length=2)] | None = None
     order: Literal['size'] | None = None
     unit: str = ''
     description: str = ''
     place: Place = Field(default_factory=Place)
 
+    def _lasting(self) -> None:
+        """Refuse a duration curve that is no line, that says what x is, or that sorts what is somewhere else."""
+        if self.duration is None:
+            return
+        if self.mark != 'line':
+            raise ValueError(f"'duration' is drawn as a line, so 'mark' is 'line' and not '{self.mark}'")
+        if self.x is not None:
+            raise ValueError('how long a number lasts is drawn as x, so leave x out')
+        if 'scenario' in self.duration:
+            raise ValueError('scenarios are alternatives, so none lasts longer than another')
+        if 'scenario' in self.over:
+            raise ValueError(
+                "a duration curve is of one scenario. Name 'scenario' as color or facet, or hold it with 'at'"
+            )
+        if twice := {self.color, self.facet, *self.over, *self.parts.values()} & set(self.duration):
+            raise ValueError(f"'{min(twice)}' is sorted along 'duration', so it is on no channel and not in 'over'")
+
     @model_validator(mode='after')
     def _reaching(self) -> Self:
         if self.axis is None:
             return self
-        if self.mark == 'table':
-            raise ValueError("a table has no 'axis'")
+        if self.mark in ('table', 'map'):
+            raise ValueError(f"a {self.mark} has no 'axis'")
         low, high = self.axis
         if low is not None and high is not None and low >= high:
             raise ValueError(f'axis: {low} is not below {high}')
@@ -231,11 +262,17 @@ class Tile(_File):
         return self
 
     @property
+    def parts(self) -> dict[str, str]:
+        """The time that each channel of an entry is of, where it names a part of one, as ``snapshot.hour``."""
+        named = [self.x, self.y, self.color, self.facet] if self.show else []
+        return {column: column.partition('.')[0] for column in named if column and '.' in column}
+
+    @property
     def drawn(self) -> Self:
         """The tile with every channel named: an entry's value is the height of a chart, or the colour of its cells."""
         if self.show is None or self.mark == 'table':
             return self
-        return self.model_copy(update={self._implied: 'value'})
+        return self.model_copy(update={self._implied: 'value'} | ({'x': 'duration'} if self.duration else {}))
 
     @property
     def _implied(self) -> str:
@@ -255,10 +292,11 @@ class Tile(_File):
                 raise ValueError(f"a {made} is laid out by the page, so leave '{min(more)}' out")
         if self.order and self.mark not in ('bar', 'grouped', 'cells'):
             raise ValueError(f"a {self.mark} has no 'order': only bars and cells can stand by their size")
-        if self.show is None and (self.at or self.over or self.range or self.every):
-            raise ValueError("'at', 'range', 'every' and 'over' go with 'show'. Narrow a view in its query")
+        if self.show is None and (self.at or self.over or self.range or self.every or self.duration):
+            raise ValueError("'at', 'range', 'every', 'over' and 'duration' go with 'show'. Narrow a view in its query")
         if self.show is not None and getattr(self, self._implied) is not None:
             raise ValueError(f"the value of '{self.show}' is drawn as {self._implied}, so leave {self._implied} out")
+        self._lasting()
         needed = {'table': [], 'cells': ['x', 'y', 'color']}.get(self.mark, ['x', 'y'])
         if missing := [channel for channel in needed if getattr(self.drawn, channel) is None]:
             raise ValueError(f"a tile with mark '{self.mark}' names a column as {' and '.join(missing)}")
@@ -267,8 +305,17 @@ class Tile(_File):
             raise ValueError(
                 f"'{min(twice)}' is on a channel, so 'over' cannot put it together, unless 'every' cuts it into steps"
             )
+        if whole := (set(self.parts.values()) & channels) - self.every.keys():
+            raise ValueError(
+                f"'{min(whole)}' is on a channel beside a part of it, "
+                f"so cut it into steps with 'every', as {{{min(whole)}: day}}"
+            )
         if off := self.every.keys() - channels:
             raise ValueError(f"'every' cuts '{min(off)}' into steps to draw, so name it as x, y, color or facet")
+        if self.mark == 'map' and self.color == 'scenario':
+            raise ValueError(
+                'a pie has the parts of a whole, and scenarios are alternatives. Give each a map of its own with facet'
+            )
         if self.over.get('scenario') == 'sum':
             raise ValueError('scenarios are alternatives, so they do not add up')
         if both := self.range.keys() & self.at.keys():

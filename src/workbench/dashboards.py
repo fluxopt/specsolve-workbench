@@ -14,7 +14,7 @@ from typing import Any
 
 import polars as pl
 
-from workbench import aggregate, sql
+from workbench import aggregate, places, sql
 from workbench.project import Dashboard, Project, ProjectError, Tile
 from workbench.warehouse import SEARCHED, SECONDS, Warehouse
 
@@ -33,7 +33,7 @@ def check(project: Project, views: Mapping[str, pl.Schema], tables: Mapping[str,
             another view is left alone, because the view is reported already.
         tables: The columns of each entry of the spec, by its table, as ``primal.p``.
     """
-    problems = []
+    problems, placed = [], places.files(project)
     for name, dashboard in project.dashboards.items():
         where, used = f'dashboards/{name}.yaml', []
         for at, tile in enumerate(dashboard.tiles):
@@ -43,8 +43,12 @@ def check(project: Project, views: Mapping[str, pl.Schema], tables: Mapping[str,
             elif schema is not None:
                 used.append(schema)
                 held = {column for column, pick in dashboard.filters.items() if pick == 'one'}
-                if wrong := _unsettled(tile, schema, held) or _mismatch(tile.drawn, schema):
+                if wrong := _unsettled(tile, schema, held, project.settings.weights) or _mismatch(
+                    tile.drawn, _made(tile, schema)
+                ):
                     problems.append(f'{where}: tiles.{at}: {wrong}')
+                elif tile.mark == 'map' and tile.x not in placed:
+                    problems.append(f'{where}: tiles.{at}: x: {places.NOWHERE.format(tile.x)}')
             elif tile.view not in project.views:
                 problems.append(f'{where}: tiles.{at}: views/{tile.view}.sql does not exist')
         for column in dashboard.filters:
@@ -73,6 +77,16 @@ def _columns(
     return {'scenario': pl.String(), **{name: dtype for name, dtype in found.items() if name != 'run'}}
 
 
+def _made(tile: Tile, schema: Mapping[str, pl.DataType]) -> Mapping[str, pl.DataType]:
+    """The columns that *tile* has once it is drawn: those of its entry, the parts of a time, and how long a number lasts."""
+    parts = {column: aggregate.PARTS[_part(column)].dtype for column in tile.parts}
+    return {**schema, **parts, **({'duration': pl.Float64()} if tile.duration else {})}
+
+
+def _part(column: str) -> str:
+    return column.rpartition('.')[2]
+
+
 def _mismatch(tile: Tile, schema: Mapping[str, pl.DataType]) -> str | None:
     """The first column *tile* names that it does not have, or that is no number where a number is drawn."""
     for channel in ('x', 'y', 'color', 'facet'):
@@ -87,7 +101,7 @@ def _mismatch(tile: Tile, schema: Mapping[str, pl.DataType]) -> str | None:
     return f"a tile with mark '{tile.mark}' needs {needs}, and '{value(tile, schema)}' is text"
 
 
-def _unsettled(tile: Tile, schema: Mapping[str, pl.DataType], held: set[str]) -> str | None:
+def _unsettled(tile: Tile, schema: Mapping[str, pl.DataType], held: set[str], weights: Mapping[str, str]) -> str | None:
     """What *tile* says of a dimension that the entry does not have or that is of another kind, or the first it leaves open.
 
     Adding a dimension up unasked draws a number nobody meant, so it is refused.
@@ -96,17 +110,30 @@ def _unsettled(tile: Tile, schema: Mapping[str, pl.DataType], held: set[str]) ->
         tile: A tile of an entry. One of a view has nothing to settle.
         schema: The entry's columns.
         held: What a filter holds at one label.
+        weights: The parameter that each dimension counts by, as project.yaml has it.
     """
     if tile.show is None:
         return None
-    dims = [column for column in schema if column != 'value']
-    for key, named in (('at', tile.at), ('range', tile.range), ('every', tile.every), ('over', tile.over)):
+    dims = _dims(schema)
+    lasting = tile.duration or []
+    for key, named in (
+        ('at', tile.at), ('range', tile.range), ('every', tile.every), ('over', tile.over), ('duration', lasting),
+    ):  # fmt: skip
         if wrong := [column for column in named if column not in dims]:
             return f"{key}: {tile.show} has no dimension '{wrong[0]}'. It has: {', '.join(dims)}"
     if wrong := _misjudged(tile, schema):
         return wrong
+    if lasting and 'duration' in schema:
+        return f"{tile.show} has a dimension 'duration' of its own, which a curve over how long cannot have beside it"
+    if wrong := [dim for dim in lasting if dim not in weights and not _is_scale(schema[dim])]:
+        return (
+            f"duration: the labels of '{wrong[0]}' are names, and nothing says how long one lasts. "
+            "Say so with 'weights' in project.yaml, or put it together with 'over'"
+        )
+    if wrong := _parted(tile, schema):
+        return wrong
     held = held | {column for column, kept in tile.at.items() if len(_listed(kept)) == 1}
-    shown = {tile.x, tile.y, tile.color, tile.facet} | tile.over.keys()
+    shown = {tile.x, tile.y, tile.color, tile.facet, *lasting, *tile.parts.values()} | tile.over.keys()
     if loose := [column for column in dims if column not in shown | held]:
         return (
             f"nothing says what to do with '{loose[0]}'. "
@@ -115,10 +142,29 @@ def _unsettled(tile: Tile, schema: Mapping[str, pl.DataType], held: set[str]) ->
     return None
 
 
+def _parted(tile: Tile, schema: Mapping[str, pl.DataType]) -> str | None:
+    """A channel that names a part of what is no time, or a part that a time has not."""
+    for channel in ('x', 'y', 'color', 'facet'):
+        column = getattr(tile, channel)
+        if (dim := tile.parts.get(column)) is None:
+            continue
+        if dim not in schema:
+            return f"{channel}: {tile.show} has no dimension '{column}'. It has: {', '.join(_dims(schema))}"
+        if _part(column) not in aggregate.PARTS:
+            return f"{channel}: '{dim}' has no part '{_part(column)}'. It has: {', '.join(aggregate.PARTS)}"
+        if not schema[dim].is_temporal():
+            return f"{channel}: '{dim}' is no time, so it has no {_part(column)}"
+    return None
+
+
+def _dims(schema: Mapping[str, pl.DataType]) -> list[str]:
+    return [column for column in schema if column != 'value']
+
+
 def _misjudged(tile: Tile, schema: Mapping[str, pl.DataType]) -> str | None:
     """A range or a step that the labels of its dimension are of no kind for."""
     for column in [*tile.range, *tile.every]:
-        if not (schema[column].is_numeric() or schema[column].is_temporal()):
+        if not _is_scale(schema[column]):
             key = 'range' if column in tile.range else 'every'
             return f"{key}: the labels of '{column}' are names, in no order of size. Keep some of them with 'at'"
     for column, every in tile.every.items():
@@ -131,6 +177,10 @@ def _misjudged(tile: Tile, schema: Mapping[str, pl.DataType]) -> str | None:
         if wrong := [end for end in ends if not (_is_time if schema[column].is_temporal() else _is_number)(end)]:
             return f"range: '{wrong[0]}' is not {kind}, which the labels of '{column}' are"
     return None
+
+
+def _is_scale(dtype: pl.DataType) -> bool:
+    return dtype.is_numeric() or dtype.is_temporal()
 
 
 def _is_number(label: Any) -> bool:
@@ -248,8 +298,8 @@ class _Page:
         found = {}
         for tile in self.tiles:
             schema = self.schemas[_named(tile)]
-            if not (isinstance(schema, str) or _mismatch(tile.drawn, schema)):
-                found |= dict.fromkeys(_labelled(tile.drawn, schema))
+            if not (isinstance(schema, str) or _mismatch(tile.drawn, _made(tile, schema))):
+                found |= dict.fromkeys(_labelled(tile.drawn, _made(tile, schema)))
         return found
 
     def filter(self, column: str, pick: str, chosen: Sequence[str]) -> dict[str, Any]:
@@ -268,7 +318,7 @@ class _Page:
             return {'problem': schema}
         kept = {one['column']: one['chosen'] for one in filters if one['column'] in schema}
         one = {column for column, labels in kept.items() if len(labels) == 1 and column not in tile.at}
-        if wrong := _unsettled(tile, schema, one):
+        if wrong := _unsettled(tile, schema, one, self.warehouse.project.settings.weights):
             return {'problem': wrong}
         said = {}
         try:
@@ -277,6 +327,9 @@ class _Page:
             else:
                 drawn = aggregate.draw(self.warehouse, tile, kept, ROWS + 1)
                 rows, said = drawn.rows, {'said': drawn.said, 'mind': drawn.mind, 'measured': drawn.unit}
+                said |= {'lasting': drawn.lasting} if tile.duration else {}
+                said |= {'rate': drawn.rate} if tile.mark == 'map' else {}
+            said |= {'places': places.read(self.warehouse.project, tile.x)} if tile.mark == 'map' else {}
         except ProjectError as error:
             return {'problem': str(error)}
         found = problem(tile.drawn, rows)
@@ -345,6 +398,8 @@ def labelled(warehouse: Warehouse, column: str, present: list[Any]) -> list[Any]
     """
     if column == 'scenario':
         known = warehouse.order
+    elif (part := _part(column)) != column and part in aggregate.PARTS:
+        known = list(aggregate.PARTS[part].labels)
     else:
         try:
             rows = warehouse.query(f'select {sql.name(column)} as label from source.{sql.name(column)}')

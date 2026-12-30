@@ -78,11 +78,13 @@ export interface Dimension {
   labels: Cell[]
   /** The parameter that says how many each label stands for. */
   stands: string | null
+  /** Whether a file under `places/` says where each label is, so that a map can be drawn. */
+  placed: boolean
 }
 
 /** How labels are put together: added up, averaged, or the highest or lowest of them. */
 export type How = 'sum' | 'mean' | 'max' | 'min'
-export type Mark = 'table' | 'bar' | 'grouped' | 'line' | 'area' | 'cells'
+export type Mark = 'table' | 'bar' | 'grouped' | 'line' | 'area' | 'cells' | 'map'
 /** Where a tile is on its board of 12 columns. What it leaves open is up to `grid.ts`. */
 export interface Place {
   left: number | null
@@ -105,6 +107,8 @@ export interface Tile {
   range: Record<string, [Cell, Cell]>
   every: Record<string, string | number>
   over: Record<string, How>
+  /** The dimensions whose numbers a duration curve sorts, over how long each lasts. */
+  duration: string[] | null
   /** Where the axis of the number starts and ends, or the colours of cells, with `null` for an end that the rows decide. */
   axis: [number | null, number | null] | null
   /** `size` puts the names of bars and cells from the largest to the smallest. */
@@ -114,8 +118,20 @@ export interface Tile {
   place: Place
 }
 export type Labels = Record<string, Cell[]>
-/** A tile with its rows and, of an entry, what was done to its numbers, what there is to mind in them, and what they are in. */
-export type Shown = Tile & ({ problem: string } | (Table & { said?: string; mind?: string[]; measured?: string }))
+/** What the server says of the rows of a tile: of an entry all but the last, and of a map the last two. */
+export interface Drawing {
+  /** What was done to the numbers, and what there is to mind in them. */
+  said?: string
+  mind?: string[]
+  /** What the numbers are in, and what the length of a duration curve is in. */
+  measured?: string
+  lasting?: string
+  /** Whether they are prices or shares, two of which come to nothing together. */
+  rate?: boolean
+  /** The longitude and the latitude of each label. */
+  places?: Record<string, [number, number]>
+}
+export type Shown = Tile & ({ problem: string } | (Table & Drawing))
 export interface Filter {
   column: string
   pick: 'one' | 'many'
@@ -384,7 +400,7 @@ export const useText = () => useQuery({ queryKey: ['text'], queryFn: () => call<
 export const useSaveText = () =>
   useMutation({ mutationFn: (typed: Text) => call<{ digest: string }>('model', post(typed, 'PUT')), onSettled: after(() => reread('text')) })
 
-export type Answer = Table & { more: boolean; problem: string | null; labels: Labels }
+export type Answer = Table & Pick<Drawing, 'places'> & { more: boolean; problem: string | null; labels: Labels }
 export const useSelect = () =>
   useMutation({ mutationFn: (asked: { sql: string; tile: Tile | null }) => call<Answer>('query', post(asked)) })
 

@@ -8,9 +8,9 @@ from pathlib import Path
 
 import polars as pl
 import pytest
-from conftest import PATHWAY, write
+from conftest import DISPATCH, PATHWAY, write
 
-from workbench import Project, dashboards, run
+from workbench import Project, dashboards, entries, run
 from workbench.project import Tile
 from workbench.runs import find
 from workbench.warehouse import Warehouse
@@ -65,6 +65,7 @@ SEASONS = {
         from (select unnest(range(timestamp '2030-01-01 05:00', timestamp '2030-01-03 17:00', interval 1 hour)) as time)
         cross join (select unnest(['winter', 'summer']) as season)
         """,
+    'places/season.sql': "select 'winter' as season, 11 as lon, 47.5 as lat",
     'scenarios/base.yaml': '',
     'scenarios/peak.yaml': 'levers: {demand: 1.4}',
 }  # fmt: skip
@@ -112,8 +113,21 @@ STEPS: dict[str, Callable[[datetime], datetime]] = {
 }
 
 
+#: What a time has in common with others.
+PARTS: dict[str, Callable[[datetime], int | str]] = {
+    'time.hour': lambda at: at.hour,
+    'time.weekday': lambda at: ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'][at.weekday()],
+    'time.month': lambda at: at.strftime('%b'),
+}
+
+
 def put(dims: list[str], rows: Rows, tile: dict, counted: bool) -> Rows:
     """The numbers of *tile* by the plainest loop there is: one pass over the rows for each way to put them together."""
+    parts = [one for one in tile['drawn'] if one in PARTS]
+    if parts:
+        at = dims.index('time')
+        rows = {(*key, *(PARTS[one](key[at]) for one in parts)): value for key, value in rows.items()}
+        dims = [*dims, *parts]
     keep = {dim: set(some if isinstance(some, list) else [some]) for dim, some in tile['at'].items()}
     ends = {dim: tuple(map(datetime.fromisoformat, some)) for dim, some in tile['range'].items()}
     if ends and len(tile['range']['time'][1]) == 10:
@@ -124,7 +138,7 @@ def put(dims: list[str], rows: Rows, tile: dict, counted: bool) -> Rows:
         if all(one in keep.get(dim, {one}) for dim, one in zip(dims, key, strict=True))
         and all(ends[dim][0] <= one <= ends[dim][1] for dim, one in zip(dims, key, strict=True) if dim in ends)
     }
-    how = dict.fromkeys(tile['every'], 'mean') | tile['over']
+    how = dict.fromkeys(tile['every'], 'mean') | dict.fromkeys(['time'] if parts else [], 'mean') | tile['over']
     for one in ('sum', 'mean', 'max', 'min'):
         now = [dim for dim in dims if how.get(dim) == one]
         if not now:
@@ -177,6 +191,13 @@ def asked(dims: list[str], pick: random.Random) -> dict:
                 ]
             else:
                 tile['at'][dim] = pick.sample(LABELS[dim], 2)
+    if 'time' in dims and pick.random() < 0.4:
+        parts = pick.sample(list(PARTS), pick.choice([1, 1, 2]))[: 3 - len(tile['drawn'])]
+        if parts and 'time' in tile['drawn']:
+            tile['every'].setdefault('time', pick.choice(list(STEPS)))
+        if parts and pick.random() < 0.5 and tile['over'].get('time') == 'mean':
+            del tile['over']['time']
+        tile['drawn'] += parts
     return tile
 
 
@@ -188,7 +209,7 @@ def test_a_tile_is_what_a_plain_loop_makes_of_the_rows(seasons, table: str):
     project, runs = seasons
     warehouse, pick = Warehouse(project, runs), random.Random(table)
     dims, rows = archived(runs, table)
-    wrong, seen = [], 0
+    wrong, seen, parted = [], 0, 0
     for _ in range(40):
         one = asked(dims, pick)
         channels = dict(zip(('x', 'color', 'facet'), one['drawn'], strict=False))
@@ -202,13 +223,91 @@ def test_a_tile_is_what_a_plain_loop_makes_of_the_rows(seasons, table: str):
             wrong.append((one, found['problem']))
             continue
         want = put(dims, rows, one, counted=table != 'expression.yearly')
-        columns = [dim for dim in dims if dim in one['drawn']]
+        columns = [dim for dim in [*dims, *(part for part in one['drawn'] if part in PARTS)] if dim in one['drawn']]
+        parted += columns != [dim for dim in columns if dim in dims]
         have = {tuple(row[dim] for dim in columns): row['value'] for row in found['rows'].to_dicts()}
         seen += len(want)
         if have != pytest.approx(want, rel=1e-9, abs=1e-9):
             wrong.append((one, list(want.items())[:3], list(have.items())[:3]))
     assert not wrong, f'{len(wrong)} of 40 tiles differ, the first being {wrong[0]}'
     assert seen > 100, 'the tiles have numbers to compare'
+    assert parted > 5 or 'time' not in dims, 'and some of them tell the hours of a day apart'
+
+
+@pytest.mark.parametrize('table', ['primal.p', 'source.load', 'dual.balance', 'expression.spend', 'expression.yearly'])
+def test_a_duration_curve_is_true_at_every_point_it_has(seasons, table: str):
+    """Twenty curves of each entry: as long as a point says, a plain loop finds numbers as high as it, and no longer.
+
+    ``yearly`` has the days in it, and an hour of winter lasts as many days all the same.
+    """
+    project, runs = seasons
+    warehouse, pick = Warehouse(project, runs), random.Random(table)
+    dims, rows = archived(runs, table)
+    seen = 0
+    for _ in range(20):
+        lasting = pick.choice([['time'], ['season', 'time'], ['time', 'season']])
+        rest = pick.sample([dim for dim in dims if dim not in lasting], len(dims) - len(lasting))
+        put_together = {
+            dim: pick.choice(['sum', 'mean', 'max', 'min']) for dim in rest if dim not in ('scenario', 'season')
+        }
+        over = {dim: how for dim, how in put_together.items() if pick.random() < 0.6}
+        shown = [dim for dim in rest if dim not in over]
+        at = {dim: pick.choice(LABELS[dim]) for dim in shown[2:]}
+        ends = {'time': ['2030-01-02', '2030-01-02']} if pick.random() < 0.3 else {}
+        one = {'drawn': [*lasting, *shown[:2]], 'at': at, 'range': ends, 'every': {}, 'over': over}
+        channels = dict(zip(('color', 'facet'), shown, strict=False))
+        found = dashboards.draw(
+            warehouse,
+            Tile(title='t', show=table, mark='line', duration=lasting, **channels, at=at, range=ends, over=over),
+        )
+        assert 'problem' not in found, (one, found)
+        curves = defaultdict(list)
+        for key, value in put(dims, rows, one, counted=table != 'expression.yearly').items():
+            named = dict(zip([dim for dim in dims if dim in one['drawn']], key, strict=True))
+            lasts = DAYS[named['season']] if 'season' in lasting else 1.0
+            curves[tuple(named[dim] for dim in shown[:2])].append((value, lasts))
+        points = defaultdict(list)
+        for row in found['rows'].to_dicts():
+            points[tuple(row[dim] for dim in shown[:2])].append((row['duration'], row['value']))
+        assert points.keys() == curves.keys(), one
+        for name, some in points.items():
+            numbers = curves[name]
+            for lasts, value in some:
+                higher = sum(weight for number, weight in numbers if number > value + 1e-9)
+                as_high = sum(weight for number, weight in numbers if number >= value - 1e-9)
+                assert higher < lasts <= as_high, (one, name, value)
+            values = [value for _, value in some]
+            every = [value for value, _ in numbers]
+            assert (max(values), min(values)) == pytest.approx((max(every), min(every))), 'both ends are there'
+            seen += len(some)
+    assert seen > 100, 'the curves have points to compare'
+
+
+def test_a_long_curve_loses_no_more_than_a_pixel(tmp_path, dispatch):
+    """Points that a chart cannot tell apart are left out, and the peak and the last hour never are."""
+    hours = "select unnest(range(timestamp '2030-01-01', timestamp '2031-01-01', interval 1 hour)) as time"
+    long = {
+        'bindings/time.sql': f'{hours} order by time',
+        'bindings/load.sql': f'select time, 1 + 40 * abs(sin(epoch(time) / 7919)) + if(epoch(time) % 1e6 = 0, 9, 0) as value from ({hours})',
+    }  # fmt: skip
+    project = dispatch(long)
+    run(project, 'base', runs=tmp_path)
+    warehouse = Warehouse(project, tmp_path)
+    tile = Tile(title='t', show='load', mark='line', duration=['time'], at={'scenario': 'base'})
+    points = dashboards.draw(warehouse, tile)['rows']
+    numbers = pl.read_parquet(tmp_path / find(tmp_path, 'base').run / 'sources' / 'load.parquet')['value']
+    assert numbers.len() == 8760
+    assert 200 < points.height < 802, 'enough for a chart, whatever the length of the year'
+    curve = numbers.sort(descending=True).to_list()
+    peak, least = curve[0], curve[-1]
+    assert (points['value'][0], points['value'][-1]) == pytest.approx((peak, least))
+    assert points['duration'][-1] == 8760
+    before = (0.0, peak)
+    for lasts, value in points.select('duration', 'value').iter_rows():
+        for hour in range(int(before[0]), int(lasts)):
+            off = max(abs(curve[hour] - value) / (peak - least), abs(hour - before[0]) / 8760)
+            assert off <= 1 / 400 + 1e-9, 'a number left out is within a pixel of what is drawn, across and up'
+        before = (lasts, value)
 
 
 def drawn(seasons: tuple[Project, Path], **tile: object) -> dict:
@@ -224,6 +323,12 @@ def drawn(seasons: tuple[Project, Path], **tile: object) -> dict:
         pytest.param({'show': 'dual.balance', 'x': 'time', 'at': {'scenario': 'base', 'season': 'winter'}}, 'At season winter. Divided by days, to be the price of one.', id='a price'),
         pytest.param({'show': 'avail', 'x': 'unit', 'at': {'scenario': 'base'}, 'over': {'time': 'mean'}}, 'The average over time (60). A row that the data leaves out is 0.75, as in the model.', id='a filled row'),
         pytest.param({'show': 'load', 'x': 'time', 'every': {'time': 'day'}, 'at': {'scenario': 'base'}, 'over': {'season': 'mean'}}, 'The average over season (2, counted by days) and each day.', id='the steps last'),
+        pytest.param({'show': 'load', 'mark': 'line', 'duration': ['season', 'time'], 'at': {'scenario': 'base'}}, 'Sorted from the highest, over season (2, counted by days) and time (60).', id='a duration curve'),
+        pytest.param({'show': 'p', 'mark': 'line', 'duration': ['time'], 'at': {'scenario': 'base', 'season': 'winter'}, 'range': {'time': ['2030-01-02', '2030-01-02']}, 'over': {'unit': 'sum'}}, 'Added up over unit (4), then sorted from the highest, over time (24 of 60). At season winter and time 2030-01-02 to 2030-01-02.', id='a duration curve of a sum'),
+        pytest.param({'show': 'load', 'x': 'time.hour', 'at': {'scenario': 'base'}, 'over': {'season': 'mean'}}, 'The average over season (2, counted by days) and each hour of the day.', id='an average day'),
+        pytest.param({'show': 'p', 'x': 'time.hour', 'at': {'scenario': 'base', 'season': 'winter'}, 'over': {'unit': 'mean'}}, 'The average over unit (4) and each hour of the day. At season winter.', id='what is put together whole comes first'),
+        pytest.param({'show': 'load', 'mark': 'cells', 'x': 'time', 'y': 'time.hour', 'every': {'time': 'day'}, 'at': {'scenario': 'base', 'season': 'winter'}}, 'The average over each hour of each day. At season winter.', id='a day beside a day'),
+        pytest.param({'show': 'load', 'mark': 'cells', 'x': 'time.month', 'y': 'time.weekday', 'at': {'scenario': 'base', 'season': 'winter'}, 'over': {'time': 'max'}}, 'The highest over each month of the year and weekday. At season winter.', id='two parts'),
         pytest.param({'show': 'store', 'x': 'season', 'over': {'time': 'mean', 'scenario': 'max'}}, 'The average over time (60), then the highest over 2 scenarios.', id='over the scenarios'),
     ],
 )  # fmt: skip
@@ -252,6 +357,12 @@ NOT_WHOLE = 'The first and the last day of time are not whole, so less is added 
         pytest.param({'show': 'load', 'x': 'time', 'at': {'season': 'winter'}, 'every': {'time': 'day'}, 'over': {'time': 'sum'}, 'range': {'time': ['2030-01-02', '2030-01-02']}}, [], id='a whole day'),
         pytest.param({'show': 'load', 'x': 'time', 'at': {'season': 'winter'}, 'every': {'time': 'day'}}, [], id='an average needs no whole day'),
         pytest.param({'show': 'yearly', 'x': 'time', 'every': {'time': 'day'}, 'over': {'time': 'sum', 'season': 'mean'}, 'range': {'time': ['2030-01-02', '2030-01-02']}}, [], id='an average of whole days, which are fewer than the hours'),
+        pytest.param({'show': 'load', 'x': 'time.hour', 'at': {'season': 'winter'}, 'over': {'time': 'sum'}}, ['Not every hour of the day has as many labels of time, so less is added up at some.'], id='hours that some days have not'),
+        pytest.param({'show': 'load', 'x': 'time.hour', 'at': {'season': 'winter'}, 'over': {'time': 'sum'}, 'range': {'time': ['2030-01-02', '2030-01-02']}}, [], id='hours of whole days'),
+        pytest.param({'show': 'load', 'x': 'time.hour', 'facet': 'time', 'every': {'time': 'day'}, 'at': {'season': 'winter'}, 'over': {'time': 'sum'}}, [], id='each hour of each day alone'),
+        pytest.param({'show': 'load', 'x': 'time.hour', 'at': {'season': 'winter'}}, [], id='an average needs no whole days'),
+        pytest.param({'show': 'p', 'x': 'time.hour', 'at': {'season': 'winter', 'unit': 'coal'}}, ['p has no row at some labels. Those are left out of the average, and do not count as zero.'], id='an average day with gaps'),
+        pytest.param({'show': 'p', 'x': 'time.hour', 'at': {'unit': 'coal'}, 'over': {'time': 'sum', 'season': 'mean'}, 'range': {'time': ['2030-01-02', '2030-01-02']}}, [], id='no row is none of a sum, whatever comes after'),
         pytest.param({'show': 'share', 'x': 'season', 'over': {'time': 'sum'}}, ['share is a ratio, so its average over time is usually what is meant, and not a sum.'], id='a ratio added up'),
     ],
 )  # fmt: skip
@@ -317,6 +428,114 @@ def test_a_weight_that_cannot_be_one_is_a_problem_and_no_wrong_number(seasons, t
     assert message in found['problem']
 
 
+@pytest.mark.parametrize(
+    ('tile', 'rate'),
+    [
+        pytest.param({'show': 'p', 'color': 'unit', 'over': {'time': 'sum'}}, False, id='energy adds up'),
+        pytest.param({'show': 'store', 'over': {'time': 'mean'}}, False, id='what is stored in two seasons does too'),
+        pytest.param({'show': 'share', 'over': {'time': 'mean'}}, True, id='a share does not'),
+        pytest.param({'show': 'dual.balance', 'over': {'time': 'mean'}}, True, id='nor does a price'),
+        pytest.param({'show': 'days'}, True, id='nor what counts days'),
+    ],
+)  # fmt: skip
+def test_a_map_has_the_places_and_whether_a_size_says_something(seasons, tile: dict, rate: bool):
+    found = drawn(seasons, mark='map', x='season', at={'scenario': 'base'}, **tile)
+    assert found['places'] == {'winter': (11, 47.5)}, 'summer has none, which the page says'
+    assert {row['season'] for row in found['rows'].to_dicts()} == {'winter', 'summer'}, (
+        'and has its numbers all the same'
+    )
+    assert found['rate'] is rate
+
+
+@pytest.mark.parametrize(
+    'tile',
+    [
+        pytest.param({'show': 'share', 'color': 'time'}, id='shares'),
+        pytest.param({'show': 'p', 'color': 'time', 'every': {'time': 'day'}, 'over': {'unit': 'sum'}}, id='the means of days'),
+        pytest.param({'show': 'p', 'color': 'time.hour', 'over': {'unit': 'sum'}}, id='the means of an hour of all days'),
+        pytest.param({'show': 'p', 'color': 'unit', 'over': {'time': 'max'}}, id='peaks'),
+    ],
+)  # fmt: skip
+def test_a_pie_is_of_parts_that_add_up(seasons, tile: dict):
+    found = drawn(seasons, mark='map', x='season', at={'scenario': 'base'}, **tile)
+    assert f'do not add up over {tile["color"]}, so a pie of them is no whole.' in found['problem']
+
+
+@pytest.mark.parametrize('over', ['sum', 'mean'])
+def test_a_pie_of_technologies_adds_up(seasons, over: str):
+    assert 'rows' in drawn(
+        seasons, show='p', mark='map', x='season', color='unit', at={'scenario': 'base'}, over={'time': over}
+    )
+
+
+def test_a_pie_of_days_adds_up_once_each_is_a_sum(seasons):
+    tile = {'show': 'p', 'color': 'time', 'every': {'time': 'day'}, 'over': {'unit': 'sum', 'time': 'sum'}}
+    assert 'rows' in drawn(seasons, mark='map', x='season', at={'scenario': 'base'}, **tile)
+
+
+def test_a_map_without_its_places_is_a_problem_of_its_own(seasons):
+    tile = {
+        'show': 'p',
+        'mark': 'map',
+        'x': 'unit',
+        'over': {'time': 'sum', 'season': 'sum'},
+        'at': {'scenario': 'base'},
+    }
+    assert drawn(seasons, **tile)['problem'] == 'places/unit.sql does not exist, so nothing says where each unit is'
+
+
+def test_a_dimension_says_whether_it_has_places(seasons):
+    project, runs = seasons
+    placed = {one['name']: one['placed'] for one in entries.read(project, runs)['dimensions']}
+    assert placed == {'season': True, 'time': False, 'unit': False}
+
+
+def test_the_parts_of_a_time_come_in_the_order_of_the_calendar(seasons):
+    tile = {'show': 'load', 'mark': 'cells', 'x': 'time.weekday', 'y': 'time.month', 'facet': 'time.hour'}
+    found = drawn(seasons, **tile, at={'scenario': 'base', 'season': 'winter'})
+    assert found['labels'] == {
+        'time.weekday': ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'],
+        'time.month': ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'],
+        'time.hour': list(range(24)),
+    }, 'the ones no row has too, so that a chart of another month has them in the same place'
+
+
+@pytest.mark.parametrize(
+    ('tile', 'mind', 'lasting'),
+    [
+        pytest.param({'show': 'load', 'duration': ['season', 'time'], 'at': {}}, ["It counts labels of season, and not how long they last, because 'units' in project.yaml has nothing for days."], '', id='no unit'),
+        pytest.param({'show': 'p', 'duration': ['time'], 'at': {'season': 'winter', 'unit': 'coal'}}, ['p has no row at some labels. Those are left out, and the curve is shorter by them.', "It counts labels of time, and not how long they last, because 'units' in project.yaml has nothing for time."], '', id='with gaps'),
+    ],
+)  # fmt: skip
+def test_what_a_reader_has_to_know_of_a_duration_curve(seasons, tile: dict, mind: list[str], lasting: str):
+    found = drawn(seasons, mark='line', **tile | {'at': {'scenario': 'base'} | tile['at']})
+    assert (found['mind'], found['lasting']) == (mind, lasting)
+
+
+def test_the_hours_of_typical_days_come_to_a_year(solved):
+    tile = {'show': 'load', 'mark': 'line', 'duration': ['hour', 'day'], 'at': {'scenario': 'base', 'year': 2030}}
+    found = drawn(solved, **tile)
+    assert (found['rows']['duration'].max(), found['lasting'], found['mind']) == (8760, 'h', [])
+
+
+@pytest.mark.parametrize('scale', [1e-9, 1.0, 1e9])
+def test_what_a_solver_leaves_instead_of_a_zero_is_no_step_of_a_curve(dispatch, tmp_path, scale: float):
+    model = DISPATCH['model.yaml'].replace(
+        'load: {dims: [time]}', 'load: {dims: [time]}\n          most: {dims: [time]}'
+    )
+    time = "select unnest(range(timestamp '2030-01-01', timestamp '2030-01-01 05:00', interval 1 hour)) as time"
+    files = {
+        'model.yaml': model,
+        'bindings/time.sql': f'{time} order by time',
+        'bindings/load.sql': f'select time, 1.0 as value from ({time})',
+        'bindings/most.sql': f'select time, {scale} * [50.0, 50.0 - 1e-12, 3e-14, 0.0, -2e-14][1 + hour(time)] as value from ({time})',
+    }
+    run(dispatch(files), 'base', runs=tmp_path)
+    tile = Tile(title='t', show='most', mark='line', duration=['time'], at={'scenario': 'base'})
+    curve = dashboards.draw(Warehouse(dispatch(files), tmp_path), tile)['rows'].rows()
+    assert curve == [(2.0, scale * (50.0 - 1e-12)), (5.0, scale * -2e-14)], 'each step at the lowest of its numbers'
+
+
 HOURS = {
     'project.yaml': 'levers: {demand: {default: 1.0}}\nweights: {time: hours}',
     'patches/timed.yaml': 'parameters: {hours: {dims: [time], missing: %s}}\nconstraints: {least: {dims: [time], expression: "sum(p, over=unit) >= hours"}}',
@@ -349,6 +568,14 @@ def test_a_weight_that_a_run_has_not_is_a_problem_and_no_wrong_number(
         over={'time': 'sum'},
     )
     assert found['problem'] == problem
+
+
+def test_a_curve_counts_by_a_weight_that_the_maths_has_counted_too(dispatch, tmp_path):
+    """Nothing multiplies such an entry by its hours again, and a curve still needs all of them."""
+    project = dispatch(HOURS | {'patches/timed.yaml': HOURS['patches/timed.yaml'] % 'absent'})
+    run(project, 'peak', runs=tmp_path / 'runs')
+    curve = {'show': 'dual.least', 'mark': 'line', 'duration': ['time'], 'at': {'scenario': 'peak'}}
+    assert "'hours' may leave a time out" in drawn((project, tmp_path / 'runs'), **curve)['problem']
 
 
 def test_a_weight_that_differs_between_years_counts_in_its_own(pathway, tmp_path):

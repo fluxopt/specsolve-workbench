@@ -4,10 +4,11 @@ import json
 from pathlib import Path
 
 import pytest
-from conftest import PATHWAY
+from conftest import DISPATCH, PATHWAY
 
 from workbench import Project
 from workbench.cli import main
+from workbench.project import Tile
 
 SETTINGS = (PATHWAY / 'project.yaml').read_text()
 
@@ -105,7 +106,16 @@ def test_a_single_solve_with_dates_and_a_mapping_has_no_problem(dispatch, capsys
         pytest.param({'dashboards/mine.yaml': 'title: M\ntiles: [{title: T, view: headline, place: {height: 0}}]'}, 'tiles.0.place.height: Input should be greater than or equal to 1', id='tile: no height'),
         pytest.param({'dashboards/mine.yaml': 'title: M\ntiles: [{title: T, summary: totals}]'}, "tiles.0.summary: Input should be 'figures' or 'differences'", id='tile: no such summary'),
         pytest.param({'project.yaml': SETTINGS + 'reference: today'}, 'project.yaml: reference: scenarios/today.yaml does not exist', id='reference: no such scenario'),
-        pytest.param({'dashboards/mine.yaml': 'title: M\ntiles: [{title: T, view: capacity, at: {year: 2030}}]'}, "tiles.0: 'at', 'range', 'every' and 'over' go with 'show'", id='tile: a view held at a label'),
+        pytest.param({'dashboards/mine.yaml': 'title: M\ntiles: [{title: T, view: capacity, at: {year: 2030}}]'}, "tiles.0: 'at', 'range', 'every', 'over' and 'duration' go with 'show'", id='tile: a view held at a label'),
+        pytest.param({'dashboards/mine.yaml': 'title: M\ntiles: [{title: T, view: capacity, mark: line, y: capacity, duration: [year]}]'}, "tiles.0: 'at', 'range', 'every', 'over' and 'duration' go with 'show'", id='tile: a duration curve of a view'),
+        pytest.param({'dashboards/mine.yaml': 'title: M\ntiles: [{title: T, show: load, mark: bar, duration: [hour]}]'}, "tiles.0: 'duration' is drawn as a line, so 'mark' is 'line' and not 'bar'", id='tile: a duration curve of bars'),
+        pytest.param({'dashboards/mine.yaml': 'title: M\ntiles: [{title: T, show: load, mark: line, x: hour, duration: [hour]}]'}, 'tiles.0: how long a number lasts is drawn as x, so leave x out', id='tile: a duration curve with an x'),
+        pytest.param({'dashboards/mine.yaml': 'title: M\ntiles: [{title: T, show: load, mark: line, color: day, duration: [hour, day]}]'}, "tiles.0: 'day' is sorted along 'duration', so it is on no channel and not in 'over'", id='tile: a duration curve with one of its own dimensions in colour'),
+        pytest.param({'dashboards/mine.yaml': 'title: M\ntiles: [{title: T, show: load, mark: line, duration: [hour, scenario]}]'}, 'tiles.0: scenarios are alternatives, so none lasts longer than another', id='tile: scenarios sorted'),
+        pytest.param({'dashboards/mine.yaml': 'title: M\ntiles: [{title: T, show: load, mark: line, duration: [hour], over: {scenario: mean}}]'}, "tiles.0: a duration curve is of one scenario. Name 'scenario' as color or facet, or hold it with 'at'", id='tile: a duration curve of all scenarios together'),
+        pytest.param({'dashboards/mine.yaml': 'title: M\nfilters: {scenario: one}\ntiles: [{title: T, show: load, mark: line, color: year, duration: [time]}]'}, "tiles.0: duration: load has no dimension 'time'", id='tile: a duration curve over nothing'),
+        pytest.param({'dashboards/mine.yaml': 'title: M\nfilters: {scenario: one, year: one}\ntiles: [{title: T, show: p, mark: line, color: day, duration: [hour, generator]}]'}, "tiles.0: duration: the labels of 'generator' are names, and nothing says how long one lasts. Say so with 'weights' in project.yaml, or put it together with 'over'", id='tile: a duration of names'),
+        pytest.param({'dashboards/mine.yaml': 'title: M\ntiles: [{title: T, show: load, mark: line, duration: [hour], every: {hour: 6}}]'}, "tiles.0: 'every' cuts 'hour' into steps to draw, so name it as x, y, color or facet", id='tile: a duration of steps'),
         pytest.param({'dashboards/mine.yaml': 'title: M\ntiles: [{title: T, show: p, mark: line, x: hour, y: value}]'}, "tiles.0: the value of 'p' is drawn as y, so leave y out", id='tile: an entry with its value named'),
         pytest.param({'dashboards/mine.yaml': 'title: M\ntiles: [{title: T, show: p, mark: line, x: hour, color: scenario, facet: generator, at: {year: 2030}, over: {day: sum}, every: {hour: day}}]'}, "tiles.0: every: 'hour' is a number and no time. Say how many go together, as {hour: 24}", id='tile: steps of time of a number'),
         pytest.param({'dashboards/mine.yaml': 'title: M\ntiles: [{title: T, show: p, mark: line, x: hour, color: scenario, facet: generator, at: {year: 2030}, every: {day: 2}}]'}, "tiles.0: 'every' cuts 'day' into steps to draw, so name it as x, y, color or facet", id='tile: steps of what is not drawn'),
@@ -155,3 +165,79 @@ def test_a_check_writes_nothing(pathway, capsys):
 def test_a_folder_without_a_project_file_is_refused(tmp_path: Path):
     with pytest.raises(SystemExit, match=r'has no project\.yaml'):
         main(['check', '--project', str(tmp_path)])
+
+
+def test_a_dimension_called_duration_keeps_its_name_to_itself(dispatch, capsys):
+    files = {name.replace('unit', 'duration'): text.replace('unit', 'duration') for name, text in DISPATCH.items()}
+    files |= {name: None for name in DISPATCH if 'unit' in name}
+    curve = 'title: M\nfilters: {scenario: one}\ntiles: [{title: T, show: p, mark: line, duration: [time], color: duration}]'
+    project = dispatch(files | {'dashboards/mine.yaml': curve})
+    assert "p has a dimension 'duration' of its own" in str(checked(project, capsys))
+
+
+@pytest.mark.parametrize(
+    ('board', 'message'),
+    [
+        pytest.param('title: M\nfilters: {scenario: one, bus: one}\ntiles: [{title: T, show: load, mark: cells, x: snapshot, y: snapshot.hour}]', "tiles.0: 'snapshot' is on a channel beside a part of it, so cut it into steps with 'every', as {snapshot: day}", id='a part beside its whole'),
+        pytest.param('title: M\nfilters: {scenario: one, bus: one}\ntiles: [{title: T, show: load, mark: line, x: snapshot.minute}]', "tiles.0: x: 'snapshot' has no part 'minute'. It has: hour, weekday, month", id='no such part'),
+        pytest.param('title: M\nfilters: {scenario: one, bus: one}\ntiles: [{title: T, show: load, mark: bar, x: bus.hour, over: {snapshot: mean}}]', "tiles.0: x: 'bus' is no time, so it has no hour", id='a part of a name'),
+        pytest.param('title: M\nfilters: {scenario: one, bus: one}\ntiles: [{title: T, show: load, mark: bar, x: time.hour, over: {snapshot: mean}}]', "tiles.0: x: load has no dimension 'time.hour'. It has: scenario, snapshot, bus", id='a part of nothing'),
+        pytest.param('title: M\nfilters: {scenario: one, bus: one}\ntiles: [{title: T, show: load, mark: line, x: snapshot, every: {snapshot: day}, at: {snapshot.hour: 5}}]', "tiles.0: at: load has no dimension 'snapshot.hour'", id='held at a part'),
+        pytest.param('title: M\nfilters: {scenario: one, bus: one}\ntiles: [{title: T, show: load, mark: line, color: snapshot.month, duration: [snapshot]}]', "tiles.0: 'snapshot' is sorted along 'duration', so it is on no channel and not in 'over'", id='a part of what is sorted'),
+    ],
+)  # fmt: skip
+def test_a_part_of_a_time_is_one_of_those_there_are(regions, capsys, board: str, message: str):
+    problems = checked(regions({'dashboards/mine.yaml': board}), capsys)
+    assert len(problems) == 1
+    assert message in str(problems[0])
+
+
+def test_a_view_can_have_a_column_with_a_dot():
+    tile = Tile(title='T', view='v', mark='cells', x='low', y='low.voltage', color='value')
+    assert tile.parts == {}, 'only an entry has times that have parts'
+
+
+PLACES = "select * from (values ('Alster', 10.0, 53.6), ('Bode', 11.4, 51.8)) as t(bus, lon, lat)"
+
+
+@pytest.mark.parametrize(
+    ('query', 'message'),
+    [
+        pytest.param('select bus, lon from raw.region', 'returns the columns bus, lon. It has to return bus, lon, lat', id='a column is missing'),
+        pytest.param('select bus, lon, lat from raw.regions', 'Catalog Error: Table with name regions does not exist!', id='no such table'),
+        pytest.param('delete from raw.region', 'Write one SELECT.', id='a statement that writes'),
+        pytest.param(PLACES.replace('10.0', "'10°'").replace('11.4', "'11°'"), "column 'lon' is String, and has to be a number", id='text for a number'),
+        pytest.param(PLACES.replace('Bode', 'Alster'), "'Alster' is in more than one place", id='two places'),
+        pytest.param(PLACES.replace('11.4', '4468000'), "'Bode' is at lon 4468000.0 and lat 51.8, which are no degrees", id='metres'),
+        pytest.param(PLACES.replace('51.8', '151.8'), "'Bode' is at lon 11.4 and lat 151.8, which are no degrees", id='over the pole'),
+        pytest.param(PLACES.replace('51.8', 'null'), "'Bode' is at lon 11.4 and lat None, which are no degrees", id='no number'),
+        pytest.param(PLACES.replace('51.8', "'nan'::double"), "'Bode' is at lon 11.4 and lat nan, which are no degrees", id='not a number'),
+    ],
+)  # fmt: skip
+def test_a_place_is_one_point_on_the_globe(regions, capsys, query: str, message: str):
+    problems = checked(regions({'places/bus.sql': query}), capsys)
+    assert len(problems) == 1, 'said once, and not by every scenario'
+    assert str(problems[0]['problem']).startswith(f'places/bus.sql: {message}')
+
+
+@pytest.mark.parametrize(
+    ('tile', 'message'),
+    [
+        pytest.param('mark: map, x: tech, over: {snapshot: sum, bus: sum}', 'x: places/tech.sql does not exist, so nothing says where each tech is', id='no places'),
+        pytest.param('mark: map, color: tech, over: {snapshot: sum, bus: sum}', "a tile with mark 'map' names a column as x", id='nothing to place'),
+        pytest.param('mark: map, x: bus, color: scenario, over: {snapshot: sum, tech: sum}', 'a pie has the parts of a whole, and scenarios are alternatives', id='a pie of scenarios'),
+        pytest.param('mark: map, x: bus, axis: [0, 5], over: {snapshot: sum, tech: sum}', "a map has no 'axis'", id='an axis'),
+        pytest.param('mark: map, x: bus, order: size, over: {snapshot: sum, tech: sum}', "a map has no 'order'", id='an order'),
+    ],
+)  # fmt: skip
+def test_what_a_map_cannot_draw(regions, capsys, tile: str, message: str):
+    board = f'title: M\nfilters: {{scenario: one}}\ntiles: [{{title: T, show: p, {tile}}}]'
+    problems = checked(regions({'dashboards/mine.yaml': board}), capsys)
+    assert len(problems) == 1
+    assert message in str(problems[0])
+
+
+def test_a_map_of_a_view_goes_by_its_column(regions, capsys):
+    view = 'select scenario, bus, sum(value) as mw from scenarios join p using (run) group by all'
+    board = 'title: M\ntiles: [{title: T, view: mine, mark: map, x: bus, y: mw, facet: scenario}]'
+    assert checked(regions({'views/mine.sql': view, 'dashboards/mine.yaml': board}), capsys) == []
