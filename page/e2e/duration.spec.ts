@@ -66,10 +66,10 @@ test('a curve starts at no time at all, on the axis, and ends with the year', as
 
 test('a dimension is taken out of what is sorted, and put back', async ({ page }) => {
   await page.goto(`${PRICE}&mark=duration&x=hour&sorted=day&color=scenario&at.year=2045`)
-  await put(page, 'day', 'On the chart', 'Panels')
+  await put(page, 'day', 'Show as', 'Panels')
   await expect(page.locator('main figure')).toHaveCount(3)
   await expect(page).toHaveURL(/facet=day/)
-  await put(page, 'day', 'On the chart', 'Sorted')
+  await put(page, 'day', 'Show as', 'Sorted')
   await expect(page.locator('main figure')).toHaveCount(1)
   await expect(page).toHaveURL(/sorted=day/)
 })

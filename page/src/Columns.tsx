@@ -272,7 +272,7 @@ function Ways({ dim, scope, view, moves, close }: { dim: string; scope: Scope; v
   const heir = isAlone(view, dim) ? held(view, dim, one, scope, left).x : dim
   return (
     <div className="ways">
-      <Way title="On the chart">
+      <Way title="Show as">
         {CHANNELS.map((one) => {
           const next = channel === one ? view : moved(view, dim, one, scope, left)
           return <Option key={one} words={feature(view, one)} on={channel === one} pick={to(next)} small={channel === one ? '' : other(next)} icon />
@@ -296,7 +296,7 @@ function Ways({ dim, scope, view, moves, close }: { dim: string; scope: Scope; v
           )}
         </>
       )}
-      <Way title={`Only one ${dim}`}>
+      <Way title={`Select ${dim}`}>
         {some.length > FEW && <input type="range" aria-label={`Which ${dim}`} aria-valuetext={label(one)} min={0} max={some.length - 1} value={some.indexOf(one)} onChange={(event) => turn(held(view, dim, some[+event.target.value]!, scope, left), true)} />}
         {(some.length > FEW ? [one] : some).map((text) => (
           <Option key={text} words={label(text)} on={!channel && view.at[dim] === text} pick={to(held(view, dim, text, scope, left))} />

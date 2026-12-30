@@ -7,7 +7,7 @@ export const feature = (page: Page, dim: string) => column(page, dim).locator('b
 export const row = (page: Page, name: string) => page.locator('.pop').getByRole('group', { name, exact: true })
 export const open = (page: Page, dim: string) => column(page, dim).getByRole('button', { name: new RegExp(`^${dim}: `) }).click()
 
-/** Do one thing with a column by its menu, such as `['On the chart', 'Colour']`. */
+/** Do one thing with a column by its menu, such as `['Show as', 'Colour']`. */
 export async function put(page: Page, dim: string, to: string, words: string) {
   await open(page, dim)
   await row(page, to).getByRole('button', { name: new RegExp(`^${words}`) }).click()
