@@ -86,6 +86,28 @@ test('what an agent does is followed, solved and ends in the change', async ({ p
   await expect(dialog(page)).not.toContainText('no answer yet')
 })
 
+for (const [name, of, says, isLate] of [
+  ['early', 'entries', 'is done before the page has loaded', false],
+  ['late', 'project', 'is done while an answer from before is on its way', true],
+] as const)
+  test(`the list has the case of an agent that ${says}`, async ({ page, request }) => {
+    let isAnswered = false
+    const isDone = () => expect.poll(async () => (await (await request.get(`/api/drafts/${name}`)).json()).busy).toBe(false)
+    await page.route(`**/drafts/${name}/api/${of}`, async (route) => {
+      const before = isLate ? await route.fetch() : undefined
+      await isDone()
+      // The page asks once a second how far the agent is.
+      if (isLate) await page.waitForTimeout(1500)
+      await route.fulfill({ response: before ?? (await route.fetch()) })
+      isAnswered = true
+    }, { times: 1 }) // prettier-ignore
+    await start(page, name, 'Add a scenario where solar is dear')
+    await expect(page.getByRole('region', { name: 'What it writes' })).toContainText('+levers: {solar_cost: 1.5}')
+    await expect.poll(() => isAnswered).toBe(true)
+    await page.waitForTimeout(200)
+    await expect(page.getByRole('button', { name: 'Compare dear_solar' })).toBeVisible()
+  })
+
 test('an agent is stopped, or fails, and is asked again', async ({ page }) => {
   await start(page, 'slow', 'Wait for me')
   await expect(agent(page).locator('pre')).toHaveText('I look at the scenarios.')

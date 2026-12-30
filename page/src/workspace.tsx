@@ -1,7 +1,7 @@
 /** What every part of the page shares: the project, its cases and its model, and what the address says is chosen. */
 import { createContext, use, useEffect, useMemo, useRef, type ReactNode } from 'react'
 
-import { refresh, useEntries, useFigures, useJobs, useProject, useRuns, useStatus, waiting } from './api'
+import { refresh, useDraftHere, useEntries, useFigures, useJobs, useProject, useRuns, useStatus, waiting } from './api'
 import type { Cell, Dimension, Entry, Job, Project, Run, Status, Table } from './api'
 import { Problems } from './parts'
 import { go, link, said, usePlace, type Place } from './place'
@@ -52,7 +52,14 @@ const FIRST = { boards: 8, other: 2 }
 const Context = createContext<Workspace | null>(null)
 export const useWorkspace = () => use(Context)!
 
+const reading = <main className="alone note">Reading the project…</main>
+
+/** The draft that the page is over is asked for before all else. So what an agent changes in it while the rest loads is seen to be a change. */
 export function WorkspaceProvider({ children }: { children: ReactNode }) {
+  return useDraftHere().isLoading ? reading : <Read>{children}</Read>
+}
+
+function Read({ children }: { children: ReactNode }) {
   const place = usePlace()
   const project = useProject()
   const entries = useEntries()
@@ -85,7 +92,7 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
 
   if (project.error) return <Failed error={project.error} />
   if (entries.error) return <Failed error={entries.error} />
-  if (!project.data || !entries.data) return <main className="alone note">Reading the project…</main>
+  if (!project.data || !entries.data) return reading
 
   const wants = viewIn(place.asked)
   const entry = wants.view ? named(entries.data.entries, wants.view.show) : richest(entries.data.entries)

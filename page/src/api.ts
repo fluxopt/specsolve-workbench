@@ -330,6 +330,13 @@ export const useChanges = (since: 'HEAD' | 'main') =>
 /** The drafts of the project, wherever this page is. */
 export const useDrafts = () => useQuery({ queryKey: ['drafts'], queryFn: () => call<Besides>('drafts', undefined, HOME) })
 
+/** All but the draft itself is read again, and what is still on its way is asked for anew: it may have been read before the change. */
+const anew = async () => {
+  const others = { predicate: ({ queryKey }: { queryKey: readonly unknown[] }) => queryKey[0] !== 'draft' }
+  await client.cancelQueries(others)
+  await client.invalidateQueries(others)
+}
+
 /** The draft that this page is over, followed while an agent works in it. What it writes meanwhile is read again. */
 export const useDraftHere = () =>
   useQuery({
@@ -338,7 +345,7 @@ export const useDraftHere = () =>
       const before = client.getQueryData<Beside>(['draft'])
       const now = await call<Beside>(`drafts/${DRAFT}`, undefined, HOME)
       const work = ({ busy, files, commits }: Beside) => JSON.stringify([busy, files, commits.length])
-      if (before && work(before) !== work(now)) void client.invalidateQueries({ predicate: ({ queryKey }) => queryKey[0] !== 'draft' })
+      if (before && work(before) !== work(now)) void anew()
       return now
     },
     enabled: DRAFT !== null,
