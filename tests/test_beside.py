@@ -1,7 +1,6 @@
 """The server has each draft beside the project, and an agent that works in one."""
 
 import os
-import shlex
 import sys
 import threading
 import time
@@ -366,9 +365,8 @@ def test_an_agent_finds_the_command_that_the_guide_is_about(server, monkeypatch:
 
 
 def test_an_agent_is_for_this_machine_alone(home, monkeypatch: pytest.MonkeyPatch):
-    command = shlex.join(['serve', '--project', str(home.root), '--host', '0.0.0.0', '--agent', 'true']).split()
     with pytest.raises(SystemExit, match='--agent goes with --host localhost alone'):
-        main(command)
+        main(['serve', '--project', str(home.root), '--host', '0.0.0.0', '--agent', 'true'])
 
 
 def test_the_guide_names_every_command_and_every_folder(capsys: pytest.CaptureFixture[str], home):

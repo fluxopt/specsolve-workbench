@@ -61,7 +61,8 @@ def write(root: Path, files: dict[str, str | None]) -> Project:
 def git(root: Path, *command: str) -> str:
     """What git prints in *root*, where it has to succeed."""
     who = ['-c', 'user.name=t', '-c', 'user.email=t@t', '-c', 'commit.gpgsign=false']
-    return subprocess.run(['git', *who, *command], cwd=root, check=True, capture_output=True, text=True).stdout.strip()
+    done = subprocess.run(['git', *who, *command], cwd=root, check=True, capture_output=True, encoding='utf-8')
+    return done.stdout.strip()
 
 
 @pytest.fixture(autouse=True)
