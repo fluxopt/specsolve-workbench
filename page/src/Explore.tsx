@@ -8,7 +8,7 @@ import { change, label, short } from './format'
 import { Menu, Pick, Problems, Segment, Whole } from './parts'
 import { go, link } from './place'
 import { isPart, PARTS } from './steps'
-import { across, BLANK, CHANNELS, choices, closer, drawnAs, isLong, kindOf, labels, moved, nameOf, onBoard, ranged, stepping, tileOf, type Channel, type Drawn, type Scope, type View } from './view'
+import { across, BLANK, CHANNELS, choices, closer, drawnAs, isLong, kindOf, labels, moved, nameOf, isJoined, onBoard, ranged, stepping, tileOf, type Channel, type Drawn, type Scope, type View } from './view'
 import { figuresIn, useWorkspace } from './workspace'
 
 /** KaTeX loads with the first maths that is shown. Where it does not load, the maths is there as it is written. */
@@ -46,7 +46,7 @@ function Explorer({ scope, view }: { scope: Scope; view: View }) {
   const { setView, setKept } = useWorkspace()
   const { data, error, isPlaceholderData } = useTile(tileOf(view, scope))
   const { entry } = scope
-  const price = kindOf(entry) === 'dual'
+  const kind = kindOf(entry)
   const only = (dim: string, one: string) => setKept({ range: scope.range, keep: { ...scope.keep, [dim]: scope.keep[dim]?.length === 1 && scope.keep[dim][0] === one ? [] : [one] } })
   const alone = view.color && view.color !== 'scenario' && !stepping(view, scope, view.color).on
   const zoom = (first: Cell, last: Cell) => {
@@ -62,7 +62,8 @@ function Explorer({ scope, view }: { scope: Scope; view: View }) {
           <h1>{nameOf(entry.table)}</h1>
           <p className="lede">
             {sentence(entry.description)}
-            {price && '. Shown is its price: how far the objective of a solve moves when the limit moves by one.'}
+            {kind === 'dual' && '. Shown is its price: how far the objective of a solve moves when the limit moves by one.'}
+            {kind === 'terms' && (view.against ? '. Above zero, more goes in or less goes out. Below it, less goes in or more goes out.' : '. What goes in is above zero, and what goes out is below it.')}
           </p>
         </div>
         <Pinning scope={scope} view={view} />
@@ -122,7 +123,7 @@ export function Drawing({ shown, labels, pick, zoom, height, fills, as = shown.m
 
 /** Say that cases have the very same numbers, whose lines would lie on each other. */
 function Alike({ shown, cases }: { shown: Shown; cases: string[] }) {
-  if (!('rows' in shown) || cases.length < 2 || !('scenario' in shown.columns)) return null
+  if (!('rows' in shown) || shown.against || cases.length < 2 || !('scenario' in shown.columns)) return null
   const said = cases.map((name) => JSON.stringify(shown.rows.filter((row) => row.scenario === name).map((row) => JSON.stringify({ ...row, scenario: null })).sort()))
   const none = cases.filter((_, at) => said[at] === '[]')
   if (none.length) return <p className="note">{none.join(' and ')} {none.length === 1 ? 'has' : 'have'} no such entry.</p>
@@ -131,7 +132,7 @@ function Alike({ shown, cases }: { shown: Shown; cases: string[] }) {
 
 /** Each dimension as a chip on the place it has. A chip is dragged to another, or moved by its menu. */
 function Wells({ scope, view }: { scope: Scope; view: View }) {
-  const { setView } = useWorkspace()
+  const { setView, first } = useWorkspace()
   const usual = (dim: string) => scope.entry.usual[dim]?.how ?? 'mean'
   const put = (dim: string, to: Place) => setView(moved(view, dim, to, scope))
   const together = scope.entry.dims.filter((dim) => dim in view.over && !CHANNELS.some((one) => view[one] === dim))
@@ -146,7 +147,7 @@ function Wells({ scope, view }: { scope: Scope; view: View }) {
           {view[channel] && [chip(view[channel]), <Steps key="steps" dim={view[channel]} scope={scope} view={view} />, ...(channel === 'x' ? view.sorted.map((dim) => chip(dim)) : [])]}
         </Well>
       ))}
-      <Well title="Put together" drop={(dim) => dim !== 'scenario' && put(dim, usual(dim))}>
+      <Well title="Put together" drop={(dim) => isJoined(scope, dim) && put(dim, usual(dim))}>
         {together.map((dim) => (
           <span key={dim} className="pair">
             {chip(dim)}
@@ -158,6 +159,11 @@ function Wells({ scope, view }: { scope: Scope; view: View }) {
         {Object.entries(view.at).map(([dim, one]) => chip(dim, `${dim} ${label(one)}`))}
       </Well>
       <Segment of={choices(view, scope).map((mark) => [mark, MARKS[mark]] as const)} on={view.mark!} pick={(mark) => setView(drawnAs(view, mark, scope))} name="Draw as" />
+      {(view.against ?? first) && (
+        <button className="toggle" aria-pressed={view.against !== null} title="Draw how far each number is from that of this case" onClick={() => setView({ ...view, against: view.against ? null : first })}>
+          Change from {view.against ?? first}
+        </button>
+      )}
     </div>
   )
 }
@@ -234,7 +240,7 @@ function Chip({ dim, text, scope, view, put }: { dim: string; text: string; scop
         <>
           <p>Show each {dim}</p>
           {apart.map((one) => item(one, close))}
-          {dim !== 'scenario' && (
+          {isJoined(scope, dim) && (
             <>
               <p>One number for all of them</p>
               {HOWS.map((one) => item(one, close))}
@@ -297,7 +303,7 @@ function Pinning({ scope, view }: { scope: Scope; view: View }) {
   const from = origin?.tiles[Number(at)]
   const pin = usePin()
   const save = useSaveBoard()
-  const title = scope.entry.description || nameOf(view.show)
+  const title = (scope.entry.description || nameOf(view.show)) + (view.against ? `, change from ${view.against}` : '')
   /** Where the tile was that it takes the place of, and how it looked, if it is still the same kind of chart. */
   const looks = (like: Tile = BLANK) => ({
     place: like.place,
@@ -391,7 +397,7 @@ export function Details() {
   if (!scope) return null
   const { entry } = scope
   const kind = kindOf(entry)
-  const used = entries.filter((one) => one.uses.includes(entry.table)).map((one) => one.table)
+  const used = entries.filter((one) => one.uses.includes(entry.table) && kindOf(one) !== 'terms').map((one) => one.table)
   const links = (some: string[]) => (
     <div className="links">
       {some.map((table) => (
@@ -409,7 +415,7 @@ export function Details() {
       {entry.scenarios.length > 0 && entry.scenarios.length < Object.keys(project?.scenarios ?? {}).length && <p className="note">Only {entry.scenarios.join(' and ')} {entry.scenarios.length === 1 ? 'has' : 'have'} it.</p>}
       {entry.tex && (
         <>
-          <h3>{kind === 'dual' ? 'The rule' : kind === 'expression' ? 'How it is worked out' : 'Its bounds'}</h3>
+          <h3>{kind === 'dual' || kind === 'terms' ? 'The rule' : kind === 'expression' ? 'How it is worked out' : 'Its bounds'}</h3>
           <Suspense fallback={<p className="note">Typesetting…</p>}>
             <Tex source={entry.tex} />
           </Suspense>

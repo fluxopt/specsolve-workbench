@@ -11,7 +11,7 @@ import { finer, isPart, partsOf, stepsOf, within, type Step } from './steps'
 /** A tile that says nothing yet. */
 export const BLANK: Tile = {
   title: '', text: null, summary: null, view: null, show: null, mark: 'table', x: null, y: null, color: null, facet: null,
-  at: {}, range: {}, every: {}, over: {}, duration: null, axis: null, order: null, unit: '', description: '', place: { left: null, width: null, height: null },
+  at: {}, range: {}, every: {}, over: {}, duration: null, against: null, axis: null, order: null, unit: '', description: '', place: { left: null, width: null, height: null },
 } // prettier-ignore
 
 /** `duration` is the curve of what is sorted, `days` has the hours of a day down and the days across, and `map` has what is across at its places. */
@@ -32,6 +32,8 @@ export interface View {
   over: Record<string, How>
   /** The step a reader chose for a long scale, `1` being every label, and `.hour` the hours of all days. One that is not here has the finest that fits. */
   every: Record<string, string>
+  /** The scenario that the others are held against, so that the change from it is drawn. */
+  against: string | null
 }
 
 /** What is left out of every quantity alike: labels that are not kept, and what is before or after a range. */
@@ -40,7 +42,7 @@ export interface Kept {
   range: Record<string, [string, string]>
 }
 
-/** All that a view stands in: the entry and its dimensions, the cases that are ticked, and the labels that are kept. */
+/** All that a view stands in: the entry and its dimensions, the cases that are drawn, and the labels that are kept. */
 export interface Scope extends Kept {
   entry: Entry
   dims: Record<string, Dimension>
@@ -48,6 +50,7 @@ export interface Scope extends Kept {
 }
 
 const SCENARIO = 'scenario'
+const TERM = 'term'
 const ORDER: Drawn[] = ['area', 'line', 'duration', 'bar', 'cells', 'days', 'map', 'table']
 const COLOURS = 8
 const PANELS = 4
@@ -66,6 +69,13 @@ export const nameOf = (table: string) => table.split('.').at(-1)!
 /** The entry that *show* names, looked up as a query looks up a name without its schema. */
 export const named = (entries: Entry[], show: string) =>
   [show, `primal.${show}`, `expression.${show}`, `source.${show}`].map((table) => entries.find((one) => one.table === table)).find(Boolean)
+
+/** *dims* with the terms of *entry* as one more, if it is an equation taken apart. */
+export const withTerms = (dims: Record<string, Dimension>, entry: Entry | undefined): Record<string, Dimension> =>
+  entry?.terms ? { ...dims, [TERM]: { name: TERM, kind: 'text', swept: false, description: 'What the equation adds up', labels: Object.keys(entry.terms), stands: null, placed: false } } : dims
+
+/** Whether one number can stand for all labels of *dim*. The terms of an equation come to nothing together, and scenarios are alternatives. */
+export const isJoined = ({ entry }: Scope, dim: string) => dim !== SCENARIO && !(entry.terms && dim === TERM)
 
 export function labels({ dims, cases, keep, range }: Scope, dim: string): string[] {
   if (dim === SCENARIO) return cases
@@ -96,6 +106,9 @@ export function stacks(view: View, scope: Scope): boolean {
   return over[color] === 'sum' || stepping(view, scope, color).on === null
 }
 
+/** Whether what colour tells apart are the parts of a whole, as the slices of a pie are. A change can be below zero, and so can a term. */
+const isWhole = (view: View, scope: Scope) => stacks(view, scope) && !view.against && !scope.entry.terms
+
 /** The dimension of *view* that a map knows the places of: the one across, or else the first of its entry. */
 const placed = ({ x }: View, { entry, dims }: Scope) => [x, ...entry.dims].find((dim) => dim !== null && dims[dim]?.placed) ?? null
 
@@ -108,7 +121,7 @@ const placed = ({ x }: View, { entry, dims }: Scope) => [x, ...entry.dims].find(
 export function mapped(view: View, scope: Scope): View {
   const x = placed(view, scope)
   const beside = [view.facet, view.color]
-  const color = view.color === null ? null : (beside.findLast((dim) => stacks({ ...view, color: dim }, scope)) ?? null)
+  const color = view.color === null ? null : (beside.findLast((dim) => isWhole({ ...view, color: dim }, scope)) ?? null)
   const left = [...beside, ...across(view)].filter((dim) => dim !== null && dim !== x)
   const facet = left.includes(SCENARIO) ? SCENARIO : (beside.find((dim) => left.includes(dim)) ?? null)
   const over = Object.fromEntries(left.flatMap((dim) => (dim !== facet && scope.entry.usual[dim!] ? [[dim, scope.entry.usual[dim!]!.how]] : [])))
@@ -155,7 +168,7 @@ export function marks(view: View, scope: Scope): Drawn[] {
     'bar',
     ...(view.color ? (['cells'] as const) : []),
     ...(view.color === null && isDaily(scope, view.x) ? (['days'] as const) : []),
-    ...(scope.dims[view.x ?? '']?.placed && (view.color === null || stacks(view, scope)) ? (['map'] as const) : []),
+    ...(scope.dims[view.x ?? '']?.placed && (view.color === null || isWhole(view, scope)) ? (['map'] as const) : []),
     'table',
   ]
 }
@@ -195,11 +208,11 @@ export function arranged(scope: Scope): View {
   const x = take(longest([...free].filter((dim) => isOrdered(scope, dim) && size(dim) > 1)) ?? longest([...free]))
   let cases = x === null ? false : compared
   const scenario = () => (cases ? ((cases = false), SCENARIO) : null)
-  const colour = () => take(text().filter((dim) => size(dim) <= COLOURS).at(-1))
+  const colour = () => take(scope.entry.terms ? TERM : text().filter((dim) => size(dim) <= COLOURS).at(-1))
   const color = kindOf(scope.entry) === 'dual' ? (scenario() ?? colour()) : (colour() ?? scenario())
   const facet = scenario() ?? take(text().filter((dim) => size(dim) > 1 && size(dim) <= PANELS).at(-1))
   const over = Object.fromEntries([...free].flatMap((dim) => (isMany(scope, dim) && scope.entry.usual[dim] ? [[dim, scope.entry.usual[dim].how]] : [])))
-  return settled({ show: scope.entry.table, mark: null, x: x ?? SCENARIO, color, facet, sorted: [], at: {}, over, every: {} }, scope)
+  return settled({ show: scope.entry.table, mark: null, x: x ?? SCENARIO, color, facet, sorted: [], at: {}, over, every: {}, against: null }, scope)
 }
 
 /**
@@ -221,7 +234,7 @@ export function settled(view: View, scope: Scope, just: string | null = null): V
   if (view.mark === 'duration') next.sorted = [...new Set(view.sorted)].filter((dim) => entry.dims.includes(dim) && !taken.has(dim) && lasts(scope, dim))
   if (next.x === null) next.x = next.sorted.shift() ?? null
   for (const dim of across(next)) taken.add(dim)
-  for (const dim of entry.dims) if (!taken.has(dim) && view.over[dim]) next.over[dim] = view.over[dim]
+  for (const dim of entry.dims) if (!taken.has(dim) && view.over[dim] && isJoined(scope, dim)) next.over[dim] = view.over[dim]
   const held = (dim: string) => {
     const at = view.at[dim]
     next.at[dim] = at !== undefined && labels(scope, dim).includes(at) ? at : dim === SCENARIO ? cases[0]! : usual(scope, dim)
@@ -324,8 +337,8 @@ export function tileOf(view: View, scope: Scope, title = nameOf(view.show)): Til
   const [cells, days] = [view.mark === 'cells', view.mark === 'days']
   const sorted = view.mark === 'duration'
   return {
-    ...BLANK, title, show: kindOf(scope.entry) === 'dual' ? view.show : nameOf(view.show), mark: sorted ? 'line' : days ? 'cells' : mark, duration: sorted ? across(view) : null, x: sorted ? null : x, y: cells ? color : days ? `${view.x}.hour` : null, color: cells ? null : color,
-    facet, at, range, every, over: view.over,
+    ...BLANK, title, show: ['dual', 'terms'].includes(kindOf(scope.entry)) ? view.show : nameOf(view.show), mark: sorted ? 'line' : days ? 'cells' : mark, duration: sorted ? across(view) : null, x: sorted ? null : x, y: cells ? color : days ? `${view.x}.hour` : null, color: cells ? null : color,
+    facet, at, range, every, over: view.over, against: view.against,
   } // prettier-ignore
 }
 
@@ -340,7 +353,7 @@ export function viewOf(tile: Tile, filters: Filter[]): { view: View; cases: stri
   for (const column of [tile.x, color, tile.facet]) if (column?.includes('.')) every[dimOf(column)!] = column.slice(column.indexOf('.'))
   const view: View = {
     show: tile.show!, mark: tile.duration ? 'duration' : days ? 'days' : tile.mark === 'grouped' ? 'bar' : (tile.mark as Drawn), x: tile.duration?.[0] ?? dimOf(tile.x), color: dimOf(color),
-    facet: dimOf(tile.facet), sorted: tile.duration?.slice(1) ?? [], at: {}, over: tile.over, every,
+    facet: dimOf(tile.facet), sorted: tile.duration?.slice(1) ?? [], at: {}, over: tile.over, every, against: tile.against,
   } // prettier-ignore
   const drawn = [...across(view), view.color, view.facet]
   const kept: Record<string, Cell[]> = Object.fromEntries(filters.map(({ column, chosen, options }) => [column, chosen.length < options.length ? chosen : []]))
@@ -374,11 +387,11 @@ export function viewIn(asked: URLSearchParams): { view: View | null; kept: Kept 
   const one = (name: string) => Object.fromEntries(group(name).map(([dim, some]) => [dim, some[0]!]))
   const mark = ORDER.find((name) => name === asked.get('mark'))
   const over = Object.fromEntries(Object.entries(one('over')).filter(([, how]) => isHow(how))) as Record<string, How>
-  return { view: { show, mark: mark ?? null, x: asked.get('x'), color: asked.get('color'), facet: asked.get('facet'), sorted: asked.getAll('sorted'), at: one('at'), over, every: one('every') }, kept }
+  return { view: { show, mark: mark ?? null, x: asked.get('x'), color: asked.get('color'), facet: asked.get('facet'), sorted: asked.getAll('sorted'), at: one('at'), over, every: one('every'), against: asked.get('against') }, kept }
 }
 
 export function asked(view: View | null, { keep, range }: Kept, cases: string[]): Record<string, string | string[]> {
   const under = (name: string, some: Record<string, string | string[]>) => Object.entries(some).map(([dim, one]) => [`${name}.${dim}`, one] as const)
-  const channels = view ? (['show', 'mark', ...CHANNELS] as const).flatMap((key) => (view[key] ? [[key, view[key]] as const] : [])) : []
+  const channels = view ? (['show', 'mark', ...CHANNELS, 'against'] as const).flatMap((key) => (view[key] ? [[key, view[key]] as const] : [])) : []
   return Object.fromEntries([...channels, ['sorted', view?.sorted ?? []] as const, ...under('at', view?.at ?? {}), ...under('over', view?.over ?? {}), ...under('every', view?.every ?? {}), ...under('keep', keep), ...under('range', range), ['case', cases] as const])
 }

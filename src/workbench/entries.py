@@ -2,7 +2,8 @@
 
 An entry is a parameter, a variable, a named expression or a constraint. Each
 is known by its table, as a query names it: ``source.load``, ``primal.p``,
-``expression.capex``, ``dual.balance``.
+``expression.capex``, ``dual.balance``. An equation is there twice: its price,
+and what its terms come to, as ``terms.balance``.
 """
 
 from __future__ import annotations
@@ -17,7 +18,7 @@ from mathspec import program
 from mathspec.errors import MathSpecError
 from mathspec.spec import Spec
 
-from workbench import bindings, nature, places, sql
+from workbench import bindings, nature, places, sql, terms
 from workbench.dashboards import labelled
 from workbench.project import Project, ProjectError
 from workbench.warehouse import Warehouse
@@ -48,6 +49,7 @@ class Entry:
         scenarios: The scenarios whose spec has it, where that is not all of them.
         usual: How it is put together over each dimension, and why, where its maths says so.
         unit: What it is in, where project.yaml says so.
+        terms: The terms of an equation once it is solved, in order, as :func:`workbench.terms.told` has them.
     """
 
     table: str
@@ -60,6 +62,7 @@ class Entry:
     scenarios: list[str] = field(default_factory=list)
     usual: dict[str, nature.Usual] = field(default_factory=dict)
     unit: str | None = None
+    terms: dict[str, dict[str, Any]] | None = None
 
 
 def read(project: Project, runs: Path) -> dict[str, Any]:
@@ -95,7 +98,7 @@ def read(project: Project, runs: Path) -> dict[str, Any]:
     sliced = bindings.sliced(project)
     if warehouse and sliced:
         for entry in found.values():
-            if sliced in _stored(warehouse, entry.table):
+            if entry.table.startswith('terms.') or sliced in _stored(warehouse, entry.table):
                 entry.dims.insert(0, sliced)
     natures = {scenario: nature.of(spec) for scenario, spec in specs.items()}
     handed = nature.handed(project.settings.sweep)
@@ -104,6 +107,10 @@ def read(project: Project, runs: Path) -> dict[str, Any]:
         usual = {dim: one.usual(entry.table, dim, handed) for dim in entry.dims}
         entry.usual = {dim: how for dim, how in usual.items() if how}
         entry.unit = project.settings.unit(entry.table)
+        if entry.table.startswith('terms.'):
+            spec, name = specs[(entry.scenarios or list(specs))[0]], entry.table.removeprefix('terms.')
+            entry.unit = entry.unit or terms.unit(terms.of(spec, name, project.settings.sweep), project.settings)
+            entry.terms = _parts(warehouse, name) if warehouse else {}
     declared = {name: one for spec in specs.values() for name, one in spec.program.dimensions.items() if not one.over}
     dimensions = [
         *([_dimension(warehouse, sliced, 'number', 'what the sweep solves one after the other', swept=True)] if sliced else []),
@@ -148,6 +155,14 @@ def _stored(warehouse: Warehouse, table: str) -> list[str]:
         return []
 
 
+def _parts(warehouse: Warehouse, name: str) -> dict[str, dict[str, Any]]:
+    """The terms of an equation in the runs, none where no run has it."""
+    try:
+        return terms.told(warehouse.parts(name))
+    except ProjectError:
+        return {}
+
+
 def _entries(project: Project, spec: Spec) -> Iterator[Entry]:
     files, built = bindings.files(project), spec.program
     for name, one in spec.parameters.items():
@@ -171,6 +186,12 @@ def _entries(project: Project, spec: Spec) -> Iterator[Entry]:
                 _tex(spec, name),
                 [use for use in uses if use != table],
             )
+    limits = terms.refused(spec, project.settings.sweep)
+    for name, one in built.constraints.items():
+        if name not in limits:
+            uses = [f'{found}.{used}' for found, used in dict.fromkeys(_uses(one))]
+            dims = [*bindings.labels(spec, one.dims), terms.TERM]
+            yield Entry(f'terms.{name}', dims, one.description or '', _tex(spec, name), uses)
 
 
 def _tex(spec: Spec, name: str) -> str | None:

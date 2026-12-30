@@ -10,8 +10,8 @@ that and a true total are the model's to say, and are done here once:
 - a row that the data of a parameter leaves out can be a number to the model.
 
 What is added up is added up first, then a mean is taken, then the highest and
-the lowest: the peak of a sum, and not the sum of the peaks. A duration curve
-sorts what that comes to.
+the lowest: the peak of a sum, and not the sum of the peaks. The change from
+another scenario is that of what this comes to, and a duration curve sorts it.
 """
 
 from __future__ import annotations
@@ -25,7 +25,7 @@ from typing import Any, NamedTuple
 
 import polars as pl
 
-from workbench import nature, sql
+from workbench import nature, sql, terms
 from workbench.project import ProjectError, Tile
 from workbench.warehouse import SECONDS, Warehouse
 
@@ -98,6 +98,8 @@ class _Entry:
     def __init__(self, warehouse: Warehouse, tile: Tile, kept: Mapping[str, Sequence[Any]]) -> None:
         self.warehouse, self.tile, self.slices = warehouse, tile, warehouse.slices
         self.at = {**kept, **{dim: some if isinstance(some, list) else [some] for dim, some in tile.at.items()}}
+        if tile.against and 'scenario' in self.at:
+            self.at['scenario'] = [*self.at['scenario'], tile.against]
         self.parts = tile.parts
         self.how = dict.fromkeys([*tile.every, *self.parts.values()], 'mean') | tile.over
         self.table = warehouse.named(tile.show)
@@ -111,10 +113,24 @@ class _Entry:
         self.cases = dict(cases['run'].value_counts().iter_rows())
         self.natures = [warehouse.nature(run) for run in self.cases]
         self.runs = ', '.join(map(sql.quoted, self.cases)) or 'null'
+        if self.balance and self.cases:
+            warehouse.apart(self._name, self.cases)
 
     @property
     def price(self) -> bool:
         return self.table.startswith('dual.')
+
+    @property
+    def balance(self) -> bool:
+        return self.table.startswith('terms.')
+
+    @cached_property
+    def measured(self) -> str | None:
+        """What the numbers are in before any are put together. Terms are in what one of them is in."""
+        settings = self.warehouse.project.settings
+        if (found := settings.unit(self.table)) or not self.balance:
+            return found
+        return terms.unit([one.term for one in self.warehouse.parts(self._name)], settings)
 
     @cached_property
     def weights(self) -> dict[str, str]:
@@ -146,18 +162,75 @@ class _Entry:
         drawn, lasts = [*self.shown, 'value'], ''
         if self.lasting:
             mind += self._left_out(text, columns)
+        if self.tile.against:
+            text, unlike = self._change(text, columns, self.tile.against)
+            mind += unlike
+        if self.lasting:
             text, drawn = self._sorted(text, columns), [*self.shown, 'duration', 'value']
             lasts, uncounted = self._lasts()
             mind += uncounted
         rows = self.warehouse.query(f'select {_list(drawn)} from ({text}) order by all', limit=limit, seconds=SECONDS)
         unit, unknown = self._unit()
+        if self.tile.against:
+            mind += self._same(rows, self.tile.against)
         return Drawn(rows, self._said(unit), [*mind, *unknown], unit, lasts, self._never_adds(self.tile.x))
+
+    def _change(self, text: str, columns: list[str], first: str) -> tuple[str, list[str]]:
+        """*text* as how far each number is from that of the scenario *first*, and what there is to mind in that.
+
+        An amount that one of the two has no row for is a zero there, as what
+        cannot run puts out nothing. A price that is not there is not zero, so
+        there is no change to draw. Numbers that a solver cannot tell apart are
+        the same.
+        """
+        if first not in self.warehouse.cases:
+            raise ProjectError(
+                f"'{first}' has no run yet, so there is nothing to hold the others against. Solve it first"
+            )
+        keys = [column for column in columns if column not in ('scenario', 'run')]
+        on = _list(['scenario', *keys])
+        both = (
+            f'with drawn as materialized ({text}), '
+            f'size as (select max(abs(value)) as most from drawn), '
+            f'others as (select {on}, value as after from drawn where scenario <> {sql.quoted(first)}), '
+            f'before as (select * from (select distinct scenario from others) cross join '
+            f'(select {", ".join([*map(sql.name, keys), "value as before"])} from drawn where scenario = {sql.quoted(first)})) '
+            f'select {on}, before, after, most from others full join before using ({on}) cross join size'
+        )
+        found = self.warehouse.query(
+            f'select count(*) as n, count(before) as before, count(after) as after from ({both})', seconds=SECONDS
+        )
+        n, before, after = found.row(0)
+        if n == 0:
+            raise ProjectError(f"'{first}' is what the others are held against, and no other is chosen. Choose one")
+        if before == 0:
+            raise ProjectError(f"'{first}' has no such number, so there is nothing to hold the others against")
+        rate = any(self.table in one.rates for one in self.natures)
+        change = 'after - before' if rate else 'coalesce(after, 0) - coalesce(before, 0)'
+        changed = (
+            f'select {_list(columns)}, if(abs({change}) <= {SAME} * most, 0, {change}) as value '
+            f'from ({both}) join scenarios using (scenario)'
+            + (' where before is not null and after is not null' if rate else '')
+        )
+        if before == after == n:
+            return changed, []
+        what = 'Those are left out' if rate else 'That counts as zero'
+        return changed, [f'{self._name} has no row at some labels in one of two scenarios. {what}.']
+
+    def _same(self, rows: pl.DataFrame, first: str) -> list[str]:
+        """Which scenarios have no change to draw."""
+        if 'scenario' not in rows.columns:
+            return [] if (rows['value'] != 0).any() else [f'Nothing here differs from {first}.']
+        moved = rows.filter(pl.col('value') != 0)['scenario']
+        same = [name for name in rows['scenario'].unique().sort() if name not in moved]
+        return [f'{_and(same)} {"do" if len(same) > 1 else "does"} not differ from {first} here.'] if same else []
 
     def _is_whole(self, color: str) -> bool:
         """Whether the numbers of the labels of *color* come to something together, as those of two days' means do not."""
         dim = self.parts.get(color, color)
         return (
-            not self._never_adds(dim)
+            not self.balance
+            and not self._never_adds(dim)
             and self.how.get(dim, 'sum') == 'sum'
             and not {'max', 'min'} & set(self.how.values())
         )
@@ -213,8 +286,7 @@ class _Entry:
         Only a sum over a scale changes a unit. Things beside each other, such
         as regions, add up to more of the same.
         """
-        settings = self.warehouse.project.settings
-        unit = settings.unit(self.table)
+        settings, unit = self.warehouse.project.settings, self.measured
         if unit is None:
             return '', []
         for dim in [dim for dim, how in self.how.items() if how == 'sum']:
@@ -313,13 +385,17 @@ class _Entry:
 
     def _columns(self, dim: str) -> list[str]:
         """The columns that name a label of *dim*: itself, and the slice where each has labels of its own."""
-        if dim == self.slices:
+        if dim in (self.slices, terms.TERM if self.balance else None):
             return [dim]
         return [one for one in self.warehouse.columns(f'source.{dim}') if one in (dim, self.slices)]
 
     def _labels(self, dim: str) -> str:
         """Every label of *dim* in the runs of this tile, as SQL."""
-        source = 'solves' if dim == self.slices else sql.table(f'source.{dim}')
+        source = (
+            'solves'
+            if dim == self.slices
+            else sql.table(self.table if self.balance and dim == terms.TERM else f'source.{dim}')
+        )
         named = sql.name(dim)
         return f'(select distinct run, {_list(self._columns(dim))} from {source} where run in ({self.runs}) and {named} is not null)'
 
@@ -403,6 +479,10 @@ class _Entry:
         handed, found = nature.handed(sweep), []
         if by := nature.started(sweep).get(self.table):
             found.append(f'This is what the first {self.slices} starts from. Each later one takes it from {by}.')
+        if self.balance and {'max', 'min'} & set(self.how.values()):
+            found.append(
+                'Each term is at a highest or a lowest of its own, so what is above zero is not what is below it.'
+            )
         for dim in [dim for dim, how in self.how.items() if how == 'sum']:
             usual = self.natures[0].usual(self.table, dim, handed) if self.natures else None
             if usual and usual.how == 'mean' and not self.price:
@@ -463,12 +543,14 @@ class _Entry:
         ]
         of += [f'{dim} {_label(first)} to {_label(last)}' for dim, (first, last) in self.tile.range.items()]
         said = [', then '.join(done), f'at {_and(of)}' if of else '']
-        if unit and unit != (before := self.warehouse.project.settings.unit(self.table)):
-            said.append(f'so {before} become {unit}')
+        if unit and unit != self.measured:
+            said.append(f'so {self.measured} become {unit}')
         if self.price and self.weights:
             said.append(f'divided by {_and(list(self.weights.values()))}, to be the price of one')
         if fills := sorted({one.filled[self.table] for one in self.natures if self.table in one.filled}):
             said.append(f'a row that the data leaves out is {_and([f"{fill:g}" for fill in fills])}, as in the model')
+        if self.tile.against:
+            said.append(f'shown is the change from {self.tile.against}')
         return ' '.join(f'{one[0].upper()}{one[1:]}.' for one in said if one)
 
     def _over(self, dim: str) -> str:

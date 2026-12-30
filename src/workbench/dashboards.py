@@ -14,7 +14,7 @@ from typing import Any
 
 import polars as pl
 
-from workbench import aggregate, places, sql
+from workbench import aggregate, places, sql, terms
 from workbench.project import Dashboard, Project, ProjectError, Tile
 from workbench.warehouse import SEARCHED, SECONDS, Warehouse
 
@@ -24,7 +24,9 @@ SUMMED = pl.Schema({'scenario': pl.String})
 ROWS = 20_000
 
 
-def check(project: Project, views: Mapping[str, pl.Schema], tables: Mapping[str, pl.Schema]) -> list[str]:
+def check(
+    project: Project, views: Mapping[str, pl.Schema], tables: Mapping[str, pl.Schema], limits: Mapping[str, str]
+) -> list[str]:
     """Every tile and filter that names a view, an entry or a column there is none of.
 
     Args:
@@ -32,12 +34,13 @@ def check(project: Project, views: Mapping[str, pl.Schema], tables: Mapping[str,
         views: The columns of each view that holds to the spec. A tile of
             another view is left alone, because the view is reported already.
         tables: The columns of each entry of the spec, by its table, as ``primal.p``.
+        limits: Why a constraint is no balance, by its name.
     """
     problems, placed = [], places.files(project)
     for name, dashboard in project.dashboards.items():
         where, used = f'dashboards/{name}.yaml', []
         for at, tile in enumerate(dashboard.tiles):
-            schema = _columns(tile, views, tables)
+            schema = _columns(tile, views, tables, limits)
             if isinstance(schema, str):
                 problems.append(f'{where}: tiles.{at}: {schema}')
             elif schema is not None:
@@ -47,6 +50,8 @@ def check(project: Project, views: Mapping[str, pl.Schema], tables: Mapping[str,
                     tile.drawn, _made(tile, schema)
                 ):
                     problems.append(f'{where}: tiles.{at}: {wrong}')
+                elif tile.against is not None and tile.against not in project.scenarios:
+                    problems.append(f'{where}: tiles.{at}: against: scenarios/{tile.against}.yaml does not exist')
                 elif tile.mark == 'map' and tile.x not in placed:
                     problems.append(f'{where}: tiles.{at}: x: {places.NOWHERE.format(tile.x)}')
             elif tile.view not in project.views:
@@ -58,7 +63,7 @@ def check(project: Project, views: Mapping[str, pl.Schema], tables: Mapping[str,
 
 
 def _columns(
-    tile: Tile, views: Mapping[str, pl.Schema], tables: Mapping[str, pl.Schema]
+    tile: Tile, views: Mapping[str, pl.Schema], tables: Mapping[str, pl.Schema], limits: Mapping[str, str]
 ) -> pl.Schema | dict[str, pl.DataType] | str | None:
     """The columns *tile* may name, why there are none, or ``None`` for a view that is not among *views*."""
     if tile.text is not None:
@@ -70,7 +75,10 @@ def _columns(
     names = [tile.show] if '.' in tile.show else [f'{schema}.{tile.show}' for schema in SEARCHED]
     found = next((tables[name] for name in names if name in tables), None)
     if found is None:
+        if tile.show.startswith('terms.') and (why := limits.get(tile.show.removeprefix('terms.'))):
+            return f'show: {why}'
         also = f". Its price is 'dual.{tile.show}'" if f'dual.{tile.show}' in tables else ''
+        also += f", and what balances in it is 'terms.{tile.show}'" if f'terms.{tile.show}' in tables else ''
         return f"show: the spec has no '{tile.show}'{also}"
     if 'value' not in found:
         return f"show: '{tile.show}' is a list of labels, and has no value to draw"
@@ -121,6 +129,11 @@ def _unsettled(tile: Tile, schema: Mapping[str, pl.DataType], held: set[str], we
     ):  # fmt: skip
         if wrong := [column for column in named if column not in dims]:
             return f"{key}: {tile.show} has no dimension '{wrong[0]}'. It has: {', '.join(dims)}"
+    if tile.show.startswith('terms.') and terms.TERM in tile.over:
+        return (
+            f'over: all the terms of {tile.show.removeprefix("terms.")} come to nothing together. '
+            f"Draw them, as with color: {terms.TERM}, or hold one with 'at'"
+        )
     if wrong := _misjudged(tile, schema):
         return wrong
     if lasting and 'duration' in schema:
@@ -250,12 +263,24 @@ class _Page:
         self.tiles = [tile for tile in dashboard.tiles if tile.text is None]
         self.schemas = {_named(tile): self._schema(tile) for tile in self.tiles}
         self.drawn = self._drawn()
+        self.parts = {tile.show: warehouse.parts(tile.show.removeprefix('terms.')) for tile in self._balances()}
         self.present = {column: self._present(column) for column in {**dashboard.filters, **self.drawn}}
         self.labels = {column: labelled(warehouse, column, present) for column, present in self.present.items()}
+        if self.parts and terms.TERM in self.labels:
+            named = [one.name for some in self.parts.values() for one in some]
+            self.labels[terms.TERM] = list(dict.fromkeys([*named, *self.labels[terms.TERM]]))
 
     def colours(self) -> dict[str, list[Any]]:
         """Every label of each column a chart reads as labels, in order."""
         return {column: self.labels[column] for column in self.drawn}
+
+    def _balances(self) -> list[Tile]:
+        """The tiles that take an equation apart, but for one that cannot be."""
+        return [
+            tile
+            for tile in self.tiles
+            if (tile.show or '').startswith('terms.') and not isinstance(self.schemas[_named(tile)], str)
+        ]
 
     def _schema(self, tile: Tile) -> pl.Schema | str:
         """The columns *tile* may name, or why there are none."""
@@ -278,8 +303,10 @@ class _Page:
         millions of rows that would have to be read for them otherwise.
         """
         found = set()
-        for (view, _), schema in self.schemas.items():
-            if not isinstance(schema, str) and column in schema:
+        for (view, show), schema in self.schemas.items():
+            if show in self.parts and column == terms.TERM:
+                found |= {one.name for one in self.parts[show]}
+            elif not isinstance(schema, str) and column in schema:
                 source = sql.name(view) if view else self._table(column)
                 rows = self.warehouse.query(
                     f'select distinct {sql.name(column)} as label from {source}', seconds=SECONDS
@@ -329,6 +356,7 @@ class _Page:
                 rows, said = drawn.rows, {'said': drawn.said, 'mind': drawn.mind, 'measured': drawn.unit}
                 said |= {'lasting': drawn.lasting} if tile.duration else {}
                 said |= {'rate': drawn.rate} if tile.mark == 'map' else {}
+                said |= {'terms': terms.told(self.parts[tile.show])} if tile.show in self.parts else {}
             said |= {'places': places.read(self.warehouse.project, tile.x)} if tile.mark == 'map' else {}
         except ProjectError as error:
             return {'problem': str(error)}

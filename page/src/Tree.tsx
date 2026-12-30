@@ -4,13 +4,13 @@ import { use, useState } from 'react'
 import type { Dimension, Entry } from './api'
 import { useCancel, useSolve } from './api'
 import { CaseDialog, TryDialog } from './Case'
-import { Named, painted } from './chart'
+import { huesOf, Named, painted } from './chart'
 import { label, short } from './format'
 import { Mark } from './parts'
 import { kindOf, nameOf } from './view'
 import { figuresIn, useWorkspace, type Case } from './workspace'
 
-const KINDS = { source: 'Inputs', primal: 'Decisions', expression: 'Results', dual: 'What each constraint costs' }
+const KINDS = { source: 'Inputs', primal: 'Decisions', expression: 'Results', terms: 'Balances', dual: 'What each constraint costs' }
 /** A dimension with more labels than this is a scale, and is cut on the chart. */
 const LISTED = 12
 
@@ -111,7 +111,8 @@ function Entries({ title, entries, done }: { title: string; entries: Entry[]; do
 
 /** The dimensions, whose labels cut every chart of the explorer at once. */
 function Dimensions({ dimensions }: { dimensions: Dimension[] }) {
-  const { kept: { keep, range }, setKept, view } = useWorkspace()
+  const { kept: { keep, range }, setKept, view, scope } = useWorkspace()
+  const named = use(Named)
   const some = Object.values(keep).some((labels) => labels.length) || Object.keys(range).length > 0
   return (
     <section aria-label="Dimensions">
@@ -121,7 +122,7 @@ function Dimensions({ dimensions }: { dimensions: Dimension[] }) {
       </h2>
       {dimensions.map((dim) => {
         const labels = dim.labels.map(String)
-        const colour = painted(labels, use(Named)[dim.name])
+        const colour = painted(labels, huesOf(dim.name, named, scope?.entry.terms))
         const listed = labels.length <= LISTED
         const kept = keep[dim.name] ?? []
         const toggled = (one: string) => (kept.includes(one) ? kept.filter((other) => other !== one) : [...kept, one])

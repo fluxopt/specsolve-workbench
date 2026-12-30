@@ -5,7 +5,7 @@ import { refresh, useEntries, useFigures, useJobs, useProject, useRuns, useStatu
 import type { Cell, Dimension, Entry, Job, Project, Run, Status, Table } from './api'
 import { Problems } from './parts'
 import { go, link, said, usePlace, type Place } from './place'
-import { arranged, asked, kindOf, named, settled, viewIn, type Kept, type Scope, type View } from './view'
+import { arranged, asked, kindOf, named, settled, viewIn, withTerms, type Kept, type Scope, type View } from './view'
 
 /** A scenario of the project, or one that was tried with other levers. */
 export interface Case {
@@ -24,6 +24,8 @@ interface Workspace {
   known: Case[]
   /** The cases that are ticked, all of them with an answer. */
   cases: string[]
+  /** The case that others can be held against: the first that is ticked, or the first of all where that one is alone. */
+  first: string | null
   /** Those of them that the reader ticked, and none where the page picked them. */
   chosen: string[]
   setCases: (cases: string[]) => void
@@ -84,22 +86,23 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
   if (entries.error) return <Failed error={entries.error} />
   if (!project.data || !entries.data) return <main className="alone note">Reading the project…</main>
 
-  const dims = Object.fromEntries(entries.data.dimensions.map((dim) => [dim.name, dim]))
   const wants = viewIn(place.asked)
   const entry = wants.view ? named(entries.data.entries, wants.view.show) : richest(entries.data.entries)
-  const scope = entry && cases.length ? { entry, dims, cases, ...wants.kept } : null
-  const view = scope && viewed(wants.view, scope)
+  const dims = withTerms(Object.fromEntries(entries.data.dimensions.map((dim) => [dim.name, dim])), entry)
+  const against = answered.find((name) => name === wants.view?.against && cases.some((one) => one !== name)) ?? null
+  const scope = entry && cases.length ? { entry, dims, cases: cases.filter((name) => name !== against), ...wants.kept } : null
+  const view = scope && viewed(wants.view, against, scope)
   const show = (next: View | null, kept: Kept, some = chosen, quietly = false) => {
     const from = place.asked.get('from')
     go(link('explore', '', { ...asked(next, kept, some), ...(from && next?.show === view?.show && { from }) }), quietly)
   }
   const workspace: Workspace = {
-    place, project: project.data, known, cases, chosen, setCases, entries: entries.data.entries, dims, scope, view, figures,
+    place, project: project.data, known, cases, first: cases.length > 1 ? cases[0]! : (answered.find((name) => name !== cases[0]) ?? null), chosen, setCases, entries: entries.data.entries, dims, scope, view, figures,
     kept: wants.kept,
     setKept: (kept, next = view) => show(next, kept),
     setView: (next, quietly) => show(next, wants.kept, chosen, quietly),
     to: (table, some = chosen) =>
-      link('explore', '', asked({ show: table, mark: null, x: null, color: null, facet: null, sorted: [], at: view?.at ?? {}, over: {}, every: {} }, wants.kept, some)),
+      link('explore', '', asked({ show: table, mark: null, x: null, color: null, facet: null, sorted: [], at: view?.at ?? {}, over: {}, every: {}, against }, wants.kept, some)),
     await: (label) => void awaited.current.add(label),
   } // prettier-ignore
   return <Context value={workspace}>{children}</Context>
@@ -115,12 +118,12 @@ const Failed = ({ error }: { error: Error }) => (
 const richest = (entries: Entry[]) =>
   entries.filter((one) => kindOf(one) === 'primal').toSorted((a, b) => b.dims.length - a.dims.length)[0] ?? entries[0]
 
-/** The view the address asks for, or the usual one for its entry, held at the labels that were held before. */
-function viewed(chosen: View | null, scope: Scope): View {
-  if (chosen?.x) return settled({ ...chosen, show: scope.entry.table }, scope)
+/** The view the address asks for, or the usual one for its entry, held at the labels and against the case that were held before. */
+function viewed(chosen: View | null, against: string | null, scope: Scope): View {
+  if (chosen?.x) return settled({ ...chosen, show: scope.entry.table, against }, scope)
   const usual = arranged(scope)
   const at = Object.fromEntries(Object.entries(chosen?.at ?? {}).filter(([dim]) => dim in usual.at))
-  return settled({ ...usual, at: { ...usual.at, ...at } }, scope)
+  return settled({ ...usual, at: { ...usual.at, ...at }, against }, scope)
 }
 
 /** The project's scenarios in the order of their files, and after them what was tried, the last one first. */

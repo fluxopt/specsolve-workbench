@@ -30,11 +30,16 @@ TRADE = {
         variables:
           p: {dims: [unit], bounds: {lower: 0}}
           f: {dims: [link], bounds: {lower: 0, upper: room}}
+          carried: {dims: []}
+          visits: {dims: [site, to_site], bounds: {lower: 1}}
+          left: {dims: [site]}
         constraints:
           most: {dims: [link], expression: f <= room}
           supply: {dims: [], expression: sum(p) == sum(need)}
           sent: {dims: [], expression: sum(f) >= 1}
-        objective: {sense: minimize, expression: sum(p * cost) + sum(f) + sum(f * toll)}
+          along: {dims: [], expression: carried == sum(f)}
+          leaving: {dims: [site], expression: "left == sum(visits, over=to_site)"}
+        objective: {sense: minimize, expression: sum(p * cost) + sum(f) + sum(f * toll) + sum(visits)}
         """,
     'data/units.csv': 'unit,site,cost\na,south,1\nb,north,5\n',
     'data/links.csv': 'site,to_site,room\nsouth,north,1\n',
@@ -97,6 +102,17 @@ def test_a_tile_is_drawn_along_a_member(trade):
     drawn = dashboards.draw(Warehouse(*trade), trade[0].dashboards['out'].tiles[0])
     assert drawn['rows'].select('site', 'to_site').rows() == [('south', 'north')]
     assert drawn['labels']['to_site'] == ['south', 'north'], 'the colours are given in the order of the dimension'
+
+
+@pytest.mark.parametrize(
+    ('name', 'terms'),
+    [
+        pytest.param('along', ['carried', 'f'], id='links are named by two columns, and are one term'),
+        pytest.param('leaving', ['south', 'north', 'left'], id='an alias has the labels of its dimension'),
+    ],
+)
+def test_an_equation_is_taken_apart_along_a_name(trade, name: str, terms: list[str]):
+    assert [one.name for one in Warehouse(*trade).parts(name)] == terms
 
 
 @pytest.mark.parametrize(

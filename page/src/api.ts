@@ -69,7 +69,11 @@ export interface Entry {
   usual: Record<string, { how: How; why: string }>
   /** What it is in, where project.yaml says so. */
   unit: string | null
+  /** What an equation adds up, in order, once it is solved. */
+  terms: Terms | null
 }
+/** The terms of an equation by name: the dimension that each is a label of, and whether the data alone decide it, as they do a load. */
+export type Terms = Record<string, { of: string | null; given: boolean }>
 export interface Dimension {
   name: string
   kind: Kind
@@ -109,6 +113,8 @@ export interface Tile {
   over: Record<string, How>
   /** The dimensions whose numbers a duration curve sorts, over how long each lasts. */
   duration: string[] | null
+  /** The scenario that the others are held against: what is drawn is the change from it. */
+  against: string | null
   /** Where the axis of the number starts and ends, or the colours of cells, with `null` for an end that the rows decide. */
   axis: [number | null, number | null] | null
   /** `size` puts the names of bars and cells from the largest to the smallest. */
@@ -130,6 +136,7 @@ export interface Drawing {
   rate?: boolean
   /** The longitude and the latitude of each label. */
   places?: Record<string, [number, number]>
+  terms?: Terms
 }
 export type Shown = Tile & ({ problem: string } | (Table & Drawing))
 export interface Filter {

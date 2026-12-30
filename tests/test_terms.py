@@ -1,0 +1,350 @@
+"""An equation taken apart: each of its terms by a short name, with its sign, wherever the equation is."""
+
+import shutil
+import textwrap
+from pathlib import Path
+
+import mathspec
+import polars as pl
+import pytest
+import yaml
+from conftest import PATHWAY, write
+from mathspec.spec import Spec
+
+from workbench import Project, dashboards, entries, run, terms
+from workbench.project import ProjectError, Tile
+from workbench.runs import find
+from workbench.warehouse import Warehouse
+
+MODEL = """
+    dimensions:
+      time: {dtype: int, ordered: true}
+      unit: {dtype: str}
+      site: {dtype: str}
+    mappings:
+      unit: {located: {dim: site}}
+    parameters:
+      load: {dims: [time]}
+      eff: {dims: []}
+      need: {dims: [time, site]}
+    variables:
+      p: {dims: [time, unit]}
+      q: {dims: [time]}
+      r: {dims: [time]}
+    expressions:
+      total: {expression: "sum(p, over=unit)"}
+    constraints:
+      rule: {dims: [time], expression: "%s"}
+    objective: {sense: minimize, expression: "sum(q)"}
+"""
+
+
+def spec(rule: str) -> Spec:
+    return mathspec.to_spec(yaml.safe_load(textwrap.dedent(MODEL % rule)))
+
+
+@pytest.mark.parametrize(
+    ('rule', 'found'),
+    [
+        pytest.param('sum(p, over=unit) + q == load', {'p': 1, 'q': 1, 'load': -1}, id='what is given is below zero'),
+        pytest.param('load == sum(p, over=unit) + q', {'p': 1, 'q': 1, 'load': -1}, id='on whichever side it is written'),
+        pytest.param('q == r + 0', {'q': 1, 'r': -1}, id='as it is written where nothing is given'),
+        pytest.param('q - r == 0', {'q': 1, 'r': -1}, id='a zero is no term'),
+        pytest.param('q - (r - load) == 0', {'q': -1, 'r': 1, 'load': -1}, id='a sign goes through brackets'),
+        pytest.param('0.9 * eff * q - r / eff == load', {'q': 1, 'r': -1, 'load': -1}, id='a factor is not in the name'),
+        pytest.param('total == load', {'total': 1, 'load': -1}, id='a named expression is one term'),
+        pytest.param("q - shift(q, along=time, offset=1, edge='wrap') == load", {'q': 1, 'q 1 before': -1, 'load': -1}, id='the step before'),
+        pytest.param("q - shift(q, along=time, offset=-2, edge='wrap') == load", {'q': 1, 'q 2 after': -1, 'load': -1}, id='steps after'),
+    ],
+)  # fmt: skip
+def test_the_terms_of_an_equation(rule: str, found: dict):
+    some = terms.of(spec(rule), 'rule')
+    assert {one.name: one.sign for one in some} == found
+    assert {one.name for one in some if one.given} == {'load'} & found.keys(), 'the data alone decide a load'
+
+
+@pytest.mark.parametrize(
+    ('rule', 'why'),
+    [
+        pytest.param('q <= load', "'rule' is a limit and no balance", id='a limit'),
+        pytest.param('q == 0', "'rule' has one term alone", id='one term'),
+    ],
+)
+def test_what_is_no_balance_says_why(rule: str, why: str):
+    with pytest.raises(ProjectError, match=why):
+        terms.of(spec(rule), 'rule')
+    assert why in terms.refused(spec(rule))['rule']
+
+
+def test_a_dimension_called_term_keeps_its_name():
+    declared = {
+        'dimensions': {'term': {'dtype': 'str'}},
+        'variables': {'x': {'dims': ['term']}, 'y': {'dims': ['term']}},
+        'constraints': {'rule': {'dims': ['term'], 'expression': 'x == y'}},
+        'objective': {'sense': 'minimize', 'expression': 'sum(x)'},
+    }
+    with pytest.raises(ProjectError, match="'rule' has a dimension 'term' of its own"):
+        terms.of(mathspec.to_spec(declared), 'rule')
+
+
+def test_what_a_sweep_hands_on_is_in_no_run(solved):
+    """Of ``total == existing + build``, a run has no ``existing`` but the first."""
+    project, _ = solved
+    refused = terms.refused(project.case('base').spec, project.settings.sweep)
+    assert "'accumulate' reads 'existing', which each year takes from the one before it" in refused['accumulate']
+    assert 'accumulate' not in terms.refused(project.case('base').spec), 'as one solve it would be a balance'
+    assert 'balance' not in refused
+
+
+#: Units at two sites, and a load that one of the sites has only at times.
+SITES = {
+    'project.yaml': 'levers: {demand: {default: 1.0}}\nunits: {q: MW}',
+    'model.yaml': """
+        dimensions:
+          time: {dtype: int, ordered: true}
+          unit: {dtype: str}
+          site: {dtype: str}
+        mappings:
+          unit: {located: {dim: site}}
+        parameters:
+          load: {dims: [time, site], missing: absent}
+          cost: {dims: [unit]}
+          can: {dims: [time, unit], dtype: bool}
+        variables:
+          p: {dims: [time, unit], where: can, bounds: {lower: 0, upper: 10}}
+          q: {dims: [time, site], bounds: {lower: 0}}
+          r: {dims: [time, site], bounds: {lower: 0}}
+          s: {dims: [time], bounds: {lower: 1}}
+          made: {dims: [unit]}
+        constraints:
+          met: {dims: [time, site], where: load, expression: "load - q == sum(p, over=unit, by=unit[located])"}
+          whole: {dims: [time], where: "time > 1", expression: "sum(q, over=site) + s + s == sum(r, over=site) + 2 * s"}
+          all: {dims: [unit], expression: "made == sum(p, over=time)"}
+        objective: {sense: minimize, expression: "sum(p * cost) + sum(100 * q) + sum(s)"}
+        """,
+    'bindings/time.sql': 'select unnest([1, 2, 3]) as time order by time',
+    'bindings/unit.sql': "select unnest(['a', 'b', 'c']) as unit order by unit",
+    'bindings/site.sql': "select unnest(['x', 'y']) as site order by site",
+    'bindings/unit.located.sql': "select * from (values ('a', 'x'), ('b', 'x'), ('c', 'y')) as t(unit, located)",
+    'bindings/load.sql': "select time, site, value * $demand as value from (values (1, 'x', 5.0), (2, 'x', 19.0), (3, 'x', 3.0), (1, 'y', 2.0)) as t(time, site, value)",
+    'bindings/cost.sql': "select * from (values ('a', 1.0), ('b', 2.0), ('c', 3.0)) as t(unit, value)",
+    'bindings/can.sql': "select time, unit, unit <> 'a' or time < 3 as value from (select unnest([1, 2, 3]) as time) cross join (select unnest(['a', 'b', 'c']) as unit)",
+    'scenarios/base.yaml': '',
+    'scenarios/more.yaml': 'levers: {demand: 1.2}',
+}  # fmt: skip
+
+
+@pytest.fixture(scope='module')
+def sites(tmp_path_factory: pytest.TempPathFactory) -> tuple[Project, Path]:
+    root = tmp_path_factory.mktemp('sites')
+    project, runs = write(root / 'project', SITES), root / 'runs'
+    for scenario in ('base', 'more'):
+        assert run(project, scenario, runs=runs)[0].status == 'optimal'
+    return project, runs
+
+
+@pytest.fixture(scope='module')
+def regional(tmp_path_factory: pytest.TempPathFactory) -> tuple[Project, Path]:
+    """The ten regions, in steps of six hours."""
+    root = tmp_path_factory.mktemp('regional')
+    shutil.copytree(PATHWAY.parent / 'regions', root / 'regions', ignore=shutil.ignore_patterns('runs'))
+    project = write(root / 'regions', {'scenarios/base.yaml': 'levers: {step: 6}'})
+    run(project, 'base', runs=root / 'runs')
+    return project, root / 'runs'
+
+
+def answer(runs: Path, table: str) -> pl.DataFrame:
+    return pl.read_parquet(runs / find(runs, 'base').run / f'{table}.parquet')
+
+
+def test_a_term_has_a_number_wherever_the_rule_is_and_nowhere_else(sites):
+    """Site ``y`` has a load at one time, and its unit runs beside it at others, where nothing has to balance."""
+    warehouse = Warehouse(*sites)
+    found = warehouse.query(
+        "select time, site, term, value from terms.met join scenarios using (run) where scenario = 'base'"
+    )
+    met = {(1, 'x'), (2, 'x'), (3, 'x'), (1, 'y')}
+    assert set(found.select('time', 'site').iter_rows()) == met
+    assert found.height == 3 * len(met), 'a unit that cannot run at a site is a zero there, and no gap'
+    assert found.group_by('time', 'site').agg(pl.col('value').sum())['value'].to_list() == pytest.approx([0] * len(met))
+    p = answer(sites[1], 'answer/primal/p').join(answer(sites[1], 'sources/unit.located'), on='unit')
+    made = p.group_by('time', site='located').agg(pl.col('value').sum())
+    wanted = {(time, site): value for time, site, value in made.iter_rows() if (time, site) in met}
+    have = found.filter(pl.col('term') == 'p').select('time', 'site', 'value').iter_rows()
+    assert {(time, site): value for time, site, value in have} == pytest.approx(wanted), 'output is above zero'
+
+
+def test_a_name_that_two_terms_have_is_spelled_out(sites):
+    """Both sums are over the sites, and ``s`` is there three times, twice as the very same term."""
+    warehouse = Warehouse(*sites)
+    names = [one.name for one in warehouse.parts('whole')]
+    assert names == ['q x', 'q y', 'r x', 'r y', 's', '2 * s'], 'labels come first'
+    found = warehouse.query("select term, value from terms.whole where term in ('s', '2 * s')")
+    assert set(found.iter_rows()) == {('s', 2.0), ('2 * s', -2.0)}, 'what is there twice is one number'
+    times = warehouse.query('select distinct time from terms.whole order by time')['time'].to_list()
+    assert times == [2, 3], 'the rule is not there at first, though all its terms are'
+
+
+def test_a_sum_over_time_is_one_term(sites):
+    assert [one.name for one in Warehouse(*sites).parts('all')] == ['made', 'p'], 'hours are a scale, and no names'
+
+
+@pytest.mark.parametrize(
+    ('units', 'names'),
+    [
+        pytest.param(8, [*'abcdefgh', 'load'], id='as many as there are colours'),
+        pytest.param(9, ['p', 'load'], id='more than there are colours'),
+    ],
+)
+def test_a_sum_is_as_many_terms_as_a_chart_can_tell_apart(dispatch, tmp_path: Path, units: int, names: list[str]):
+    rows = '\n'.join(f'{one},north,{20 + at},50' for at, one in enumerate('abcdefghi'[:units]))
+    project = dispatch({'data/units.csv': f'unit,site,cost,size\n{rows}\n'})
+    run(project, 'base', runs=tmp_path)
+    found = Warehouse(project, tmp_path).parts('balance')
+    assert [one.name for one in found] == names
+    assert {one.of for one in found if one.label} <= {'unit'}
+
+
+def test_terms_are_worked_out_once_and_for_the_scenarios_that_are_drawn(dispatch, tmp_path: Path, monkeypatch):
+    project = dispatch({})
+    for scenario in ('base', 'peak'):
+        run(project, scenario, runs=tmp_path)
+    tile = Tile(title='t', show='terms.balance', mark='bar', x='time', color='term', at={'scenario': 'peak'})
+    before = dashboards.draw(Warehouse(project, tmp_path), tile)['rows']
+    assert [file.parent.name for file in tmp_path.glob('.terms-*/*/*')] == [find(tmp_path, 'peak').run]
+    monkeypatch.setattr(terms, '_worked_out', lambda *_: pytest.fail('it is in the file'))
+    assert dashboards.draw(Warehouse(project, tmp_path), tile)['rows'].equals(before)
+
+
+def test_a_board_widens_what_is_worked_out_tile_by_tile(dispatch, tmp_path: Path):
+    project = dispatch({
+        'dashboards/both.yaml': """
+            title: Both
+            tiles:
+              - {title: One, show: terms.balance, mark: bar, x: time, color: term, at: {scenario: base}}
+              - {title: Other, show: terms.balance, mark: bar, x: time, color: term, at: {scenario: peak}}
+            """
+    })  # fmt: skip
+    for scenario in ('base', 'peak'):
+        run(project, scenario, runs=tmp_path)
+    one, other = dashboards.read(project, 'both', {}, runs=tmp_path)['tiles']
+    loads = [found['rows'].filter(pl.col('term') == 'load')['value'].to_list() for found in (one, other)]
+    assert loads == [[-40, -90], pytest.approx([-56, -126])]
+
+
+def test_an_archive_that_specsolve_no_longer_reads_takes_its_own_tile_alone(dispatch, tmp_path: Path):
+    project = dispatch({
+        'dashboards/both.yaml': """
+            title: Both
+            tiles:
+              - {title: Terms, show: terms.balance, mark: bar, x: time, color: term, at: {scenario: base}}
+              - {title: Output, show: p, mark: bar, x: time, color: unit, at: {scenario: base}}
+            """
+    })  # fmt: skip
+    run(project, 'base', runs=tmp_path)
+    layout = tmp_path / find(tmp_path, 'base').run / 'answer' / 'format.json'
+    layout.write_text(layout.read_text().replace('"layout": ', '"layout": 9'))
+    one, other = dashboards.read(project, 'both', {}, runs=tmp_path)['tiles']
+    assert one['problem'].startswith("'balance' cannot be taken apart: ")
+    assert other['rows'].height > 0, 'the numbers of the others are read all the same'
+
+
+def test_a_run_without_a_solution_has_no_terms(dispatch, tmp_path: Path):
+    project = dispatch({})
+    tile = Tile(title='t', show='terms.balance', mark='bar', x='time', color='term', facet='scenario')
+    run(project, 'impossible', runs=tmp_path)
+    found = dashboards.draw(Warehouse(project, tmp_path), tile)
+    assert found['problem'] == "No run has a solution to take 'balance' apart at"
+    run(project, 'base', runs=tmp_path)
+    found = dashboards.draw(Warehouse(project, tmp_path), tile)
+    assert found['rows']['scenario'].unique().to_list() == ['base'], 'and it does not keep the others from theirs'
+
+
+def test_a_sweep_without_a_solution_has_no_terms_either(pathway, tmp_path: Path):
+    project = pathway({
+        'patches/never.yaml': 'constraints: {no_power: {dims: [], expression: sum(p) <= 1}}',
+        'scenarios/never.yaml': 'patches: [never]',
+    })  # fmt: skip
+    run(project, 'never', runs=tmp_path)
+    at = {'year': 2030, 'day': 'winter', 'scenario': 'never'}
+    tile = Tile(title='t', show='terms.balance', mark='bar', x='hour', color='term', at=at)
+    found = dashboards.draw(Warehouse(project, tmp_path), tile)
+    assert found['problem'] == "No run has a solution to take 'balance' apart at"
+
+
+@pytest.mark.parametrize(
+    ('tile', 'problem'),
+    [
+        pytest.param({'show': 'terms.limit'}, "'limit' is a limit and no balance", id='a limit'),
+        pytest.param({'show': 'terms.nope'}, "No run has a balance 'nope' yet", id='no such constraint'),
+        pytest.param({'show': 'terms.balance', 'over': {'term': 'sum'}}, 'all the terms of balance come to nothing together', id='added up'),
+        pytest.param({'show': 'terms.balance', 'color': 'term', 'mark': 'map'}, 'do not add up over term, so a pie of them is no whole', id='a pie'),
+    ],
+)  # fmt: skip
+def test_what_cannot_be_drawn_of_an_equation_says_why(regional, tile: dict, problem: str):
+    channels = {'mark': 'bar', 'x': 'bus', 'at': {'scenario': 'base'}, 'over': {'snapshot': 'sum'}}
+    found = dashboards.draw(
+        Warehouse(*regional), Tile(title='t', **channels | tile | {'over': channels['over'] | tile.get('over', {})})
+    )
+    assert problem in found['problem']
+
+
+def test_a_highest_of_each_term_is_no_balance(sites):
+    tile = Tile(
+        title='t', show='terms.met', mark='bar', x='site', color='term', at={'scenario': 'base'}, over={'time': 'max'}
+    )
+    found = dashboards.draw(Warehouse(*sites), tile)
+    assert found['mind'] == [
+        'Each term is at a highest or a lowest of its own, so what is above zero is not what is below it.'
+    ]
+
+
+def test_an_average_of_a_rule_that_is_not_always_there_says_so(sites):
+    tile = Tile(
+        title='t', show='terms.met', mark='bar', x='site', color='term', at={'scenario': 'base'}, over={'time': 'mean'}
+    )
+    found = dashboards.draw(Warehouse(*sites), tile)
+    assert found['mind'] == [
+        'met has no row at some labels. Those are left out of the average, and do not count as zero.'
+    ]
+
+
+def test_the_terms_of_an_equation_are_an_entry(regional):
+    found = {one.table: one for one in entries.read(*regional)['entries']}
+    balance, stored = found['terms.balance'], found['terms.stored']
+    assert balance.dims == ['bus', 'snapshot', 'term']
+    assert balance.unit == 'MW', 'what one of its terms is in'
+    assert list(balance.terms) == ['solar', 'wind', 'hydro', 'gas', 'discharge', 'charge', 'shed', 'load']
+    assert balance.terms['gas'] == {'of': 'tech', 'given': False}, 'so it has the colour that gas has elsewhere'
+    assert balance.terms['load'] == {'of': None, 'given': True}
+    assert balance.uses == ['primal.p', 'primal.discharge', 'primal.charge', 'primal.shed', 'source.load']
+    assert (balance.usual['snapshot'].how, stored.usual['snapshot'].how) == ('sum', 'mean'), 'what is stored is a stock'
+    assert 'terms.limit' not in found, 'a limit is no balance'
+
+
+def test_terms_are_told_apart_in_the_order_of_what_they_are(regional):
+    tile = Tile(
+        title='t',
+        show='terms.balance',
+        mark='bar',
+        x='bus',
+        color='term',
+        at={'scenario': 'base'},
+        over={'snapshot': 'sum'},
+    )
+    labels = dashboards.draw(Warehouse(*regional), tile)['labels']['term']
+    assert labels == ['solar', 'wind', 'hydro', 'gas', 'discharge', 'charge', 'shed', 'load'], (
+        'technologies as in their binding, and what is given last'
+    )
+
+
+def test_the_terms_of_a_sweep_are_cut_by_what_it_sweeps(solved, monkeypatch):
+    with monkeypatch.context() as context:
+        context.setattr(terms, 'kept', lambda *_: pytest.fail('the model is only looked at'))
+        found = {one.table: one for one in entries.read(*solved)['entries']}
+    assert found['terms.balance'].dims == ['year', 'day', 'hour', 'term']
+    assert 'terms.accumulate' not in found, 'it reads what each year takes from the one before it'
+    off = Warehouse(*solved).query(
+        'select max(abs(together)) as off from (select sum(value) as together from terms.balance group by run, year, day, hour)'
+    )
+    assert off['off'][0] == pytest.approx(0, abs=1e-6), 'supply is what the load is, in every hour of every year'

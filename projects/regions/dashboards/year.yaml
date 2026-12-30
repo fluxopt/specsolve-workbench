@@ -10,6 +10,15 @@ tiles:
     facet: scenario
     every: {snapshot: week}
     over: {bus: sum}
+  - title: What meets the load, the first week of June
+    description: Above zero is what supplies a region, and below it what takes from it. They are the terms of the balance.
+    show: terms.balance
+    mark: area
+    x: snapshot
+    color: term
+    facet: scenario
+    range: {snapshot: [2030-06-01, 2030-06-07]}
+    over: {bus: sum}
   - title: Price, the average of each day
     show: dual.balance
     mark: line
@@ -58,8 +67,16 @@ tiles:
     x: bus
     facet: scenario
     over: {snapshot: mean}
+  - title: What each scenario changes in the energy of a region
+    show: p
+    mark: bar
+    x: bus
+    color: tech
+    facet: scenario
+    over: {snapshot: sum}
+    against: base
   - title: Fuel bill
     show: spend
-    mark: bar
+    mark: grouped
     x: tech
     color: scenario

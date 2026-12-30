@@ -28,7 +28,7 @@ import { scaleUtc } from '@tanstack/charts/scales/time'
 import { tooltip } from '@tanstack/charts/tooltip'
 import { createContext, lazy, Suspense, use, useMemo, useRef, useState, type PointerEvent } from 'react'
 
-import type { Cell, Drawing, Labels, Row, Table, Tile } from './api'
+import type { Cell, Drawing, Labels, Row, Table, Terms, Tile } from './api'
 import { label, quantity, tick } from './format'
 import { useSize } from './parts'
 import { moment, stepOf } from './steps'
@@ -51,11 +51,26 @@ export function painted(every: string[], named: Record<string, string> = {}): (l
   return (one) => paint(named[one] ?? hues.get(one))
 }
 
-/** A colour of the one-hue ramp, *t* from 0 to 1. The stylesheet picks its ends for light and dark. */
-export const ramp = (t: number) =>
-  t < 0.5
-    ? `color-mix(in oklab, var(--ramp-high) ${t * 200}%, var(--ramp-low))`
-    : `color-mix(in oklab, var(--ramp-top) ${t * 200 - 100}%, var(--ramp-high))`
+/**
+ * The colours that labels of *column* have by name. A term that is one label of a sum has the colour that the label has
+ * wherever else it is drawn, and what the data give, such as a load, is grey.
+ */
+export function huesOf(column: string, named: Record<string, Record<string, string>>, terms: Terms | null = null): Record<string, string> {
+  if (!terms || column !== 'term') return named[column] ?? {}
+  const given = Object.keys(terms).filter((one) => terms[one]!.given).slice(0, 1)
+  return Object.assign({}, ...Object.values(terms).map(({ of }) => named[of ?? '']), ...given.map((one) => ({ [one]: 'field' })))
+}
+
+/** A colour between three, *t* from 0 to 1. The stylesheet picks them for light and dark. */
+const between = (t: number, low: string, high: string, top: string) =>
+  t < 0.5 ? `color-mix(in oklab, var(${high}) ${t * 200}%, var(${low}))` : `color-mix(in oklab, var(${top}) ${t * 200 - 100}%, var(${high}))`
+
+/** The shade of *amount*: on a ramp of one hue from the lowest of its tile to the highest, or out from zero in one of two. */
+export function shade(frame: Pick<Frame, 'low' | 'high' | 'around'>, amount: number): string {
+  if (!frame.around) return between(share(frame, amount), '--ramp-low', '--ramp-high', '--ramp-top')
+  const far = Math.min(shareOf(frame, amount), 1)
+  return amount < 0 ? between(far, '--ramp-zero', '--below-high', '--below-top') : between(far, '--ramp-zero', '--ramp-high', '--ramp-top')
+}
 
 const distinct = (rows: Row[], column: string | null) => [...new Set(column === null ? [] : rows.map((row) => row[column] ?? null))]
 const time = (value: Cell | undefined) => new Date(moment(value))
@@ -97,6 +112,8 @@ export interface Frame {
   down: Cell[]
   low: number
   high: number
+  /** Whether shades go out from zero, as they do for what is below zero as well, and for a change. */
+  around: boolean
   /** How many numbers, or how many bars of several, the axis of the tile leaves out in part. */
   beyond: number
   /** The labels of the colour that the rows have, in order. */
@@ -157,7 +174,7 @@ function ends({ axis }: Tile, low: number, high: number): [number, number] {
   return [from ?? (to === null || low < to ? low : to - Math.abs(to || 1)), to ?? (from === null || high > from ? high : from + Math.abs(from || 1))]
 }
 
-function framed(tile: Tile, { columns, lasting, rate = false }: Charted['table'], every: Row[], labels: Labels, named: Record<string, string> | undefined): { frame: Frame; rows: Row[] } {
+function framed(tile: Tile, { columns, lasting, rate = false }: Charted['table'], every: Row[], labels: Labels, named: Record<string, string>): { frame: Frame; rows: Row[] } {
   const sideways = isBar(tile) && columns[tile.y!] !== 'number'
   const value = measure(tile, columns)
   const along = sideways ? tile.y! : tile.x!
@@ -173,7 +190,7 @@ function framed(tile: Tile, { columns, lasting, rate = false }: Charted['table']
     const bar = stacked ? `${row[along]}|${tile.facet && row[tile.facet]}|${amount < 0}` : String(totals.size)
     totals.set(bar, (totals.get(bar) ?? 0) + amount)
   }
-  const zero = rate ? [] : [0]
+  const zero = rate && !tile.against ? [] : [0]
   const [least, most] = [Math.min(...zero, ...totals.values()), Math.max(...zero, ...totals.values())]
   const noise = Math.max(most, -least) * NOISE
   const [low, high] = ends(tile, Math.abs(least) < noise ? 0 : least, Math.abs(most) < noise ? 0 : most)
@@ -190,6 +207,7 @@ function framed(tile: Tile, { columns, lasting, rate = false }: Charted['table']
     down: tile.mark !== 'cells' ? [] : (listed ?? ordered(rows, tile.y!, labels)),
     low,
     high,
+    around: tile.against !== null || low < 0,
     beyond: [...totals.values()].filter((amount) => amount < low - noise || amount > high + noise).length,
     kinds: coloured ? ordered(rows, tile.color!, labels) : [],
     colour: coloured ? painted(kinds, named) : () => paint('blue'),
@@ -214,28 +232,31 @@ function define(frame: Frame, rows: Row[], plot: Plot) {
   const amount = (row: Row) => row[value] as number
   const step = (row: Row) => String(row[along])
   const called = tile.show?.split('.').at(-1) ?? value
+  const balanced = tile.show?.startsWith('terms.')
   const series = (row: Row) => (tile.color === null ? value : String(row[tile.color]))
   const key = (row: Row) => `${step(row)}|${tile.mark === 'cells' ? row[tile.y!] : series(row)}`
   const names = kinds.map(String)
+  const signed = (some: number) => `${tile.against && some > 0 ? '+' : ''}${quantity(some + 0)} ${tile.unit}`.trimEnd()
   const stacked = tile.mark === 'bar' || tile.mark === 'area'
   const side = tile.mark === 'grouped' ? { layout: group({ scale: scaleBand<string>().domain(names).padding(0.06) }) } : {}
   const round = (stack: boolean) => ({ end: 4, ...(stack && { stack: 'outer' as const }) })
+
+  const [areas, halves] = tile.mark === 'area' ? halved(rows, value, series) : [[], new Map<Row, Row>()]
 
   const titled = (shown: Row[]) => {
     if (tile.duration) return `for ${tick(Math.min(...shown.map((row) => row.duration as number)))} ${frame.lasting}, at least`
     return tile.mark === 'cells' ? `${heading(tile.x!, shown[0]!, tile)}, ${heading(tile.y!, shown[0]!, tile)}` : heading(along, shown[0]!, tile)
   }
   const content = (points: readonly Point[]) => {
-    const shown = [...new Set(points.map((point) => point.datum))]
-    const said = (some: number) => `${quantity(some + 0)} ${tile.unit}`.trimEnd()
-    const together = stacked && shown.length > 1 ? [{ label: 'together', value: said(shown.reduce((sum, row) => sum + amount(row), 0)) }] : []
+    const shown = [...new Set(points.map((point) => halves.get(point.datum) ?? point.datum))]
+    const together = stacked && !balanced && shown.length > 1 ? [{ label: 'together', value: signed(shown.reduce((sum, row) => sum + amount(row), 0)) }] : []
     return {
       title: titled(shown),
       rows: [
         ...shown.map((datum) => ({
           label: tile.mark === 'cells' || tile.color === null ? called : label(datum[tile.color], stepOf(tile, tile.color)),
-          value: said(amount(datum)),
-          color: tile.mark === 'cells' ? ramp(share(frame, amount(datum))) : frame.colour(series(datum)),
+          value: signed(amount(datum)),
+          color: tile.mark === 'cells' ? shade(frame, amount(datum)) : frame.colour(series(datum)),
         })),
         ...together,
       ],
@@ -263,7 +284,7 @@ function define(frame: Frame, rows: Row[], plot: Plot) {
   }
   const baseline = { stroke: 'var(--field)' }
   const gap = { stroke: 'var(--bg)', strokeWidth: 2 }
-  const axis = { label: tile.unit || (tile.show === null ? value : undefined), ticks: { format: tick } }
+  const axis = { label: [...(tile.against ? ['change'] : []), tile.unit || (tile.show === null ? value : '')].filter(Boolean).join(', ') || undefined, ticks: { format: tick } }
 
   /** The axis of the number, out to a round one but for an end that the tile sets. */
   const amounts = (from: number, to: number) => {
@@ -283,12 +304,15 @@ function define(frame: Frame, rows: Row[], plot: Plot) {
   if (sideways) {
     const single = tile.color === null
     const apart = tile.mark === 'grouped'
-    const top = high * (single && (tile.axis?.[1] ?? null) === null ? 1.18 : 1)
+    const room = (end: number, set: number | null | undefined) => end * (single && (set ?? null) === null ? 1.18 : 1)
     const bars = barX(rows, { x: amount, y: step, color: series, z: series, key, ...gap, maxThickness: 24, radius: round(!apart), ...side })
-    const tips = decorative(text(single ? rows : [], { x: amount, y: step, text: (row) => quantity(amount(row)), anchor: 'start', dx: 6, fill: 'var(--ink)', fontSize: 12 }))
+    const tips = ([[1, 'start'], [-1, 'end']] as const).map(([sign, anchor]) => {
+      const some = single ? rows.filter((row) => amount(row) < 0 === sign < 0) : []
+      return decorative(text(some, { x: amount, y: step, text: (row) => quantity(amount(row)), anchor, dx: 6 * sign, fill: 'var(--ink)', fontSize: 12 }))
+    })
     return defineChart({
-      marks: [bars, tips, ruleX([0], baseline)],
-      scales: { x: amounts(low, top), y: band(steps, 40) },
+      marks: [bars, ...tips, ruleX([0], baseline)],
+      scales: { x: amounts(room(low, tile.axis?.[0]), room(high, tile.axis?.[1])), y: band(steps, 40) },
       focus: 'group-y',
       ...common,
     })
@@ -306,7 +330,7 @@ function define(frame: Frame, rows: Row[], plot: Plot) {
   /** A plot that cuts what is beyond it would cut the dots at its sides in half. */
   const dotted = tile.mark === 'line' && (steps.length === 1 || (steps.length <= 12 && frame.beyond === 0))
   const lines = <X extends string | number | Date>(position: (row: Row) => X) => [
-    areaY(tile.mark === 'area' ? rows : [], { x: position, y: amount, color: series, key, fillOpacity: 0.9, stroke: 'var(--bg)', strokeWidth: steps.length > 100 ? 0.5 : 1.5 }),
+    areaY(areas, { x: position, y: amount, color: series, z: (row) => `${series(row)}|${halves.has(row) && row[HALF]}`, key: (row) => `${key(row)}|${row[HALF] ?? ''}`, fillOpacity: 0.9, stroke: 'var(--bg)', strokeWidth: steps.length > 100 ? 0.5 : 1.5 }),
     lineY(tile.mark === 'line' ? rows : [], { x: position, y: amount, color: series, key, strokeWidth: 2 }),
     dot(dotted ? rows : [], { x: position, y: amount, color: series, key, r: 4, ...gap }),
   ]
@@ -328,8 +352,31 @@ function define(frame: Frame, rows: Row[], plot: Plot) {
   return defineChart({ marks: [...lines(step), ...guides], scales: { x: { scale: scalePoint<string>().domain(steps.map(String)) }, y }, ...rest })
 }
 
+/** The column that says which half of a series a row of `halved` is of. No spec can have a dimension of that name. */
+const HALF = 'its half'
+
+/**
+ * *rows* for a stack of areas, where a series that is above zero at one step and below it at another is two: what is
+ * above, and what is below. One area over both would run across all that is stacked between them. With them is the row
+ * that each half is of.
+ */
+function halved(rows: Row[], value: string, series: (row: Row) => string): [Row[], Map<Row, Row>] {
+  const amount = (row: Row) => row[value] as number
+  const [above, below] = [1, -1].map((sign) => new Set(rows.filter((row) => amount(row) * sign > 0).map(series))) as [Set<string>, Set<string>]
+  const halves = new Map<Row, Row>()
+  const areas = rows.flatMap((row) => {
+    if (!above.has(series(row)) || !below.has(series(row))) return [row]
+    return [Math.max, Math.min].map((half, at) => {
+      const one = { ...row, [value]: half(amount(row), 0), [HALF]: at }
+      halves.set(one, row)
+      return one
+    })
+  })
+  return [areas, halves]
+}
+
 /** Where *amount* stands between the lowest and the highest of its tile, from 0 to 1. */
-export const share = ({ low, high }: Pick<Frame, 'low' | 'high'>, amount: number) => (high === low ? 0 : Math.min(Math.max((amount - low) / (high - low), 0), 1))
+const share = ({ low, high }: Pick<Frame, 'low' | 'high'>, amount: number) => (high === low ? 0 : Math.min(Math.max((amount - low) / (high - low), 0), 1))
 
 /** How large *amount* is beside the largest of its tile, from 0 to 1: the area of its circle on a map. */
 const sizeOf = ({ low, high }: Pick<Frame, 'low' | 'high'>) => Math.max(high, -low)
@@ -337,10 +384,10 @@ export const shareOf = (frame: Pick<Frame, 'low' | 'high'>, amount: number) => M
 
 /** The ramp as a colour scale, which the library takes as one because it can be copied. */
 const shades = (frame: Frame): ConfiguredColorScaleLike<number, string> =>
-  Object.assign((amount: number) => ramp(share(frame, amount)), {
+  Object.assign((amount: number) => shade(frame, amount), {
     copy: () => shades(frame),
     domain: () => [frame.low, frame.high],
-    range: () => [ramp(0), ramp(1)],
+    range: () => [shade(frame, frame.low), shade(frame, frame.high)],
   })
 
 /** A label with the name of its column where the label is a bare number, as `year 2045`, `winter` and `14:00`. */
@@ -360,7 +407,7 @@ interface Plot {
 
 interface Charted {
   tile: Tile
-  table: Table & Pick<Drawing, 'lasting' | 'rate' | 'places'>
+  table: Table & Pick<Drawing, 'lasting' | 'rate' | 'places' | 'terms'>
   labels: Labels
   height?: number
   /** Whether it takes the height that its box has, and how low the box may be: as it *wants* to be, or the *least* that can be read. */
@@ -377,7 +424,7 @@ export function TileChart({ tile: given, table, labels, height: tall, fills, pic
   const drawing = useMemo(() => {
     const tile = drawn(given)
     const finite = table.rows.filter((row) => typeof row[measure(tile, table.columns)] === 'number')
-    const { frame, rows } = framed(tile, table, finite, labels, named[tile.color ?? ''])
+    const { frame, rows } = framed(tile, table, finite, labels, huesOf(tile.color ?? '', named, table.terms))
     const sorted = sort(rows, frame)
     const panels = tile.facet === null ? [null] : ordered(rows, tile.facet, labels)
     return {
@@ -590,11 +637,12 @@ function Sizes({ frame }: { frame: Frame }) {
 }
 
 function Ramp({ frame }: { frame: Frame }) {
+  const [first, last] = frame.around ? [-sizeOf(frame), sizeOf(frame)] : [frame.low, frame.high]
   return (
     <div className="scale">
-      {quantity(frame.low)}
-      <i />
-      {quantity(frame.high)} {frame.tile.unit}
+      {quantity(first)}
+      <i className={frame.around ? 'around' : undefined} />
+      {quantity(last)} {frame.tile.unit}
     </div>
   )
 }

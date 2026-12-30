@@ -15,7 +15,7 @@ import type { GeometryCollection, Topology } from 'topojson-specification'
 import atlas from 'world-atlas/countries-50m.json'
 
 import type { Cell, Row } from './api'
-import { ramp, share, shareOf, type Frame } from './chart'
+import { shade, shareOf, type Frame } from './chart'
 import { label, quantity } from './format'
 import { stepOf } from './steps'
 
@@ -146,7 +146,7 @@ function spotted({ tile, value, along, rate, kinds, colour, widest, ...frame }: 
       const at = places[String(one)]
       if (!at || (kind !== null && (row[tile.color!] !== kind || amount < 0))) continue
       const spot = spots.get(one) ?? { name: label(one, stepOf(tile, along)), at, parts: [], together: 0, radius: 0, shaded: rate }
-      const paint = kind !== null ? colour(String(kind)) : rate ? ramp(share(frame, amount)) : amount < 0 ? 'var(--orange)' : 'var(--blue)'
+      const paint = kind !== null ? colour(String(kind)) : rate ? shade(frame, amount) : amount < 0 ? 'var(--orange)' : 'var(--blue)'
       spot.parts.push({ name: kind === null ? (tile.show?.split('.').at(-1) ?? value) : label(kind, stepOf(tile, tile.color!)), amount, colour: paint })
       spot.together += amount
       spots.set(one, spot)
@@ -168,8 +168,8 @@ interface Mapped {
 export default function Places({ frame, rows, places, around, height, title }: Mapped) {
   const definition = useMemo(() => {
     const spots = spotted(frame, rows, places)
-    const { unit } = frame.tile
-    const said = (some: number) => `${quantity(some + 0)} ${unit}`.trimEnd()
+    const { unit, against } = frame.tile
+    const said = (some: number) => `${against && some > 0 ? '+' : ''}${quantity(some + 0)} ${unit}`.trimEnd()
     const mark = createMarkWithScaleValues<Spot, number, number, never, never>(({ markIndex }) => {
       const id = `map-${markIndex}`
       return {

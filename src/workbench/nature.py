@@ -82,9 +82,15 @@ def _carried(sweep: Mapping[str, Any] | None) -> Mapping[str, str]:
 
 
 @lru_cache(maxsize=64)
+def loaded(text: str) -> Spec:
+    """The spec that *text* is, as an archive keeps one beside its answer."""
+    return mathspec.to_spec(yaml.safe_load(text))
+
+
+@lru_cache(maxsize=64)
 def written(text: str) -> Nature:
-    """The nature of the spec that *text* is, as an archive keeps one beside its answer."""
-    return of(mathspec.to_spec(yaml.safe_load(text)))
+    """The nature of the spec that *text* is."""
+    return of(loaded(text))
 
 
 def of(spec: Spec) -> Nature:
@@ -107,6 +113,11 @@ def of(spec: Spec) -> Nature:
         along = {dim for one in _terms(body, program.VariableReference) for dim in stocks.get(f'primal.{one}', ())}
         if along:
             stocks[table] = along
+    balances = {f'terms.{name}': (one.lhs, one.rhs) for name, one in built.constraints.items() if one.sense == '=='}
+    for table, both in balances.items():
+        stocks[table] = {
+            dim for one in names(both, program.VariableReference) for dim in stocks.get(f'primal.{one}', ())
+        }
 
     numbers = {
         name: one.missing
@@ -117,7 +128,7 @@ def of(spec: Spec) -> Nature:
         rates=rates,
         stocks={table: frozenset(along) for table, along in stocks.items()},
         terms=frozenset(terms - rates.keys()),
-        uses={table: _named(found) for table, found in {**sides, **bodies}.items()},
+        uses={table: _named(found) for table, found in {**sides, **balances, **bodies}.items()},
         filled={f'source.{name}': float(missing) for name, missing in numbers.items()},
         sparse=frozenset(_sparse(spec)),
         aliases={name: one.alias for name, one in spec.dimensions.items() if one.alias},
@@ -129,7 +140,7 @@ def _sparse(spec: Spec) -> Iterator[str]:
     for name, one in spec.parameters.items():
         if one.missing == 'absent' or _picked(spec, one.dims):
             yield f'source.{name}'
-    for schema, group in (('primal', built.variables), ('dual', built.constraints)):
+    for schema, group in (('primal', built.variables), ('dual', built.constraints), ('terms', built.constraints)):
         yield from (
             f'{schema}.{name}' for name, one in group.items() if one.where is not None or _picked(spec, one.dims)
         )
@@ -152,12 +163,13 @@ def _nodes(node: Any) -> Iterator[Any]:
             yield from _nodes(one)
 
 
-def _names(node: Any, kind: type) -> set[str]:
+def names(node: Any, kind: type) -> set[str]:
+    """The name of every *kind* of reference in *node*."""
     return {one.name for one in _nodes(node) if isinstance(one, kind)}
 
 
 def _named(node: Any) -> frozenset[str]:
-    return frozenset(_names(node, program.ParameterReference))
+    return frozenset(names(node, program.ParameterReference))
 
 
 def _factors(node: Any) -> Iterator[str]:
@@ -165,7 +177,7 @@ def _factors(node: Any) -> Iterator[str]:
     for one in _nodes(node):
         if isinstance(one, program.Multiply):
             for factor, other in ((one.left, one.right), (one.right, one.left)):
-                if _names(other, program.VariableReference) and not _names(factor, program.VariableReference):
+                if names(other, program.VariableReference) and not names(factor, program.VariableReference):
                     yield from _named(factor)
 
 
@@ -211,6 +223,6 @@ def _stocks(constraints: Any) -> dict[str, set[str]]:
         here = _terms((rule.lhs, rule.rhs), program.VariableReference)
         for one in _nodes((rule.lhs, rule.rhs)):
             if isinstance(one, program.Translate):
-                for name in _names(one.operand, program.VariableReference) & here:
+                for name in names(one.operand, program.VariableReference) & here:
                     found.setdefault(f'primal.{name}', set()).add(one.along)
     return found

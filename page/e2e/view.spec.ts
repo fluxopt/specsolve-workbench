@@ -2,7 +2,7 @@ import { expect, test, type APIRequestContext } from '@playwright/test'
 
 import type { Dimension, Entry, How } from '../src/api'
 import { moment, stepOf } from '../src/steps'
-import { arranged, asked, CHANNELS, choices, closer, drawnAs, labels, lasting, marks, moved, onBoard, ranged, settled, stacks, stepping, tileOf, viewIn, viewOf, type Scope, type View } from '../src/view'
+import { arranged, asked, CHANNELS, choices, closer, drawnAs, labels, lasting, marks, moved, onBoard, ranged, settled, stacks, stepping, tileOf, viewIn, viewOf, withTerms, type Scope, type View } from '../src/view'
 import { params } from '../src/place'
 
 /** The same numbers on every run, so that a failure can be repeated. */
@@ -38,24 +38,25 @@ function faults(view: View, scope: Scope): string[] {
 /** Views that moves and addresses of all kinds lead to: what is wrong with them, and each as a tile, in a random order. */
 async function wander(request: APIRequestContext): Promise<{ wrong: string[]; tiles: string[] }> {
   const { entries, dimensions } = (await (await request.get('/api/entries')).json()) as { entries: Entry[]; dimensions: Dimension[] }
-  const dims = Object.fromEntries(dimensions.map((dim) => [dim.name, dim]))
+  const declared = Object.fromEntries(dimensions.map((dim) => [dim.name, dim]))
   const next = random(7)
   const one = <T>(of: readonly T[]) => of[next(of.length)]!
   const tiles = new Set<string>()
   const wrong: string[] = []
-  for (const entry of entries.filter(({ scenarios }) => scenarios.length === 0))
+  for (const entry of entries.filter(({ scenarios }) => scenarios.length === 0)) {
+    const dims = withTerms(declared, entry)
     for (const cases of [['base'], ['base', 'carbon_cap']]) {
       const range: Scope['range'] = next(3) ? {} : { hour: ['6', '17'] }
       const scope: Scope = { entry, dims, cases, range, keep: next(2) ? { generator: ['wind', 'gas'], year: ['2030'] } : {} }
       const known = knownIn(scope)
-      let view = arranged(scope)
+      let view = { ...arranged(scope), against: next(3) ? null : 'cheap_solar' }
       const look = () => (wrong.push(...faults(view, scope)), tiles.add(JSON.stringify(tileOf(view, scope))))
       look()
       for (let step = 0; step < 30 && known.length; step++) {
         const to = one(['x', 'color', 'facet', 'at', ...HOWS] as const)
         const dim = one(known)
         const together = HOWS.some((how) => how === to)
-        if (dim === 'scenario' && together) continue
+        if (['scenario', 'term'].includes(dim) && together) continue
         const before = view
         view = moved(view, dim, to, scope)
         look()
@@ -71,10 +72,11 @@ async function wander(request: APIRequestContext): Promise<{ wrong: string[]; ti
       const any = () => ({ [one(Object.keys(dims))]: one(['2045', 'winter', 'gas', 'nonsense']) })
       for (let step = 0; step < 30; step++) {
         const [mark, how] = [one([null, 'area', 'line', 'duration', 'bar', 'cells', 'days', 'table'] as const), one(HOWS)]
-        view = settled({ show: entry.table, mark, x: one(some), color: one(some), facet: one(some), sorted: [one(Object.keys(dims)), one(Object.keys(dims))], at: { ...any(), ...any() }, over: { [one(Object.keys(dims))]: how }, every: { [one(['hour', 'day', 'year'])]: one(['1', '2', '6', 'day', '5']) } }, scope)
+        view = settled({ show: entry.table, against: view.against, mark, x: one(some), color: one(some), facet: one(some), sorted: [one(Object.keys(dims)), one(Object.keys(dims))], at: { ...any(), ...any() }, over: { [one(Object.keys(dims))]: how }, every: { [one(['hour', 'day', 'year'])]: one(['1', '2', '6', 'day', '5']) } }, scope)
         look()
       }
     }
+  }
   const shuffled = [...tiles].map((tile) => [next(1e6), tile] as const).sort(([a], [b]) => a - b)
   return { wrong, tiles: shuffled.map(([, tile]) => tile) }
 }
@@ -102,11 +104,11 @@ const DIMS: Record<string, Dimension> = {
   bus: { name: 'bus', kind: 'text', swept: false, description: '', labels: Array.from({ length: 30 }, (_, at) => `region ${at}`), stands: null, placed: false },
 }
 const entryOf = (table: string, dims: string[], how: How | null = 'sum') =>
-  ({ table, dims, description: '', tex: null, uses: [], file: null, text: null, scenarios: [], unit: null, usual: how ? Object.fromEntries(dims.map((dim) => [dim, { how, why: '' }])) : {} }) as Entry
+  ({ table, dims, description: '', tex: null, uses: [], file: null, text: null, scenarios: [], unit: null, terms: null, usual: how ? Object.fromEntries(dims.map((dim) => [dim, { how, why: '' }])) : {} }) as Entry
 const P: Scope = { entry: entryOf('primal.p', ['year', 'hour', 'generator']), dims: DIMS, cases: ['base', 'other'], keep: {}, range: {} }
 
 test('a quantity is first drawn over its longest scale, stacked by technology, a panel a case', () => {
-  expect(arranged(P)).toEqual({ show: 'primal.p', mark: 'area', x: 'hour', color: 'generator', facet: 'scenario', sorted: [], at: { year: '2045' }, over: {}, every: {} })
+  expect(arranged(P)).toEqual({ show: 'primal.p', mark: 'area', x: 'hour', color: 'generator', facet: 'scenario', sorted: [], at: { year: '2045' }, over: {}, every: {}, against: null })
 })
 
 test('a price is first drawn with a line a case', () => {
@@ -119,6 +121,25 @@ test('what was on a channel takes the place that is left', () => {
   expect([swapped.color, swapped.facet], 'they change places').toEqual(['scenario', 'generator'])
   const held = moved(arranged(P), 'year', 'facet', P)
   expect([held.facet, held.at], 'year was held, so now the cases are').toEqual(['year', { scenario: 'base' }])
+})
+
+const BALANCE: Entry = {
+  ...entryOf('terms.balance', ['snapshot', 'bus', 'term']),
+  terms: { wind: { of: 'generator', given: false }, gas: { of: 'generator', given: false }, load: { of: null, given: true } },
+}
+const BALANCED: Scope = { ...P, entry: BALANCE, dims: withTerms(DIMS, BALANCE) }
+
+test('an equation is first drawn as its terms on top of each other, and they are never put together', () => {
+  const view = arranged(BALANCED)
+  expect([view.mark, view.x, view.color, view.facet, view.over, view.at]).toEqual(['area', 'snapshot', 'term', 'scenario', { bus: 'sum' }, {}])
+  expect(labels(BALANCED, 'term')).toEqual(['wind', 'gas', 'load'])
+  const line = settled({ ...view, mark: 'line', color: 'bus', over: { term: 'sum' } }, BALANCED)
+  expect([line.over, line.at], 'one of them is held, because together they are nothing').toEqual([{}, { term: 'wind' }])
+})
+
+test('more terms than there are colours are still what the first look tells apart', () => {
+  const many: Entry = { ...BALANCE, terms: Object.fromEntries(Array.from({ length: 12 }, (_, at) => [`term ${at}`, { of: null, given: false }])) }
+  expect(arranged({ ...BALANCED, entry: many, dims: withTerms(DIMS, many) }).color).toBe('term')
 })
 
 test('to hold what runs across puts something else there', () => {
@@ -136,7 +157,7 @@ test('cases side by side are never stacked, because they do not add up', () => {
 test('a view comes back from its address, and from the tile that a board has of it', () => {
   const kept = { keep: { generator: ['wind', 'gas'] }, range: { hour: ['6', '17'] as [string, string] } }
   const stepped = settled({ ...arranged(P), every: { hour: '6' }, over: { hour: 'max' } }, P)
-  for (const change of [arranged(P), moved(arranged(P), 'hour', 'sum', P), settled({ ...arranged(P), mark: 'cells' }, P), settled(lasting({ ...arranged(P), sorted: [] }, P), P), stepped]) {
+  for (const change of [arranged(P), { ...arranged(P), against: 'low' }, moved(arranged(P), 'hour', 'sum', P), settled({ ...arranged(P), mark: 'cells' }, P), settled(lasting({ ...arranged(P), sorted: [] }, P), P), stepped]) {
     const back = viewIn(params(asked(change, kept, P.cases)))
     expect(back).toEqual({ view: change, kept })
     const scope = { ...P, ...kept }
@@ -197,8 +218,17 @@ const PLACED: Scope = {
   entry: entryOf('primal.p', ['snapshot', 'bus', 'generator']),
   dims: { ...DIMS, bus: { ...DIMS.bus!, placed: true } },
 }
+for (const [name, scope, against] of [
+  ['a change', PLACED, 'low'],
+  ['a balance', { ...BALANCED, dims: withTerms(PLACED.dims, BALANCE) }, null],
+] as const)
+  test(`a map of ${name} has no slices, because what is below zero is no part of a whole`, () => {
+    const view = drawnAs({ ...arranged(scope), against }, 'map', scope)
+    expect([view.mark, view.x, view.color]).toEqual(['map', 'bus', null])
+    expect(marks({ ...view, color: arranged(scope).color, facet: null }, scope)).not.toContain('map')
+  })
 const PRICED: Scope = { ...PLACED, entry: { ...entryOf('dual.balance', ['snapshot', 'bus']), usual: { snapshot: { how: 'mean', why: 'a price' }, bus: { how: 'mean', why: 'a price' } } } }
-const PLACE = { show: 'primal.p', mark: 'line', x: 'snapshot', color: null, facet: null, sorted: [], at: {}, over: {}, every: {} } as View
+const PLACE = { show: 'primal.p', mark: 'line', x: 'snapshot', color: null, facet: null, sorted: [], at: {}, over: {}, every: {}, against: null } as View
 for (const [name, before, scope, after] of [
   ['a year of output becomes a pie a region', arranged(PLACED), PLACED, { x: 'bus', color: 'generator', facet: 'scenario', over: { snapshot: 'sum' }, at: {} }],
   ['prices get a panel a case, because they are no parts', arranged(PRICED), PRICED, { x: 'bus', color: null, facet: 'scenario', over: { snapshot: 'mean' }, at: {} }],
