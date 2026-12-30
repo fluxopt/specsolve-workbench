@@ -1,6 +1,6 @@
 import { expect, test, type Page } from '@playwright/test'
 
-import { column, feature, pull, put } from './columns'
+import { column, feature, open, pull, put, select } from './columns'
 
 /** Every test fails on an error the page logs, whatever else it looks at. */
 test.beforeEach(({ page }) => {
@@ -119,7 +119,7 @@ test('the chart that was asked for comes back once it can be drawn', async ({ pa
   await put(page, 'day', 'Aggregate', 'Highest')
   await expect(mark('Line')).toHaveAttribute('aria-pressed', 'true')
   await expect(page.locator('main')).toContainText('Area does not fit: highest and lowest values do not add up.')
-  await put(page, 'day', 'Select day', 'summer')
+  await select(page, 'day', 'summer')
   await expect(mark('Area')).toHaveAttribute('aria-pressed', 'true')
   await expect(page.locator('main')).not.toContainText('does not fit')
 })
@@ -136,6 +136,24 @@ test('the menu of a column says what else a move changes, and has the keyboard',
   await page.keyboard.press('Enter')
   await expect(column(page, 'year')).toContainText('Colour')
   await expect(column(page, 'year').getByRole('button', { name: 'year: Colour' }), 'and is where it was').toBeFocused()
+})
+
+test('one label is chosen from a list, that the arrow keys go through', async ({ page }) => {
+  await page.goto(COLOURED)
+  await select(page, 'generator', 'wind')
+  await expect(column(page, 'generator')).toContainText('wind')
+  await expect(page.locator('.pop'), 'it is chosen').toHaveCount(0)
+  await open(page, 'year')
+  const list = page.getByLabel('Select year', { exact: true })
+  await expect(list).toHaveValue('2045')
+  await list.press('ArrowUp')
+  await expect(list, 'the menu stays for the next key').toHaveValue('2040')
+  await expect(column(page, 'year')).toContainText('2040')
+  await page.keyboard.press('Escape')
+  await open(page, 'scenario')
+  await expect(page.locator('.pop').getByRole('button', { name: 'Sum' }), 'cases do not add up').toHaveCount(0)
+  await page.getByLabel('Select scenario', { exact: true }).selectOption('carbon_cap')
+  await expect(column(page, 'scenario')).toContainText('carbon_cap')
 })
 
 test.describe('by finger', () => {

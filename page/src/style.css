@@ -205,7 +205,7 @@ button.feature:hover { background: color-mix(in srgb, var(--fill) 86%, #000); }
 .unused { display: flex; align-items: flex-end; padding-bottom: 7px; justify-content: center; border-radius: 8px; }
 .unused .feature { background: none; color: var(--accent); border: 1px dashed var(--accent); }
 .unused .feature:hover { background: var(--wash); }
-.ways { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 8px 14px; padding: 7px; width: max-content; max-width: min(560px, calc(100vw - 28px)); }
+.ways { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 8px 14px; padding: 7px; width: max-content; max-width: min(640px, calc(100vw - 28px)); }
 .ways > span { color: var(--dim); font-size: 13px; line-height: 32px; }
 .ways > div { display: flex; flex-wrap: wrap; gap: 5px; align-items: flex-start; }
 .ways > p { grid-column: 1 / -1; margin: 0; font-weight: 400; font-size: 13px; }
@@ -216,7 +216,9 @@ button.feature:hover { background: color-mix(in srgb, var(--fill) 86%, #000); }
 .ways button small { font-weight: 400; }
 .ways button > span { display: flex; align-items: center; gap: 6px; }
 .ways small.why { flex-basis: 100%; }
-.ways input[type='range'] { width: 150px; height: 32px; }
+.ways select { border: 1px solid var(--line); border-radius: 7px; padding: 4px 6px; min-height: 32px; max-width: 240px; background: var(--bg); color: inherit; }
+.ways select:hover { border-color: var(--accent); }
+.ways select.on { background: var(--wash); border-color: var(--accent); color: var(--accent); font-weight: 600; }
 .held { display: flex; flex-wrap: wrap; gap: 8px 18px; align-items: center; margin: 12px 0 0; }
 .held.filters { margin: 0 0 14px; }
 .pick { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
@@ -411,7 +413,7 @@ dialog h2 { font-size: 18px; overflow-wrap: anywhere; }
   .middle { padding: 0 16px 24px; }
   .item, .btn, .seg button, .tabs a { min-height: 40px; }
   .more { width: 40px; height: 40px; }
-  .columns .feature, .columns .value, .ways button { min-height: 36px; }
+  .columns .feature, .columns .value, .ways :is(button, select) { min-height: 36px; }
   .beside button, .column .off { width: 34px; height: 34px; }
   .ways { grid-template-columns: minmax(0, 1fr); gap: 2px; }
   .ways > div { margin-bottom: 8px; }

@@ -13,6 +13,12 @@ export async function put(page: Page, dim: string, to: string, words: string) {
   await row(page, to).getByRole('button', { name: new RegExp(`^${words}`) }).click()
 }
 
+/** Look at one label of a column alone, by the list in its menu. */
+export async function select(page: Page, dim: string, label: string) {
+  await open(page, dim)
+  await page.getByLabel(`Select ${dim}`, { exact: true }).selectOption(label)
+}
+
 /** Pull what is at *from* to *to*, and look *before* it is let go. */
 export async function pull(page: Page, from: ReturnType<typeof column>, to: ReturnType<typeof column>, before?: () => Promise<void>) {
   const middle = async (of: typeof from) => {

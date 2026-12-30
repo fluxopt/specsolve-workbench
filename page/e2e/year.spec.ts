@@ -1,6 +1,6 @@
 import { expect, test, type Page } from '@playwright/test'
 
-import { column, open, put, row } from './columns'
+import { column, open, put, row, select } from './columns'
 
 /** A model of real size: 8,760 hours in ten regions. */
 test.use({ baseURL: 'http://localhost:8766' })
@@ -90,6 +90,18 @@ test('steps too fine to draw are named, and cannot be taken before a closer look
   await drag(page, 0.4, 0.43)
   await open(page, 'snapshot')
   await expect(all, 'ten days of forty lines').toBeEnabled()
+})
+
+test('one hour of 8,760 is found in the same list as one of two cases', async ({ page }) => {
+  await page.goto('/#/explore?show=p&case=base&case=dear_gas')
+  await open(page, 'snapshot')
+  await expect(page.getByLabel('Select snapshot', { exact: true }).locator('option:not([hidden])')).toHaveCount(8760)
+  await page.keyboard.press('Escape')
+  await select(page, 'snapshot', '2030-06-01T14:00:00')
+  await expect(column(page, 'snapshot')).toContainText('2030-06-01')
+  await expect(page).toHaveURL(/at.snapshot=2030-06-01T14/)
+  await column(page, 'snapshot').getByRole('button', { name: 'Next snapshot' }).click()
+  await expect(page).toHaveURL(/at.snapshot=2030-06-01T15/)
 })
 
 test('a closer look goes on a board as it is on screen', async ({ page, request }) => {

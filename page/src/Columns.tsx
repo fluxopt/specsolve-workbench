@@ -17,8 +17,6 @@ const OTHERS: Partial<Record<Drawn, Partial<Record<Channel, string>>>> = {
 const HOWS: [How, string][] = [['sum', 'Sum'], ['mean', 'Average'], ['max', 'Highest'], ['min', 'Lowest']]
 const HOW = Object.fromEntries(HOWS) as Record<How, string>
 const PERIODS: Record<string, string> = { hour: 'hourly', day: 'daily', week: 'weekly', month: 'monthly', quarter: 'quarterly', year: 'yearly' }
-/** How many labels are a button each. More of them are a slider. */
-const FEW = 12
 
 const feature = (view: View, channel: Channel) => OTHERS[view.mark!]?.[channel] ?? FEATURES[channel]
 const channelOf = (view: View, dim: string): Channel | null => (across(view).includes(dim) ? 'x' : (CHANNELS.find((one) => view[one] === dim) ?? null))
@@ -67,16 +65,16 @@ export function useMoves(scope: Scope, view: View) {
   const asked = useRef<{ show: string; mark: Drawn; became: Drawn } | null>(null)
   const isOurs = asked.current?.show === view.show && asked.current.became === view.mark && !marks(view, scope).includes(asked.current.mark)
   const wanted = isOurs ? asked.current!.mark : view.mark!
-  const go = (next: View, mark: Drawn, quietly = false) => {
+  const go = (next: View, mark: Drawn) => {
     asked.current = { show: next.show, mark, became: next.mark! }
-    setView(next, quietly)
+    setView(next)
   }
   return {
     left: before.current as Left,
     wanted,
     /** Why the chart that was asked for is not the one there is. */
     misfit: wanted === view.mark ? null : `${MARKS[wanted]} does not fit: ${misfit(wanted, view, scope)}.`,
-    turn: (next: View, quietly?: boolean) => go(again(next, wanted, scope), wanted, quietly),
+    turn: (next: View) => go(again(next, wanted, scope), wanted),
     draw: (mark: Drawn) => go(drawnAs(view, mark, scope, before.current), mark),
   }
 }
@@ -296,25 +294,34 @@ function Ways({ dim, scope, view, moves, close }: { dim: string; scope: Scope; v
           )}
         </>
       )}
-      <Way title={`Select ${dim}`}>
-        {some.length > FEW && <input type="range" aria-label={`Which ${dim}`} aria-valuetext={label(one)} min={0} max={some.length - 1} value={some.indexOf(one)} onChange={(event) => turn(held(view, dim, some[+event.target.value]!, scope, left), true)} />}
-        {(some.length > FEW ? [one] : some).map((text) => (
-          <Option key={text} words={label(text)} on={!channel && view.at[dim] === text} pick={to(held(view, dim, text, scope, left))} />
-        ))}
-      </Way>
-      {isJoined(scope, dim) && (
-        <Way title="Aggregate" note={maths?.why && `${HOW[maths.how]} is usual: ${maths.why}.`}>
-          {HOWS.map(([how, words]) => (
+      <Way title={isJoined(scope, dim) ? 'Aggregate' : 'Or'} note={maths?.why && `${HOW[maths.how]} is usual: ${maths.why}.`}>
+        {isJoined(scope, dim) &&
+          HOWS.map(([how, words]) => (
             <Option key={how} words={words} on={!channel && view.over[dim] === how} pick={to(moved(view, dim, how, scope, left))} usual={maths?.how === how} />
           ))}
-        </Way>
-      )}
+        <One dim={dim} of={some} on={view.at[dim]} pick={(one, isDone) => (isDone && close(), turn(held(view, dim, one, scope, left)))} />
+      </Way>
       {heir !== dim && (
         <p>
           Something has to run across. If {dim} leaves the chart, {heir} takes its place.
         </p>
       )}
     </div>
+  ) // prettier-ignore
+}
+
+/** One label of a column, out of two or of thousands. The browser's own list finds one by its first letters, and a phone has its own way to show it. */
+function One({ dim, of, on, pick }: { dim: string; of: string[]; on: string | undefined; pick: (one: string, isDone: boolean) => void }) {
+  // The arrow keys go through the labels one by one, so the menu stays for them.
+  const byKey = useRef(false)
+  return (
+    <select
+      className={on === undefined ? undefined : 'on'} aria-label={`Select ${dim}`} value={on ?? ''}
+      onPointerDown={() => (byKey.current = false)} onKeyDown={() => (byKey.current = true)} onChange={(event) => pick(event.target.value, !byKey.current)}
+    >
+      {on === undefined && <option value="" disabled hidden>Select {dim}</option>}
+      {of.map((one) => <option key={one} value={one}>{label(one)}</option>)}
+    </select>
   ) // prettier-ignore
 }
 
