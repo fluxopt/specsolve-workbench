@@ -109,6 +109,7 @@ test('a closer look goes on a board as it is on screen', async ({ page, request 
   await page.getByRole('button', { name: 'Add to board' }).click()
   await page.getByLabel('Title of a new board').fill('Summer')
   await page.getByRole('button', { name: 'Create' }).click()
+  await expect(page).toHaveURL(/#\/boards\/summer/)
   await expect(page.locator('main')).toContainText('Added up over bus (10), then the highest over each week. At snapshot 2030-06-01 to 2030-08-31.')
   const { tiles } = await (await request.get('/api/dashboards/summer')).json()
   expect([tiles[0].range, tiles[0].every, tiles[0].over, tiles[0].unit], 'a unit that is worked out is not written down').toEqual([
