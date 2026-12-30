@@ -368,7 +368,7 @@ const anew = async () => {
   await client.invalidateQueries(others)
 }
 
-/** The draft that this page is over, followed while an agent works in it. What it writes meanwhile is read again. */
+/** The draft that this page is over, followed while an agent works in it. What it writes meanwhile is read again, and so is all that was read while the draft could not be heard of. */
 export const useDraftHere = () =>
   useQuery({
     queryKey: ['draft'],
@@ -376,7 +376,7 @@ export const useDraftHere = () =>
       const before = client.getQueryData<Beside>(['draft'])
       const now = await call<Beside>(`drafts/${DRAFT}`, undefined, HOME)
       const work = ({ busy, files, commits }: Beside) => JSON.stringify([busy, files, commits.length])
-      if (before && work(before) !== work(now)) void anew()
+      if (!before || work(before) !== work(now)) void anew()
       return now
     },
     enabled: DRAFT !== null,
@@ -417,6 +417,14 @@ export const useSaveBoard = () =>
   useMutation({ mutationFn: ({ name, board }: { name: string; board: Board }) => save(name, board), onSettled: after(() => reread('dashboard')) })
 export const boardFile = (name: string) => `dashboards/${name}.yaml`
 const save = (name: string, board: Board) => call<{ digest: string }>(`dashboards/${name}`, post(board, 'PUT'))
+
+/** The text of each tile of a board, as its file has it or would once it is saved, and the line it starts on. */
+export const useWritten = (name: string, board: Board) =>
+  useQuery({
+    queryKey: ['written', name, board],
+    queryFn: () => call<{ tiles: { line: number; text: string }[]; there: boolean; saved: boolean }>(`dashboards/${encodeURIComponent(name)}/text`, post(board)),
+    staleTime: 0,
+  })
 
 /** A tile of a board that is being changed. */
 export interface Placed {

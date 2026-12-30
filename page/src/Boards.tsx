@@ -1,7 +1,7 @@
 /** The dashboards of the project: charts side by side, each a few lines of a file that this page can rewrite. */
 import { useEffect, useMemo, useState } from 'react'
 
-import { another, boardFile, filed, placed, useDashboard, useSaveBoard, useSolve, type Draft, type Filter, type Sketch, type Tile } from './api'
+import { another, boardFile, filed, placed, useDashboard, useSaveBoard, useSolve, type Board as BoardFile, type Draft, type Filter, type Sketch, type Tile } from './api'
 import { redone, stepped, undone, useDraft } from './drafts'
 import { Unsolved } from './Explore'
 import { label } from './format'
@@ -51,10 +51,8 @@ function Board({ name }: { name: string }) {
     setAdded(id)
     edit({ tiles: [...now.tiles, { id, was: null, of: null, tile: { ...BLANK, ...tile } }] }, `text of ${id}`)
   }
-  const keep = () => {
-    const tiles = now.tiles.map(({ was, tile }) => ({ was, tile }))
-    save.mutate({ name, board: { digest: current.digest, title: now.title, description: now.description, ...filed(data), tiles } }, { onSuccess: () => change(null) })
-  }
+  const file: BoardFile = { digest: current.digest, title: now.title, description: now.description, ...filed(data), tiles: now.tiles.map(({ was, tile }) => ({ was, tile })) }
+  const keep = () => save.mutate({ name, board: file }, { onSuccess: () => change(null) })
   return (
     <div className="board-page">
       <div className="head">
@@ -90,7 +88,7 @@ function Board({ name }: { name: string }) {
       </div>
       <Filters filters={data.filters} />
       <div className={isPlaceholderData ? 'waiting' : undefined}>
-        <Tiles tiles={now.tiles} board={data} name={name} added={added} edit={(tiles, of) => edit({ tiles }, of)} />
+        <Tiles tiles={now.tiles} board={data} file={file} name={name} added={added} edit={(tiles, of) => edit({ tiles }, of)} />
       </div>
       {draft && draft.past.length > 0 && <Kept file={boardFile(name)} fits={fits} save={save} keep={keep} discard={() => change(null)} />}
     </div>
