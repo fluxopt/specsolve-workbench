@@ -7,13 +7,18 @@ import io
 import subprocess
 import tarfile
 import tempfile
+from collections.abc import Mapping
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
+from workbench import git
 from workbench.memory import ASKING
-from workbench.project import Project, ProjectError
-from workbench.runs import every, named
+from workbench.project import Project, ProjectError, Value
+from workbench.runs import Asked, every, held, named, note
 
+#: What the branch of a draft starts with, before the draft's name.
+DRAFT = 'draft/'
 #: How many lines of one file's difference the page gets.
 LINES = 400
 
@@ -25,7 +30,7 @@ def read(project: Project, runs: Path, since: str = 'HEAD') -> dict[str, Any] | 
         project: The project folder.
         runs: The folder of runs.
         since: ``HEAD``, or ``main`` for the commit where this branch left the
-            repository's default branch.
+            repository's default branch, or a draft the branch it was started from.
 
     Returns:
         ``commit``, the one compared with; ``branch``, whether ``main`` would be
@@ -35,42 +40,50 @@ def read(project: Project, runs: Path, since: str = 'HEAD') -> dict[str, Any] | 
         ``None`` outside a git repository, or before its first commit.
     """
     root = project.root
-    head = _git(root, 'rev-parse', '--short=12', 'HEAD')
+    head = git.asked(root, 'rev-parse', '--short=12', 'HEAD')
     if head is None:
         return None
-    left = _left(root)
-    commit = left or head if since == 'main' else head
+    start = left(root)
+    commit = start or head if since == 'main' else head
     files = _files(root, commit)
     asking = any(file['path'].split('/')[0] in ASKING for file in files)
     return {
         'commit': commit.strip()[:12],
-        'branch': left is not None,
+        'branch': start is not None,
         'files': files,
         'scenarios': _scenarios(project, runs, commit) if asking else [],
     }
 
 
-def _git(root: Path, *command: str) -> str | None:
-    """What git prints, or ``None`` where it fails."""
-    done = subprocess.run(['git', *command], cwd=root, capture_output=True)
-    return None if done.returncode else done.stdout.decode(errors='replace').strip('\n')
+def left(root: Path) -> str | None:
+    """The commit where this branch left the one it is a change of, or ``None`` where it has no commit of its own.
 
-
-def _left(root: Path) -> str | None:
-    """The commit where this branch left the default one, or ``None`` on that branch itself."""
-    named = _git(root, 'symbolic-ref', '--short', 'refs/remotes/origin/HEAD')
-    for branch in [named, 'origin/main', 'origin/master', 'main', 'master']:
-        if branch and (left := _git(root, 'merge-base', 'HEAD', branch)):
-            return None if left == _git(root, 'rev-parse', 'HEAD') else left
+    That is the branch a draft was started from, and the default branch for any other.
+    """
+    base = git.asked(root, 'rev-parse', '--abbrev-ref', '@{upstream}') if _drafted(root) else None
+    default = git.asked(root, 'symbolic-ref', '--short', 'refs/remotes/origin/HEAD')
+    for branch in [base, default, 'origin/main', 'origin/master', 'main', 'master']:
+        if branch and (found := git.asked(root, 'merge-base', 'HEAD', branch)):
+            return None if found == git.asked(root, 'rev-parse', 'HEAD') else found
     return None
 
 
+def _drafted(root: Path) -> bool:
+    return (git.asked(root, 'symbolic-ref', '--short', 'HEAD') or '').startswith(DRAFT)
+
+
+def paths(root: Path, commit: str) -> list[str]:
+    """The files of the project folder that differ from *commit*, new ones included and its runs aside."""
+    which = ('-z', '--', '.', ':(exclude)runs')
+    known = git.names(root, 'diff', '--name-only', '--no-renames', '--relative', commit, *which)
+    new = git.names(root, 'ls-files', '--others', '--exclude-standard', *which)
+    return sorted({*known, *new})
+
+
 def _files(root: Path, commit: str) -> list[dict[str, str]]:
-    known = _git(root, 'diff', '--name-only', '--no-renames', '--relative', '-z', commit, '--', '.') or ''
-    new = _git(root, 'ls-files', '--others', '--exclude-standard', '-z', '--', '.') or ''
     found = []
-    for path in sorted({name for name in (known + '\0' + new).split('\0') if name}):
-        before, after = _git(root, 'show', f'{commit}:./{path}'), _text(root / path)
+    for path in paths(root, commit):
+        before, after = git.asked(root, 'show', f'{commit}:./{path}'), _text(root / path)
         lines = list(difflib.unified_diff((before or '').splitlines(), (after or '').splitlines(), lineterm='', n=2))[
             2:
         ]
@@ -89,11 +102,14 @@ def _text(file: Path) -> str | None:
 
 def _scenarios(project: Project, runs: Path, commit: str) -> list[dict[str, Any]]:
     """Every scenario whose question is another than it was at *commit*."""
-    solved = {one.run for one in every(runs)}
+    now = {name: _asked(project, name) for name in project.scenarios}
     with tempfile.TemporaryDirectory(prefix='workbench-') as folder:
         old = _committed(project.root, commit, Path(folder))
         before = {name: _asked(old, name) for name in old.scenarios} if old else {}
-    now = {name: _asked(project, name) for name in project.scenarios}
+        for name, asked in before.items():
+            if isinstance(asked, str) and asked != now.get(name) and (one := held(project, runs, asked)):
+                note(runs, one, name, one.asked.get(name) or _then(old.case(name).levers, project.root, commit))
+    solved = {one.run for one in every(runs)}
     return [
         {
             'scenario': name,
@@ -104,6 +120,12 @@ def _scenarios(project: Project, runs: Path, commit: str) -> list[dict[str, Any]
         for name in [*now, *(name for name in before if name not in now)]
         if before.get(name) != now.get(name)
     ]
+
+
+def _then(levers: Mapping[str, Value], root: Path, commit: str) -> Asked:
+    """Who asked a run that was solved elsewhere: the project as it was at *commit*, which is before anybody here did."""
+    at = datetime.fromtimestamp(int(git.asked(root, 'show', '-s', '--format=%ct', commit) or 0), UTC)
+    return Asked(dict(levers), at.isoformat(timespec='milliseconds'), commit[:12])
 
 
 def _committed(root: Path, commit: str, folder: Path) -> Project | None:

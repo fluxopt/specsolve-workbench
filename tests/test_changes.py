@@ -1,16 +1,11 @@
 """A change is its files and the scenarios it reaches."""
 
-import subprocess
 from pathlib import Path
 
 import pytest
+from conftest import git
 
 from workbench import Project, changes, run
-
-
-def git(root: Path, *command: str) -> None:
-    who = ['-c', 'user.name=t', '-c', 'user.email=t@t', '-c', 'commit.gpgsign=false']
-    subprocess.run(['git', *who, *command], cwd=root, check=True, capture_output=True)
 
 
 @pytest.fixture

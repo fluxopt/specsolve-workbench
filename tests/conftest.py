@@ -1,4 +1,6 @@
+import os
 import shutil
+import subprocess
 from collections.abc import Callable
 from pathlib import Path
 
@@ -55,6 +57,12 @@ def write(root: Path, files: dict[str, str | None]) -> Project:
     return Project(root)
 
 
+def git(root: Path, *command: str) -> str:
+    """What git prints in *root*, where it has to succeed."""
+    who = ['-c', 'user.name=t', '-c', 'user.email=t@t', '-c', 'commit.gpgsign=false']
+    return subprocess.run(['git', *who, *command], cwd=root, check=True, capture_output=True, text=True).stdout.strip()
+
+
 @pytest.fixture
 def pathway(tmp_path: Path) -> Callable[[dict[str, str | None]], Project]:
     """A copy of the pathway project, with some of its files changed."""
@@ -73,6 +81,43 @@ def regions(tmp_path: Path) -> Callable[[dict[str, str | None]], Project]:
 def dispatch(tmp_path: Path) -> Callable[[dict[str, str | None]], Project]:
     """The dispatch project, with some of its files changed."""
     return lambda files: write(tmp_path / 'dispatch', DISPATCH | files)
+
+
+@pytest.fixture
+def home(dispatch, tmp_path: Path) -> Project:
+    """The dispatch project, committed in a folder of a repository that has an ``origin``."""
+    project = dispatch({'../.gitignore': 'runs/\n*.secret\n', 'scenarios/impossible.yaml': None})
+    git(tmp_path, 'init', '--bare', '-b', 'main', 'origin.git')
+    git(tmp_path, 'init', '-b', 'main')
+    git(tmp_path, 'config', 'user.name', 'somebody')
+    git(tmp_path, 'config', 'user.email', 'somebody@example.com')
+    git(tmp_path, 'add', 'dispatch', '.gitignore')
+    git(tmp_path, 'commit', '-m', 'start')
+    git(tmp_path, 'remote', 'add', 'origin', str(tmp_path / 'origin.git'))
+    git(tmp_path, 'push', 'origin', 'main')
+    return project
+
+
+#: What stands in for GitHub's ``gh``: it writes down what it was asked, and answers as GitHub does.
+GH = """#!/bin/sh
+printf '%s\\n' "$@" >> "$GH_LOG"
+[ -f "$GH_LOG.fails" ] && { echo 'gh: Validation Failed (HTTP 422)' >&2; exit 1; }
+case "$2" in
+  *state=open*) if [ -f "$GH_LOG.there" ]; then echo '[{"html_url": "https://github.com/o/r/pull/7"}]'; else echo '[]'; fi ;;
+  *) touch "$GH_LOG.there"; echo '{"html_url": "https://github.com/o/r/pull/7"}' ;;
+esac
+"""
+
+
+@pytest.fixture
+def gh(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    """Where what ``gh`` was asked is written down, a word a line."""
+    (tmp_path / 'bin').mkdir()
+    (tmp_path / 'bin' / 'gh').write_text(GH)
+    (tmp_path / 'bin' / 'gh').chmod(0o755)
+    monkeypatch.setenv('PATH', f'{tmp_path / "bin"}{os.pathsep}{os.environ["PATH"]}')
+    monkeypatch.setenv('GH_LOG', str(tmp_path / 'gh.log'))
+    return tmp_path / 'gh.log'
 
 
 @pytest.fixture(scope='session')

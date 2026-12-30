@@ -7,13 +7,19 @@ workbench run base --set solar_cost=0.7      one, with a lever moved
 workbench inputs base cost                   what a binding returns
 workbench query headline                     a view, or one SELECT in quotes
 workbench compare base cheap_solar           what two runs ask differently, and what comes of it
+workbench review                             what has changed since the last commit, and what it does to the results
+workbench draft new cheaper                  a copy of the project on a branch of its own, to change something in
+workbench draft propose --title "…"          a pull request of it, with what it does to the results
 workbench serve                              the page, at http://localhost:8000
+workbench guide                              what an agent has to know to work in a project folder
 """
 
 from __future__ import annotations
 
 import argparse
+import inspect
 import json
+import shlex
 import sys
 from pathlib import Path
 from typing import Any
@@ -23,9 +29,9 @@ import uvicorn
 import yaml
 from specsolve.errors import SpecsolveError
 
-from workbench import bindings, effects, runs, warehouse
+from workbench import bindings, changes, drafts, effects, runs, warehouse
 from workbench.check import check
-from workbench.project import Project, ProjectError, Value
+from workbench.project import Project, ProjectError, Tile, Value
 from workbench.serve import create_app
 
 
@@ -34,7 +40,7 @@ def main(argv: list[str] | None = None) -> None:
     args = _parser().parse_args(argv)
     try:
         project = Project(args.project)
-        found = args.command(project, args.runs or project.root / 'runs', args)
+        found = args.command(project, (args.runs or project.root / 'runs').resolve(), args)
     except (ProjectError, SpecsolveError) as error:
         sys.exit(str(error))
     if args.json:
@@ -51,8 +57,8 @@ def _parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog='workbench', description='Run a specsolve model from a project folder.')
     commands = parser.add_subparsers(required=True, metavar='command')
 
-    def command(name: str, does: Any, text: str) -> argparse.ArgumentParser:
-        added = commands.add_parser(name, help=text, description=text, parents=[shared])
+    def command(name: str, does: Any, text: str, among: Any = commands) -> argparse.ArgumentParser:
+        added = among.add_parser(name, help=text, description=text, parents=[shared])
         added.set_defaults(command=does)
         return added
 
@@ -70,9 +76,29 @@ def _parser() -> argparse.ArgumentParser:
     compare = command('compare', _compare, 'print what two runs ask differently, and what comes of it')
     compare.add_argument('one', help='a scenario that has run, or a run')
     compare.add_argument('other', help='a scenario that has run, or a run')
+    review = command('review', _review, 'print what a change of the files does to the results, before and now')
+    review.add_argument('--branch', action='store_true', help='since this branch began, and not since the last commit')
+    text = 'change something beside the project, on a branch of its own that ends in a pull request'
+    draft = commands.add_parser('draft', help=text, description=text).add_subparsers(required=True, metavar='command')
+    command('list', _drafts, 'print the drafts, and how each stands', draft)
+    new = command('new', _draft, 'start a draft from the last commit, and print its folder', draft)
+    new.add_argument('name', help='what to call it; its branch is draft/<name>')
+    new.add_argument('--about', default='', help='what it is for')
+    new.add_argument('--along', action='store_true', help='take along what has changed since the last commit')
+    propose = command('propose', _propose, 'commit what is left, push the branch and open a pull request', draft)
+    propose.add_argument('name', nargs='?', help='which draft; by default the one whose folder this is')
+    propose.add_argument('--title', required=True, help='what the change does')
+    propose.add_argument('--text', default='', help='what it is for, in Markdown, above what it does to the results')
+    drop = command('drop', _drop, 'remove a draft, its branch and its runs', draft)
+    drop.add_argument('name')
+    drop.add_argument('--lost', action='store_true', help='even where it has work that is nowhere else')
     serve = command('serve', _serve, 'serve the page')
     serve.add_argument('--host', default='localhost', help='who can reach it: localhost, or 0.0.0.0 for the network')
     serve.add_argument('--port', type=int, default=8000)
+    serve.add_argument(
+        '--agent', help="a command that works on a task it reads, such as 'claude -p'; this machine only"
+    )
+    command('guide', _guide, 'print what an agent has to know to work in a project folder')
     return parser
 
 
@@ -97,12 +123,69 @@ def _status(project: Project, folder: Path, args: argparse.Namespace) -> list[di
     return found
 
 
+def _review(project: Project, folder: Path, args: argparse.Namespace) -> dict[str, Any] | None:
+    since = 'main' if args.branch else 'HEAD'
+    found = changes.read(project, folder, since)
+    if not args.json:
+        for file in found['files'] if found else []:
+            print(f'{file["state"]:<8} {file["path"]}')
+        print(drafts.report(project, folder, since) or 'Nothing has changed.')
+    return found
+
+
+def _drafts(project: Project, folder: Path, args: argparse.Namespace) -> list[dict[str, Any]]:
+    found = [drafts.state(draft) for draft in drafts.every(project, folder)]
+    if not args.json:
+        for one in found:
+            commits, files = (
+                drafts.counted(*one) for one in ((len(one['commits']), 'commit'), (len(one['files']), 'file'))
+            )
+            print(f'{one["name"]:<20} {commits}, {files} not committed  {one["pull"] or ""}'.rstrip())
+            print(f'    {one["path"]}')
+    return found
+
+
+def _draft(project: Project, folder: Path, args: argparse.Namespace) -> dict[str, Any]:
+    found = drafts.state(drafts.start(project, folder, args.name, args.about, along=args.along))
+    if not args.json:
+        print(found['path'])
+    return found
+
+
+def _propose(project: Project, folder: Path, args: argparse.Namespace) -> dict[str, Any]:
+    found = drafts.propose(drafts.find(project, folder, args.name), args.title, args.text)
+    if not args.json:
+        print(
+            found['pull']
+            or f'{found["problem"]}\nThe branch is pushed.{found["link"] and f" Open one at {found['link']}"}'
+        )
+    return found
+
+
+def _drop(project: Project, folder: Path, args: argparse.Namespace) -> None:
+    drafts.drop(project, drafts.find(project, folder, args.name), lost=args.lost)
+
+
 def _serve(project: Project, folder: Path, args: argparse.Namespace) -> None:
     """Serve the page. Bound to this machine, it answers to this machine's names alone."""
     here = ['localhost', '127.0.0.1']
-    app = create_app(project.root, folder, here if args.host in here else None)
+    if args.agent and args.host not in here:
+        raise ProjectError(
+            'An agent may do on this machine whatever its command allows, and there are no users to tell who asks. '
+            'So --agent goes with --host localhost alone'
+        )
+    agent = shlex.split(args.agent) if args.agent else None
+    app = create_app(project.root, folder, here if args.host in here else None, agent)
     print(f'http://{args.host}:{args.port}')
     uvicorn.run(app, host=args.host, port=args.port, log_level='warning')
+
+
+def _guide(project: Project, _: Path, args: argparse.Namespace) -> str:
+    """The guide, with what a tile is as the class that reads one says it."""
+    text = f'{Path(__file__).with_name("guide.md").read_text()}{inspect.getdoc(Tile)}'
+    if not args.json:
+        print(text)
+    return text
 
 
 def _run(project: Project, folder: Path, args: argparse.Namespace) -> list[dict[str, Any]]:
@@ -147,16 +230,8 @@ def _compare(project: Project, folder: Path, args: argparse.Namespace) -> dict[s
         for of in effects.OF:
             print(f'{of} that move most:' if found[of] else f'no {of} move')
             for move in found[of][:8]:
-                print(f'  {_moved(move)}')
+                print(f'  {effects.said(move)}')
     return found
-
-
-def _moved(move: effects.Move) -> str:
-    """One line for a person, as ``p, tech gas: 6766870 -> 6382005 MWh, added up``."""
-    at = ''.join(f', {dim} {label}' for dim, label in move.at.items())
-    before, after = ('none' if one is None else f'{one:.6g}' for one in (move.before, move.after))
-    name = move.tile.show.removeprefix('primal.').removeprefix('expression.')
-    return f'{name}{at}: {before} -> {after}{move.unit and f" {move.unit}"}{move.how and f", {move.how}"}'
 
 
 def _changes(args: argparse.Namespace) -> dict[str, Value]:

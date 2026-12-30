@@ -1,4 +1,4 @@
-"""The queue behind the page: one solve at a time, each in a process of its own.
+"""The queue behind the page: one solve at a time, of the project or a draft, each in a process of its own.
 
 A process, so that a solve that crashes or is cancelled takes nothing with it.
 It runs ``workbench run``, the command a person would type, and leaves the same
@@ -28,6 +28,8 @@ class Job:
 
     Attributes:
         id: Its place in the order of requests, from 1.
+        root: The project folder it is of, which is the one of a draft or of the project.
+        runs: The folder of runs it solves into.
         label: What it solves, as a run names who asked: ``base solar_cost=0.7``.
         state: ``queued``, ``running``, ``done``, ``failed`` or ``cancelled``.
             An infeasible scenario is ``done``: its run says how it ended.
@@ -36,6 +38,8 @@ class Job:
     """
 
     id: int
+    root: Path
+    runs: Path
     scenario: str
     levers: dict[str, Value]
     label: str
@@ -48,10 +52,9 @@ class Job:
 
 
 class Queue:
-    """Solves what it is asked in order, into *runs*."""
+    """Solves what it is asked in order, whichever folder it is of."""
 
-    def __init__(self, root: Path, runs: Path) -> None:
-        self.root, self.runs = root, runs
+    def __init__(self) -> None:
         self.jobs: list[Job] = []
         self._changed = threading.Condition()
         self._process: subprocess.Popen[str] | None = None
@@ -59,18 +62,22 @@ class Queue:
         self._worker = threading.Thread(target=self._work, name='workbench-solve', daemon=True)
         self._worker.start()
 
-    def submit(self, scenario: str, levers: Mapping[str, Value]) -> Job:
-        """Queue a scenario with *levers* on top, or return the job that already waits for the same.
+    def of(self, root: Path) -> list[Job]:
+        """The jobs of one project folder, in the order they were asked for."""
+        return [job for job in self.jobs if job.root == root]
+
+    def submit(self, root: Path, runs: Path, scenario: str, levers: Mapping[str, Value]) -> Job:
+        """Queue a scenario of *root* with *levers* on top, or return the job that already waits for the same.
 
         Raises:
             ProjectError: A scenario or a lever the project does not declare.
         """
-        label = Project(self.root).case(scenario, levers).label
+        label = Project(root).case(scenario, levers).label
         with self._changed:
-            waiting = [job for job in self.jobs if job.label == label and job.state in ('queued', 'running')]
+            waiting = [job for job in self.of(root) if job.label == label and job.state in ('queued', 'running')]
             if waiting:
                 return waiting[0]
-            job = Job(len(self.jobs) + 1, scenario, dict(levers), label)
+            job = Job(len(self.jobs) + 1, root, runs, scenario, dict(levers), label)
             self.jobs.append(job)
             self._changed.notify_all()
             return job
@@ -109,7 +116,7 @@ class Queue:
             with self._changed:
                 self._process = None
                 if process.returncode and process.returncode < 0:
-                    self._clear(process.pid)
+                    self._clear(job.runs, process.pid)
                 if job.state == 'cancelled':
                     continue
                 if process.returncode == 0:
@@ -124,12 +131,12 @@ class Queue:
     def _command(self, job: Job) -> list[str]:
         """The command line of *job*, each lever written as JSON, which ``--set`` reads back in its type."""
         moved = [part for name, value in job.levers.items() for part in ('--set', f'{name}={json.dumps(value)}')]
-        folders = ['--project', str(self.root), '--runs', str(self.runs)]
+        folders = ['--project', str(job.root), '--runs', str(job.runs)]
         return [sys.executable, '-m', 'workbench.cli', 'run', job.scenario, *folders, '--json', *moved]
 
-    def _clear(self, pid: int) -> None:
+    def _clear(self, runs: Path, pid: int) -> None:
         """Remove what a killed solve had written so far, which it could not remove itself."""
-        for left in self.runs.glob(f'{scratch_prefix(pid)}*'):
+        for left in runs.glob(f'{scratch_prefix(pid)}*'):
             shutil.rmtree(left, ignore_errors=True)
 
 

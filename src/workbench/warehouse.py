@@ -19,6 +19,7 @@ Terms are worked out when they are first asked for, and only for the runs in
 
 from __future__ import annotations
 
+import re
 import threading
 from collections.abc import Callable, Collection, Mapping
 from functools import cached_property
@@ -29,7 +30,7 @@ import polars as pl
 
 from workbench import bindings, nature, sql, terms
 from workbench.project import Case, Project, ProjectError
-from workbench.runs import Run, every, last
+from workbench.runs import Run, every, last, latest
 
 SCHEMAS = {'primal': 'answer/primal', 'dual': 'answer/dual', 'expression': 'answer/expression', 'source': 'sources'}
 #: The schema of what is worked out from an answer, and is in none.
@@ -84,7 +85,7 @@ class Warehouse:
         self._apart: dict[str, dict[str, Path | None]] = {}
         self.slices = bindings.sliced(project)
         self.order = list(project.scenarios if cases is None else cases)
-        self.cases = _latest(self.known) if cases is None else cases
+        self.cases = latest(self.known) if cases is None else cases
         _create(self._con, 'scenarios', _scenarios(project, self.cases))
         _solves(self._con, runs, self.known, self.slices)
 
@@ -109,10 +110,33 @@ class Warehouse:
             return (rows if limit is None else rows.limit(limit)).pl()
         except duckdb.InterruptException as error:
             raise ProjectError(f'The query was stopped after {seconds:g} seconds') from error
+        except duckdb.CatalogException as error:
+            raise ProjectError(self._no_such(error, asked)) from error
         except duckdb.Error as error:
             raise ProjectError(str(error)) from error
         finally:
             timer.cancel()
+
+    def _no_such(self, error: duckdb.CatalogException, asked: str) -> str:
+        """What a query names that there is none of. For a table, that is with those there are."""
+        missing = re.match(r'Catalog Error: Table with name (.+?) does not exist', str(error))
+        if not missing:
+            return str(error)
+        written = {name: f'{schema}.{name}' for schema, name in sql.tables(self._con, asked) if schema}
+        entries = {
+            f'{schema}.{file.stem}': None
+            for schema, below in SCHEMAS.items()
+            for run in self.cases.values()
+            for file in sorted((self.runs / run.run / below).glob('*'))
+        }
+        balances = {
+            f'{TERMS}.{name}': None
+            for run in self.cases.values()
+            for spec in [nature.loaded((self.runs / run.run / 'spec.yaml').read_text())]
+            for name in spec.constraints.keys() - terms.refused(spec, self.project.settings.sweep).keys()
+        }
+        there = ', '.join(['scenarios', 'solves', *self.project.views, *entries, *sorted(balances)])
+        return f"There is no table '{written.get(missing[1], missing[1])}'. The tables are: {there}"
 
     def told(self, text: str) -> pl.DataFrame:
         """The rows of *text*, asked once: for the few rows that every chart of a dimension needs again."""
@@ -374,12 +398,6 @@ def _unpacked(con: duckdb.DuckDBPyConnection, rows: str) -> str:
 def _run(folder: Path) -> str:
     """The run a row of :func:`_parquet` is from, which is the folder below *folder* that its file is in."""
     return f"split_part({FILE}, '/', {len(folder.as_posix().split('/')) + 1})"
-
-
-def _latest(known: list[Run]) -> dict[str, Run]:
-    """Every scenario label, with the run that answered it last."""
-    every_ask = [(asked.at, label, one) for one in known for label, asked in one.asked.items()]
-    return {label: one for _, label, one in sorted(every_ask, key=lambda ask: ask[0])}
 
 
 def _scenarios(project: Project, cases: Mapping[str, Run]) -> pl.DataFrame:
