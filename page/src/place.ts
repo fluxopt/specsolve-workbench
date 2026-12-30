@@ -14,9 +14,14 @@ export const HOME = DRAFT ? '../../' : './'
 
 type Asked = URLSearchParams | Record<string, string | string[]>
 
+const listeners = new Set<() => void>()
 const subscribe = (onChange: () => void) => {
+  listeners.add(onChange)
   window.addEventListener('hashchange', onChange)
-  return () => window.removeEventListener('hashchange', onChange)
+  return () => {
+    listeners.delete(onChange)
+    window.removeEventListener('hashchange', onChange)
+  }
 }
 
 /** The last place on each tab, so that a tab opens where it was left. */
@@ -55,8 +60,14 @@ export function back(tab: Tab, cases: string[]): string {
   return link(tab, was?.name, said(was?.asked ?? new URLSearchParams(), 'case', cases))
 }
 
-/** Go to a place. *quietly* leaves no step in the browser's history, as a slider should. */
+/**
+ * Go to a place. *quietly* leaves no step in the browser's history, as a slider should.
+ *
+ * The page is told at once. The browser's own event comes later, and what else a click has changed would be drawn
+ * over the old place until then.
+ */
 export function go(to: string, quietly = false): void {
   if (quietly) window.location.replace(to)
   else window.location.hash = to
+  for (const tell of listeners) tell()
 }

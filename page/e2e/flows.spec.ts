@@ -1,7 +1,8 @@
 import { expect, test, type Locator, type Page } from '@playwright/test'
 
 import type { Dimension, Entry, How } from '../src/api'
-import { choices, drawnAs, marks, settled, tileOf, viewOf, type Scope, type View } from '../src/view'
+import { choices, drawnAs, marks, misfit, settled, tileOf, viewOf, type Scope, type View } from '../src/view'
+import { column, feature, list, open, pull, put, row, select, values } from './columns'
 
 /** What runs from one zone to another: an arrow on the map, as wide as its number, or a ribbon of a Sankey. */
 test.use({ baseURL: 'http://localhost:8769' })
@@ -15,7 +16,6 @@ interface Answer {
   places?: Record<string, { file: string; at: Record<string, [number, number]> }>
 }
 type Point = [number, number]
-const well = (page: Page, name: string) => page.getByRole('group', { name, exact: true })
 const figure = (page: Page, of: string) => page.locator(`main figure.${of}`)
 const FLOWS = '/#/explore?show=primal.flow&mark=flows&x=origin&color=zone&over.snapshot=sum&case=base'
 const SANKEY = FLOWS.replace('mark=flows', 'mark=sankey')
@@ -69,10 +69,10 @@ test('a click draws what each zone sends to another, and every arrow says so', a
   const asked = page.waitForResponse((response) => response.url().endsWith('/api/tile') && response.request().postData()!.includes('"to":"zone"'))
   await page.getByRole('button', { name: 'Flows', exact: true }).click()
   const { rows }: Answer = await (await asked).json()
-  await expect(well(page, 'From')).toContainText('origin')
-  await expect(well(page, 'To')).toContainText('zone')
-  await expect(well(page, 'Panels')).toContainText('scenario')
-  await expect(well(page, 'Put together')).toContainText('snapshot')
+  await expect(column(page, 'origin')).toContainText('From')
+  await expect(column(page, 'zone')).toContainText('To')
+  await expect(column(page, 'scenario')).toContainText('Panels')
+  await expect(column(page, 'snapshot')).toContainText('sum of all')
   await expect(page.locator('main')).toContainText('Added up over snapshot (1460, counted by hours). So MW become MWh.')
   await expect(figure(page, 'map')).toHaveCount(2)
   const first = figure(page, 'map').first()
@@ -94,6 +94,33 @@ test('a click draws what each zone sends to another, and every arrow says so', a
     await expect(page.getByRole('status')).toContainText(name)
     await expect(page.getByRole('status')).toContainText('MWh')
   }
+})
+
+test('the cards say from where to where, and the arrows are back once there are two ends again', async ({ page }) => {
+  await page.goto(FLOWS)
+  const mark = (name: string) => page.getByRole('group', { name: 'Draw as' }).getByRole('button', { name, exact: true })
+  await open(page, 'snapshot')
+  await expect(row(page, 'snapshot as').getByRole('button')).toHaveText([/^From/, /^To/, /^Panels/, 'Not on the chart'])
+  await page.keyboard.press('Escape')
+  await page.getByRole('button', { name: 'Take zone off the chart' }).click()
+  await expect(column(page, 'zone')).toContainText('sum of all')
+  await expect(column(page, 'origin')).toContainText('X axis')
+  await expect(page.locator('main')).toContainText('Flows does not fit: nothing is at its other end.')
+  await put(page, 'zone', 'zone as', 'Colour')
+  await expect(mark('Flows')).toHaveAttribute('aria-pressed', 'true')
+  await select(page, 'zone', 'Rhine')
+  await expect(mark('Bars')).toHaveAttribute('aria-pressed', 'true')
+  await open(page, 'zone')
+  await list(page)
+  await values(page).getByText('Elbe', { exact: true }).click()
+  await page.keyboard.press('Escape')
+  await expect(mark('Flows'), 'two zones are an end').toHaveAttribute('aria-pressed', 'true')
+  await expect(column(page, 'zone')).toContainText(/To.*only (Elbe, Rhine|Rhine, Elbe)/)
+  await expect.poll(async () => [...new Set((await arrows(figure(page, 'map'))).map(({ name }) => name.split(' to ')[1]))].sort()).toEqual(['Elbe', 'Rhine'])
+  await pull(page, feature(page, 'origin'), column(page, 'zone'))
+  await expect(column(page, 'zone')).toContainText('From')
+  await expect(column(page, 'origin')).toContainText('To')
+  await expect.poll(async () => [...new Set((await arrows(figure(page, 'map'))).map(({ name }) => name.split(' to ')[0]))].sort(), 'a reader may turn them around').toEqual(['Elbe', 'Rhine'])
 })
 
 test('two directions lie beside each other, each on the right of its way', async ({ page }) => {
@@ -217,8 +244,8 @@ test('a Sankey has a ribbon each, and a pixel is worth the same in every panel',
   const asked = page.waitForResponse((response) => response.url().endsWith('/api/tile') && response.request().postData()!.includes('"sankey"'))
   await page.getByRole('button', { name: 'Sankey', exact: true }).click()
   const { rows }: Answer = await (await asked).json()
-  await expect(well(page, 'From')).toContainText('fuel')
-  await expect(well(page, 'To')).toContainText('zone')
+  await expect(column(page, 'fuel')).toContainText('From')
+  await expect(column(page, 'zone')).toContainText('To')
   await expect(figure(page, 'sankey')).toHaveCount(2)
   await expect(page.locator('main')).toContainText('in MWh')
   const worth: number[] = []
@@ -378,4 +405,18 @@ for (const [name, view, scope, none] of [
       expect(choices(view, scope).includes(mark), mark).toBe(!none.includes(mark))
       expect(marks({ ...view, x: scope.entry.dims[0]!, color: 'snapshot' }, scope), 'and an hour is never an end').not.toContain(mark)
     }
+  })
+
+for (const [mark, view, scope, why] of [
+  ['flows', { ...LINE, x: 'origin', color: null }, SCOPE, 'nothing is at its other end'],
+  ['flows', { ...LINE, x: 'fuel', color: 'zone' }, OUTPUT, 'fuel has no places'],
+  ['flows', { ...LINE, x: 'origin', color: 'snapshot' }, SCOPE, 'snapshot has no places'],
+  ['sankey', { ...LINE, x: 'origin', color: 'snapshot' }, SCOPE, 'snapshot is a scale, and no end'],
+  ['sankey', { ...LINE, x: 'origin', color: 'zone', against: 'base' }, SCOPE, 'a change is no part of a whole'],
+  ['sankey', { ...LINE, x: 'origin', color: 'zone' }, { ...SCOPE, entry: entryOf('dual.transfer', ['origin', 'zone', 'snapshot'], 'mean') }, 'what origin tells apart does not add up'],
+  ['sankey', { ...LINE, x: 'origin', color: 'zone', over: { snapshot: 'max' } }, SCOPE, 'highest and lowest values do not add up'],
+] as ['flows' | 'sankey', View, Scope, string][])
+  test(`why there is no ${mark}: ${why}`, () => {
+    expect(marks(view, scope)).not.toContain(mark)
+    expect(misfit(mark, view, scope)).toBe(why)
   })

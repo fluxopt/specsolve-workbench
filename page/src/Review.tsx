@@ -8,7 +8,7 @@ import { Drawing, FigureTable } from './Explore'
 import { Problems, Segment } from './parts'
 import { DRAFT, go, link, said } from './place'
 import { Moves } from './Summary'
-import { arranged, moved, nameOf, settled, tileOf, type Scope, type View } from './view'
+import { arranged, held, nameOf, tileOf, type Scope, type View } from './view'
 import { useWorkspace } from './workspace'
 
 type Since = 'HEAD' | 'main' | 'cases'
@@ -246,11 +246,7 @@ function Before({ move, runs, names }: { move: Move; runs: [string, string]; nam
 
 /** The usual view of an entry, with the label where it moved in place of its dimension. */
 function alongside(move: Move, scope: Scope): View {
-  const view = arranged(scope)
-  return Object.entries(move.at).reduce((held, [dim, one]) => {
-    const next = moved(held, dim, 'at', scope)
-    return settled({ ...next, at: { ...next.at, [dim]: String(one) } }, scope)
-  }, view)
+  return Object.entries(move.at).reduce((view, [dim, one]) => held(view, dim, String(one), scope), arranged(scope))
 }
 
 function Asked({ data, names }: { data: Comparison; names: [string, string] }) {

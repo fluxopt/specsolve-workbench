@@ -3,7 +3,8 @@
  *
  * A view puts each dimension of an entry, and the scenario, in one place: across, in colour, one panel each, held at a
  * label, or put together with a sum or a mean. `settled` repairs any other arrangement, so a click, a link and a drag
- * need no rule of their own. A scale with more labels than a chart has room for is drawn in steps, such as days.
+ * need no rule of their own. A move changes the two dimensions that trade places, and leaves every other as it is. A
+ * scale with more labels than a chart has room for is drawn in steps, such as days.
  */
 import type { Cell, Dimension, Entry, Filter, How, Tile } from './api'
 import { finer, isPart, partsOf, stepsOf, within, type Step } from './steps'
@@ -40,6 +41,9 @@ export interface View {
   against: string | null
 }
 
+/** What each dimension showed when it was last off the chart, for when it is again. */
+export type Left = Pick<View, 'at' | 'over'>
+
 /** What is left out of every quantity alike: labels that are not kept, and what is before or after a range. */
 export interface Kept {
   keep: Record<string, string[]>
@@ -53,7 +57,7 @@ export interface Scope extends Kept {
   cases: string[]
 }
 
-const SCENARIO = 'scenario'
+export const SCENARIO = 'scenario'
 const TERM = 'term'
 const ORDER: Drawn[] = ['area', 'line', 'duration', 'bar', 'cells', 'days', 'map', 'flows', 'sankey', 'table']
 const COLOURS = 8
@@ -103,10 +107,12 @@ export function lasting(view: View, scope: Scope): View {
   return { ...view, mark: 'duration', sorted, color: kept(view.color), facet: kept(view.facet) }
 }
 
+const isPeak = ({ over }: View) => Object.values(over).some((how) => how === 'max' || how === 'min')
+
 /** Whether what colour tells apart adds up: the output of two technologies does, and two scenarios, prices, peaks or means of a day do not. */
 export function stacks(view: View, scope: Scope): boolean {
   const { color, over } = view
-  if (color === null || scope.entry.usual[color]?.how !== 'sum' || Object.values(over).some((how) => how === 'max' || how === 'min')) return false
+  if (color === null || scope.entry.usual[color]?.how !== 'sum' || isPeak(view)) return false
   return over[color] === 'sum' || stepping(view, scope, color).on === null
 }
 
@@ -200,22 +206,92 @@ export function marks(view: View, scope: Scope): Drawn[] {
 
 const isRunning = (mark: Drawn): mark is Running => mark === 'flows' || mark === 'sankey'
 
+const PEAKS = 'highest and lowest values do not add up'
+
+/** Why *mark* says nothing true of *view*, in the words of its dimensions. It is asked of a mark that `marks` leaves out. */
+export function misfit(mark: Drawn, view: View, scope: Scope): string {
+  const { x, color } = view
+  if (mark === 'cells') return 'nothing is on its Y axis'
+  if (mark === 'days') return color === null ? `${x} has no days with hours` : `${color} is on its Y axis`
+  if (mark === 'map') return scope.dims[x ?? '']?.placed ? `${color} is no part of a whole` : `${x} has no places`
+  if (mark === 'duration') return `${x} is no stretch of time`
+  if (isRunning(mark)) {
+    if (color === null) return 'nothing is at its other end'
+    const none = isEnd(view, scope, mark, x) ? color : x
+    if (mark === 'flows') return `${none} has no places`
+    if (view.against) return 'a change is no part of a whole'
+    if (isOrdered(scope, none)) return `${none} is a scale, and no end`
+    return isPeak(view) ? PEAKS : `what ${none} tells apart does not add up`
+  }
+  if (!isOrdered(scope, x)) return `${x} has no order`
+  if (color === null) return 'nothing is left to stack'
+  if (isPeak(view)) return PEAKS
+  return color === SCENARIO ? 'scenarios do not add up' : `what ${color} tells apart does not add up`
+}
+
+/** *view* drawn as *mark*, which was asked for before, as soon as that says something true of it again. */
+export function again(view: View, mark: Drawn, scope: Scope): View {
+  if (view.mark === mark) return view
+  // Steps that were given up leave a highest value behind, which only settling takes away.
+  const made = settled(view, scope)
+  return marks(made, scope).includes(mark) ? settled({ ...made, mark }, scope) : view
+}
+
 /** The marks that a click can draw *view* as: those that say something true of it as it is, or once colour is free. */
 export const choices = (view: View, scope: Scope): Drawn[] => {
   const [now, free] = [marks(view, scope), marks({ ...view, color: null }, scope)]
   return ORDER.filter((mark) => now.includes(mark) || (mark === 'days' && free.includes(mark)) || (mark === 'map' && placed(view, scope)) || (isRunning(mark) && ends(view, scope, mark)))
 }
 
-/** *view* drawn as *mark*, which moves what is in its way: hours run down in place of a colour, which gets a panel each. */
-export function drawnAs(view: View, mark: Drawn, scope: Scope): View {
-  if (mark === 'duration') return settled(lasting(view, scope), scope)
+/**
+ * *view* drawn as *mark*, which moves what is in its way: hours run down in place of a colour, which gets a panel each.
+ *
+ * Where the panels are taken too, the cases have them before all else, and the other one leaves the chart.
+ */
+export function drawnAs(view: View, mark: Drawn, scope: Scope, left: Left = NOTHING): View {
+  if (mark === 'duration') return landed(view, lasting(view, scope), scope, left)
   if (mark === 'map') return settled(mapped(view, scope), scope)
   if (isRunning(mark)) return settled(running(view, scope, mark, ends(view, scope, mark)!), scope)
-  return settled(mark === 'days' ? { ...view, mark, color: null, facet: view.facet ?? view.color } : { ...view, mark }, scope)
+  if (mark !== 'days') return landed(view, { ...view, mark }, scope, left)
+  const [facet, other] = [view.facet, view.color].filter((dim) => dim !== null).toSorted((a, b) => Number(b === SCENARIO) - Number(a === SCENARIO))
+  const next: View = { ...view, mark, color: null, facet: facet ?? null, at: { ...view.at }, over: { ...view.over } }
+  if (other) leave(next, other, scope, left)
+  return landed(view, next, scope, left)
 }
 
 /** The label to hold *dim* at when nobody has said: a sweep's last, which all the others led to, or the first. */
-const usual = (scope: Scope, dim: string) => (scope.dims[dim]?.swept ? labels(scope, dim).at(-1) : labels(scope, dim)[0]) ?? ''
+export const usual = (scope: Scope, dim: string) => (scope.dims[dim]?.swept ? labels(scope, dim).at(-1) : labels(scope, dim)[0]) ?? ''
+
+const NOTHING: Left = { at: {}, over: {} }
+
+/**
+ * Take *dim* off the chart of *next*, where it shows what it did when it was last off it, or else all of it in one number.
+ *
+ * So a technology that gives its colour away is added up, and the chart still has all of the output. A sweep is held at
+ * one label, because each is a solve of its own, and so is what no maths says how to put together. What was drawn of
+ * each of its steps goes with them.
+ */
+function leave(next: View, dim: string, scope: Scope, left: Left): void {
+  delete next.at[dim]
+  delete next.over[dim]
+  const usually = dim in left.at || scope.dims[dim]?.swept ? undefined : scope.entry.usual[dim]?.how
+  const how = left.over[dim] ?? usually
+  if (how && isJoined(scope, dim)) next.over[dim] = how
+  else next.at[dim] = left.at[dim] ?? usual(scope, dim)
+}
+
+/**
+ * *next* settled, which was *view* until now. What gives way for it to be drawable leaves the chart as anything else does.
+ *
+ * A curve that is no longer one has the days that it sorted averaged, and not the first of them alone.
+ */
+function landed(view: View, next: View, scope: Scope, left: Left, just: string | null = null): View {
+  const made = settled(next, scope, just)
+  const gone = Object.keys(made.at).filter((dim) => isDrawn(view, dim) && !(dim in next.at))
+  if (gone.length === 0) return made
+  for (const dim of gone) leave(made, dim, scope, left)
+  return settled(made, scope, just)
+}
 
 /** Whether *dim* names things that stand beside each other, so that a total or a mean of them all is a fair first look. */
 const isMany = (scope: Scope, dim: string) => !isOrdered(scope, dim) && !scope.dims[dim]?.swept && !scope.dims[dim]?.stands
@@ -300,8 +376,8 @@ export function settled(view: View, scope: Scope, just: string | null = null): V
   return next
 }
 
-/** *dim* put on a channel, held one label at a time, or added up. What was on the channel takes the place it leaves. */
-export function moved(view: View, dim: string, to: Channel | 'at' | How, scope: Scope): View {
+/** *dim* put on a channel, held one label at a time, or added up. What was on the channel takes the place it leaves, or leaves the chart. */
+export function moved(view: View, dim: string, to: Channel | 'at' | How, scope: Scope, left: Left = NOTHING): View {
   const next: View = { ...view, sorted: view.sorted.filter((one) => one !== dim), at: { ...view.at }, over: { ...view.over }, every: { ...view.every } }
   const from = CHANNELS.find((one) => view[one] === dim) ?? null
   if (from === to) return view
@@ -315,9 +391,76 @@ export function moved(view: View, dim: string, to: Channel | 'at' | How, scope: 
     const before = view[to]
     next[to] = dim
     if (from) next[from] = before
-    else if (before !== null) next.at[before] = before === SCENARIO ? scope.cases[0]! : usual(scope, before)
+    else if (before !== null) leave(next, before, scope, left)
   }
-  return settled(next, scope, dim)
+  return landed(view, next, scope, left, dim)
+}
+
+/** *view* without *dim* on its chart. */
+export function without(view: View, dim: string, scope: Scope, left: Left = NOTHING): View {
+  const next: View = { ...view, sorted: view.sorted.filter((one) => one !== dim), at: { ...view.at }, over: { ...view.over } }
+  for (const channel of CHANNELS) if (view[channel] === dim) next[channel] = null
+  leave(next, dim, scope, left)
+  return landed(view, next, scope, left, dim)
+}
+
+/** *view* with *dim* held at *label*, which takes it off the chart. */
+export function held(view: View, dim: string, label: string, scope: Scope, left?: Left): View {
+  const next = moved(view, dim, 'at', scope, left)
+  return dim in next.at ? settled({ ...next, at: { ...next.at, [dim]: label } }, scope) : next
+}
+
+/** Whether *channel* has no dimension and could take one. */
+export const isFree = (view: View, channel: Channel) => view[channel] === null && !(channel === 'color' && view.mark === 'days') && !(channel === 'x' && view.sorted.length > 0)
+
+/** *view* with all of *dim* put together and off the chart, or `null` where that makes no sense, as for cases. */
+export const together = (view: View, dim: string, scope: Scope, left: Left = NOTHING): View | null =>
+  isJoined(scope, dim) ? moved(view, dim, left.over[dim] ?? scope.entry.usual[dim]?.how ?? 'mean', scope, left) : null
+
+/** *scope* with *some* of the labels of *dim* alone, which are all there are where nothing else is left out. */
+export function keeping(scope: Scope, dim: string, some: string[]): Scope {
+  if (dim === SCENARIO) return { ...scope, cases: some }
+  const { [dim]: _, ...keep } = scope.keep
+  const { [dim]: __, ...range } = scope.range
+  const every = scope.dims[dim]!.labels.map(String).filter((one) => some.includes(one))
+  return { ...scope, range, keep: every.length === scope.dims[dim]!.labels.length ? keep : { ...keep, [dim]: every } }
+}
+
+/**
+ * *view* in *next*, which is its scope with other labels of *dim*. What was one label alone has several now, so it goes
+ * back to *place*, where it was on the chart, if that is free. Else they are put together.
+ */
+export function several(view: View, dim: string, next: Scope, left: Left = NOTHING, place: Channel | null = null): View {
+  if (!(dim in view.at)) return settled(view, next)
+  if (place && isFree(view, place)) return moved(view, dim, place, next, left)
+  return together(view, dim, next, left) ?? moved(view, dim, isFree(view, 'color') ? 'color' : 'facet', next, left)
+}
+
+/** *view* with *some* labels of *dim* alone, and the scope that it has them in. One label alone takes *dim* off the chart. */
+export function chosen(view: View, dim: string, some: string[], scope: Scope, left: Left = NOTHING, place: Channel | null = null): [View, Scope] {
+  const isThere = some.length === 1 && labels(scope, dim).includes(some[0]!)
+  // A case that is not ticked joins those that are, because one alone would leave none to go on to.
+  const next = isThere ? scope : keeping(scope, dim, dim === SCENARIO && some.length === 1 ? [...scope.cases, ...some] : some)
+  return [some.length === 1 ? held(view, dim, some[0]!, next, left) : several(view, dim, next, left, place), next]
+}
+
+/** Whether *dim* is on the chart of *view*. */
+export const isDrawn = (view: View, dim: string) => [...across(view), view.color, view.facet].includes(dim)
+
+/** *view* with *one* and *other* in each other's place on the chart, so that no third dimension moves. */
+export function traded(view: View, one: string, other: string, scope: Scope, left: Left = NOTHING): View {
+  const named = <T extends string | null>(dim: T) => (dim === one ? other : dim === other ? one : dim) as T
+  const next: View = { ...view, x: named(view.x), color: named(view.color), facet: named(view.facet), sorted: view.sorted.map(named), at: { ...view.at }, over: { ...view.over } }
+  // What cannot be sorted stays out of a curve, as long as there is something left to sort.
+  const sorted = view.mark === 'duration' ? across(next).filter((dim) => lasts(scope, dim)) : []
+  if (sorted.length) [next.x, next.sorted] = [sorted[0]!, sorted.slice(1)]
+  for (const dim of [one, other]) {
+    if (isDrawn(next, dim) === isDrawn(view, dim)) continue
+    delete next.at[dim]
+    delete next.over[dim]
+    if (!isDrawn(next, dim)) leave(next, dim, scope, left)
+  }
+  return landed(view, next, scope, left)
 }
 
 const isHow = (word: string): word is How => ['sum', 'mean', 'max', 'min'].includes(word)

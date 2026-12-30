@@ -1,5 +1,7 @@
 import { expect, test, type APIRequestContext, type Locator, type Page } from '@playwright/test'
 
+import { column } from './columns'
+
 /** An equation as what goes in above zero and what goes out below it, and any chart as the change from one scenario. */
 test.use({ baseURL: 'http://localhost:8766' })
 test.beforeEach(({ page }) => {
@@ -65,7 +67,7 @@ test('a button draws how far each case is from the first, and again what each ha
   await change(page).click()
   await expect(change(page)).toHaveAttribute('aria-pressed', 'true')
   await expect(page.locator('main')).toContainText('Shown is the change from base.')
-  await expect(page.getByRole('group', { name: 'Colour', exact: true }), 'one case is left, so nothing tells it from another').not.toContainText('scenario')
+  await expect(column(page, 'scenario'), 'one case is left, so nothing tells it from another').toHaveCount(0)
   await expect(page.locator('main figure svg').first(), 'the axis says so too').toContainText('change, EUR/MWh')
   const prices = async (scenario: string) => rowsOf(request, { show: 'dual.balance', x: 'bus', over: { snapshot: 'mean' }, at: { scenario } })
   const [before, after] = [await prices('base'), await prices('dear_gas')]

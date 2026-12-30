@@ -1,5 +1,5 @@
 /** The small pieces every part of the page is made of. */
-import { Component, lazy, Suspense, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
+import { Component, lazy, Suspense, useEffect, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from 'react'
 
 import type { Case } from './workspace'
 
@@ -192,27 +192,45 @@ export function Pick({ name, of, on, pick }: { name: string; of: string[]; on: s
   )
 }
 
-/** A button that opens a small panel under it, over all there is, whatever it is in. It closes on Escape, on a click elsewhere, and when *children* say so. */
-export function Menu({ button, className, title, name, children, ...drag }: MenuProps) {
+/**
+ * A button that opens a small panel under it, over all there is, whatever it is in. It closes on Escape, on a click
+ * elsewhere, and when *children* say so, and the button has the focus again. With *on*, what the button is on opens the
+ * panel too, wherever no other button is, and the panel is under all of it.
+ */
+export function Menu({ button, className, title, name, disabled, on, children }: MenuProps) {
   const [open, setOpen] = useState(false)
   const opener = useRef<HTMLButtonElement>(null)
   const panel = useRef<HTMLDivElement>(null)
+  const isUp = useRef(false)
   useLayoutEffect(() => {
     if (!open) return
-    const box = opener.current!.getBoundingClientRect()
+    panel.current!.showPopover()
+    const { top, bottom } = (on ?? opener).current!.getBoundingClientRect()
+    isUp.current = panel.current!.offsetHeight > window.innerHeight - bottom - 13 && top > window.innerHeight - bottom
+    panel.current!.querySelector<HTMLElement>('a, button, input')?.focus()
+  }, [open, on])
+  // What is chosen in it can change how large it is, and where the button is. So it is placed again, on the side that it opened on.
+  useLayoutEffect(() => {
+    if (!open) return
+    const box = (on ?? opener).current!.getBoundingClientRect()
     const pop = panel.current!
-    pop.showPopover()
     pop.style.left = `${Math.max(8, Math.min(box.left, window.innerWidth - pop.offsetWidth - 8))}px`
-    const [above, below] = [box.top - 13, window.innerHeight - box.bottom - 13]
-    const up = pop.offsetHeight > below && above > below
-    pop.style.maxHeight = `${up ? above : below}px`
-    pop.style.top = `${up ? box.top - 5 - pop.offsetHeight : box.bottom + 5}px`
-    pop.querySelector<HTMLElement>('a, button, input')?.focus()
-  }, [open])
+    pop.style.maxHeight = `${(isUp.current ? box.top : window.innerHeight - box.bottom) - 13}px`
+    pop.style.top = isUp.current ? 'auto' : `${box.bottom + 5}px`
+    pop.style.bottom = isUp.current ? `${window.innerHeight - box.top + 5}px` : 'auto'
+  })
+  useEffect(() => {
+    const whole = on?.current
+    if (!whole) return
+    const toggle = (event: Event) => !(event.target as Element).closest('button, .pop') && setOpen((open) => !open)
+    whole.addEventListener('click', toggle)
+    return () => whole.removeEventListener('click', toggle)
+  }, [on])
   useEffect(() => {
     if (!open) return
+    const isIn = (target: Element) => panel.current?.contains(target) || opener.current?.contains(target) || (on?.current?.contains(target) && !target.closest('button'))
     const close = (event: Event) => {
-      if (event instanceof KeyboardEvent ? event.key === 'Escape' : !panel.current?.contains(event.target as Node) && !opener.current?.contains(event.target as Node)) {
+      if (event instanceof KeyboardEvent ? event.key === 'Escape' : !isIn(event.target as Element)) {
         setOpen(false)
         if (event instanceof KeyboardEvent) opener.current?.focus()
       }
@@ -223,28 +241,29 @@ export function Menu({ button, className, title, name, children, ...drag }: Menu
       document.removeEventListener('keydown', close)
       document.removeEventListener('pointerdown', close)
     }
-  }, [open])
+  }, [open, on])
   return (
     <>
-      <button ref={opener} className={className} title={title} aria-label={name} aria-haspopup="true" aria-expanded={open} onClick={() => setOpen(!open)} {...drag}>
+      <button ref={opener} className={className} title={title} aria-label={name} aria-haspopup="true" aria-expanded={open} disabled={disabled} onClick={() => setOpen(!open)}>
         {button}
       </button>
       {open && (
         <div className="pop" ref={panel} popover="manual">
-          {children(() => setOpen(false))}
+          {children(() => (setOpen(false), opener.current?.focus()))}
         </div>
       )}
     </>
   )
 }
-interface MenuProps extends Dragged {
+interface MenuProps {
   button: ReactNode
   className?: string
   title?: string
   name?: string
+  disabled?: boolean
+  on?: RefObject<HTMLElement | null>
   children: (close: () => void) => ReactNode
 }
-type Dragged = globalThis.Pick<React.ButtonHTMLAttributes<HTMLButtonElement>, 'draggable' | 'onDragStart' | 'disabled'>
 
 /** A panel over the page. Escape and a click beside it close it. */
 export function Dialog({ title, close, children }: { title: string; close: () => void; children: ReactNode }) {

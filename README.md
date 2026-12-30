@@ -58,11 +58,14 @@ of are on the left. Tick two cases, and every chart compares them.
   quantities and prices that moves most. Each of these is a link to its chart.
   *Add to board* puts a chart of yours on a board.
 - **Explore** draws any input, decision, result or price of the spec, without SQL
-  and without a file. Each of its dimensions is a chip: show it across the chart,
-  in colours or in panels, put it together into one number, or look at one label
-  at a time. A line under the chart says what was done to the numbers. Beside it
-  are the entry's maths, what it is made from, and for an input the binding that
-  made it.
+  and without a file. Each of its columns is a card, and what a chart has to show
+  them with are the blue features: the X axis, colour and panels. Drag a feature to
+  another column, and the two change places. The cards say what comes of it before
+  you let go, and no other column changes. A click on a card asks up to three things:
+  which of its *Values* are drawn, *As* what, and how to *Aggregate* them. One value
+  alone leaves nothing else to ask, and what has a colour or a panel each is not
+  aggregated. A line under the chart says what was done to the numbers. Beside it are
+  the entry's maths, what it is made from, and for an input the binding that made it.
 - **Review** puts what a change writes beside what it does: the files that differ
   from the last commit or from `main`, and for each scenario they touch, the
   results before and after. Two cases compare the same way.
@@ -87,8 +90,8 @@ and can be kept as a scenario file. The address of the page has all that is on
 screen, so a link shows somebody else the same view.
 
 A year of hours is drawn in steps that fit the screen, such as the average of each
-day, and the chart says which. Drag over a part of it to look closer, and the steps
-get finer. As a *Duration curve* it is every hour from the highest to the lowest, and
+day, and the chart says which. Drag over a part of it to look closer, or type its first and
+last day in the menu of its card, and the steps get finer. As a *Duration curve* it is every hour from the highest to the lowest, and
 the pointer says for how many hours a price is at least so high. *Hour by day* has the
 hours of a day down and the days across, so a noon in summer and an evening in winter are
 each in one corner. A line over the *Hour of the day* is the average day.
@@ -110,7 +113,8 @@ What runs from one region to another is an arrow on that map, by a click on *Flo
 wide as its number, and keeps to the right of its way, so both directions are seen. How full
 a line is, or what more of it would be worth, does not add up. Those arrows have a shade
 and all one width. *Sankey* draws the same as ribbons, and also what has no place on a map,
-such as which technology supplies which region.
+such as which technology supplies which region. On both, a column is *From* one end or *To*
+the other.
 
 What breaks stays small. A tile that cannot be drawn says so in its own place, and
 the others stay. While the server is away the page says that too, keeps what is on
@@ -494,7 +498,8 @@ project:
 - levers are tried, compared and kept as a scenario; a chart goes on a new board,
   and the review shows the file; a changed scenario is beside what it was;
 - wherever a dimension is moved, every dimension is in one place, and the server
-  draws a sample of 120 of the charts that this leads to;
+  draws a sample of 120 of the charts that this leads to; two that trade places move no
+  third one, and what leaves the chart is put together where its maths says how;
 - a change of the model is saved as it was typed, and what mathspec refuses is marked on
   its line and not written;
 - a board is dragged, resized and written on, by pointer and by keyboard, and its file

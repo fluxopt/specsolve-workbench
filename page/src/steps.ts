@@ -19,12 +19,27 @@ export const moment = (label: Cell | undefined) => {
   return Date.parse(/T[^Z+]*$/.test(text) ? `${text}Z` : text)
 }
 
+const gaps = new WeakMap<string[], number>()
+
+/** How far apart the two nearest of *labels* are. */
+function gapOf(labels: string[]): number {
+  if (!gaps.has(labels)) gaps.set(labels, labels.slice(1).reduce((least, one, at) => Math.min(least, Number(one) - Number(labels[at])), Infinity))
+  return gaps.get(labels)!
+}
+
+/** How many of a number go together so that every step has as many labels: 6 and 12 of 0, 1, 2 and so on, and 10 and 15 of 0, 5, 10. */
+function evenly(labels: string[]): number[] {
+  const gap = gapOf(labels)
+  const even = TOGETHER.filter((many) => Math.abs(many / gap - Math.round(many / gap)) < 1e-6)
+  return even.length ? even : TOGETHER.map((many) => many * gap).filter(Number.isInteger)
+}
+
 /** The steps that are longer than from one label to the next, the finest first. */
 export function stepsOf(kind: Kind, labels: string[]): Step[] {
   if (labels.length < 3 || kind === 'text') return []
   const [first, last] = kind === 'time' ? [moment(labels[0]), moment(labels.at(-1))] : [Number(labels[0]), Number(labels.at(-1))]
   const apart = (last - first) / (labels.length - 1)
-  const lengths: [string, number][] = kind === 'time' ? PERIODS : TOGETHER.map((many) => [String(many), many])
+  const lengths: [string, number][] = kind === 'time' ? PERIODS : evenly(labels).map((many) => [String(many), many])
   return lengths
     .filter(([, length]) => length > apart * 1.01 && length <= last - first)
     .map(([every, length]) => ({ every, points: Math.ceil((last - first + apart) / length) }))
