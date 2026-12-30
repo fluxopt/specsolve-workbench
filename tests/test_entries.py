@@ -2,7 +2,10 @@
 
 from pathlib import Path
 
-from workbench import entries, run
+import pytest
+from conftest import ask
+
+from workbench import ProjectError, entries, run
 
 
 def tree(project, runs: Path) -> tuple[dict, dict]:
@@ -40,9 +43,8 @@ def test_what_a_condition_a_bound_and_a_price_name_counts_as_used(dispatch, tmp_
             expressions:
               price: {expression: dual(balance)}
             """,
-        'scenarios/base.yaml': 'patches: [more]',
     })  # fmt: skip
-    found, dims = tree(project, tmp_path / 'runs')
+    found, dims = tree(ask(project.root, base={'patches': ['more']}), tmp_path / 'runs')
     assert found['primal.p'].uses == ['source.size'], 'its upper bound'
     assert found['dual.least'].uses == ['primal.p', 'source.open', 'source.cost'], 'its condition too'
     assert found['expression.price'].uses == ['dual.balance']
@@ -52,13 +54,13 @@ def test_what_a_condition_a_bound_and_a_price_name_counts_as_used(dispatch, tmp_
         'swept': False,
         'description': '',
         'labels': [],
-        'stands': None,
+        'counted': None,
         'placed': False,
     }, 'nothing has run yet'
 
 
 def test_a_scenario_that_does_not_load_leaves_the_others(pathway, tmp_path: Path):
-    project = pathway({'scenarios/broken.yaml': 'patches: [nope]'})
+    project = ask(pathway({}).root, broken={'patches': ['nope']})
     run(project, 'base', runs=tmp_path / 'runs')
     found, _ = tree(project, tmp_path / 'runs')
     assert 'primal.p' in found
@@ -75,9 +77,9 @@ def test_an_entry_is_put_together_as_its_maths_has_it(solved):
     assert usual['dual.balance'] == dict.fromkeys(['year', 'day', 'hour'], 'mean')
     assert found['primal.total'].usual['year'].why == 'a stock along year'
     assert [found[table].unit for table in ('primal.p', 'dual.balance')] == ['MW', None], (
-        'project.yaml has no unit of the price'
+        'units.yaml has none of the price'
     )
-    assert {name: one['stands'] for name, one in dims.items() if one['stands']} == {'day': 'weight'}
+    assert {name: one['counted'] for name, one in dims.items() if one['counted']} == {'day': 'weight'}
 
 
 def test_a_product_of_two_inputs_says_nothing_of_either(dispatch, tmp_path: Path):
@@ -86,8 +88,8 @@ def test_a_product_of_two_inputs_says_nothing_of_either(dispatch, tmp_path: Path
           part: {dims: [time, unit]}
         constraints:
           least: {dims: [time, unit], expression: p <= size * part}
-        """, 'scenarios/base.yaml': 'patches: [more]'})  # fmt: skip
-    found, _ = tree(project, tmp_path / 'runs')
+        """})  # fmt: skip
+    found, _ = tree(ask(project.root, base={'patches': ['more']}), tmp_path / 'runs')
     assert found['source.part'].usual == {}, 'either could be the amount, and the other the rate'
 
 
@@ -97,6 +99,40 @@ def test_what_the_model_only_divides_by_is_a_rate(dispatch, tmp_path: Path):
           share: {dims: [unit]}
         expressions:
           fuel: {expression: p / share}
-        """, 'scenarios/base.yaml': 'patches: [more]'})  # fmt: skip
-    found, _ = tree(project, tmp_path / 'runs')
+        """})  # fmt: skip
+    found, _ = tree(ask(project.root, base={'patches': ['more']}), tmp_path / 'runs')
     assert found['source.share'].usual['unit'].how == 'mean', 'an efficiency does not add up'
+
+
+def test_an_expression_over_the_entries_is_an_entry_too(solved):
+    one = entries.expression(*solved, 'sum(weight * p, over=day)')
+    assert (one.table, one.dims) == ('maths.sum(weight * p, over=day)', ['year', 'generator', 'hour'])
+    assert one.uses == ['source.weight', 'primal.p']
+    assert one.tex.startswith(r'\sum_{d \in \mathcal{D}}'), 'it has no name, so nothing stands before it'
+    assert {dim: usual.how for dim, usual in one.usual.items()} == dict.fromkeys(one.dims, 'sum')
+    assert (one.unit, one.scenarios) == ('MW', []), (
+        'a count of days leaves the unit, and every scenario can work it out'
+    )
+
+
+def test_a_price_by_what_it_is_counted_by_is_a_ratio(solved):
+    one = entries.expression(*solved, 'dual(balance) / weight')
+    assert {usual.how for usual in one.usual.values()} == {'mean'}
+    assert one.uses == ['dual.balance', 'source.weight']
+
+
+def test_an_expression_that_one_scenario_has_says_whose_it_is(solved):
+    assert entries.expression(*solved, 'dual(no_new_gas)').scenarios == ['no_new_gas']
+
+
+@pytest.mark.parametrize(
+    ('text', 'message'),
+    [
+        pytest.param('weight * q', "'q' not found", id='no such entry'),
+        pytest.param('weight * ', 'Expected', id='no expression'),
+        pytest.param('existing + build', "reads 'existing'", id='what a sweep hands on'),
+    ],
+)
+def test_an_expression_that_no_scenario_can_work_out_says_why(solved, text: str, message: str):
+    with pytest.raises(ProjectError, match=message):
+        entries.expression(*solved, text)

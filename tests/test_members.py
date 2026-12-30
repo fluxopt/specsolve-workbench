@@ -13,7 +13,7 @@ from workbench.warehouse import Warehouse, query
 
 #: Two sites with a unit each, and one link between them, which carries 3 of the 4 that the south needs.
 TRADE = {
-    'project.yaml': 'levers: {room: {default: 3.0}}',
+    'scenarios.yaml': 'levers: {room: {default: 3.0}}\nscenarios: {base: , wide: {levers: {room: 5}}}',
     'model.yaml': """
         dimensions:
           site: {dtype: str}
@@ -52,8 +52,6 @@ TRADE = {
     'bindings/room.sql': 'select site, to_site, room * $room as value from raw.links',
     'bindings/toll.sql': 'select site, to_site, 1 as value from raw.links where false',
     'views/sent.sql': 'select f.site, t.to_site, value from f join source.to_site t using (run, to_site)',
-    'scenarios/base.yaml': '',
-    'scenarios/wide.yaml': 'levers: {room: 5}',
     'dashboards/out.yaml': """
         title: out
         tiles:
@@ -72,7 +70,7 @@ def trade(tmp_path_factory: pytest.TempPathFactory) -> tuple[Project, Path]:
 
 
 def test_a_project_with_members_and_an_alias_has_no_problem(trade):
-    assert check(trade[0]) == {}
+    assert check(*trade) == {}
 
 
 def test_a_label_with_members_is_a_column_per_member(trade):
@@ -184,4 +182,6 @@ def test_two_runs_are_compared_by_the_members(trade):
 
 def test_a_mapping_that_is_not_bound_is_named_by_its_file(tmp_path: Path):
     project = write(tmp_path, TRADE | {'bindings/unit.place.py': None})
-    assert [*check(project)] == ["bindings/unit.place.sql does not exist, and model.yaml declares 'unit.place'"]
+    assert [*check(project, project.root / 'runs')] == [
+        "bindings/unit.place.sql does not exist, and model.yaml declares 'unit.place'"
+    ]

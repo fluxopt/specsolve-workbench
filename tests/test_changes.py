@@ -3,7 +3,7 @@
 from pathlib import Path
 
 import pytest
-from conftest import git
+from conftest import ask, git
 
 from workbench import Project, changes, run
 
@@ -30,16 +30,10 @@ def test_a_folder_outside_git_has_no_changes_to_tell(pathway, tmp_path: Path):
 def test_a_lever_moved_reaches_its_scenario_alone(committed, tmp_path: Path):
     runs = tmp_path / 'runs'
     before, _ = run(Project(committed), 'cheap_solar', runs=runs)
-    (committed / 'scenarios' / 'cheap_solar.yaml').write_text('levers: {solar_cost: 0.5}\n')
-    (committed / 'scenarios' / 'new.yaml').write_text('levers: {solar_cost: 0.9}\n')
-    (committed / 'scenarios' / 'high_demand.yaml').unlink()
+    ask(committed, cheap_solar={'levers': {'solar_cost': 0.5}}, new={'levers': {'solar_cost': 0.9}}, high_demand=None)
     found = changes.read(Project(committed), runs)
-    assert {file['path']: file['state'] for file in found['files']} == {
-        'scenarios/cheap_solar.yaml': 'changed',
-        'scenarios/high_demand.yaml': 'removed',
-        'scenarios/new.yaml': 'added',
-    }
-    assert '+levers: {solar_cost: 0.5}' in found['files'][0]['diff']
+    assert [(file['path'], file['state']) for file in found['files']] == [('scenarios.yaml', 'changed')]
+    assert '+      solar_cost: 0.5' in found['files'][0]['diff']
     states = {one['scenario']: one for one in found['scenarios']}
     assert {name: one['state'] for name, one in states.items()} == {
         'cheap_solar': 'changed', 'new': 'added', 'high_demand': 'removed',
@@ -72,10 +66,10 @@ def test_a_scenario_that_no_longer_loads_says_why(committed, tmp_path: Path):
 
 def test_a_branch_is_compared_with_where_it_left_main(committed, tmp_path: Path):
     git(committed, 'checkout', '-b', 'mine')
-    (committed / 'scenarios' / 'new.yaml').write_text('levers: {solar_cost: 0.9}\n')
+    ask(committed, new={'levers': {'solar_cost': 0.9}})
     git(committed, 'add', '.')
     git(committed, 'commit', '-m', 'one more')
     project = Project(committed)
     assert changes.read(project, tmp_path / 'runs')['files'] == [], 'all of it is committed'
     found = changes.read(project, tmp_path / 'runs', 'main')
-    assert ([file['path'] for file in found['files']], found['branch']) == (['scenarios/new.yaml'], True)
+    assert ([file['path'] for file in found['files']], found['branch']) == (['scenarios.yaml'], True)

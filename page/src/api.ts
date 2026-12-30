@@ -28,18 +28,24 @@ export interface Project {
   dashboards: Record<string, string>
   /** The colour a label is given by name, by dimension. */
   colors: Record<string, Record<string, string>>
+  /** The case that comes first and that others are held against, if the project names one. */
+  reference: string | null
 }
 
 export interface Status {
   scenario: string
   run: string | null
   status: string | null
-  state: 'current' | 'changed' | 'unsolved' | 'refused'
+  state: 'current' | 'changed' | 'unsolved' | 'given' | 'refused'
   problems?: string[]
 }
 export interface Run {
   run: string
   status: string
+  /** Whether every solve has a solution, as one that was stopped early may have too. */
+  answered: boolean
+  /** Whether it is an archive that was not solved here. */
+  given: boolean
   conflict: string | null
   asked: Record<string, { levers: Record<string, Value>; at: string; commit: string | null }>
 }
@@ -68,7 +74,7 @@ export interface Entry {
   scenarios: string[]
   /** How it is put together over each dimension, and why, where its maths says so. */
   usual: Record<string, { how: How; why: string }>
-  /** What it is in, where project.yaml says so. */
+  /** What it is in, where units.yaml says so. */
   unit: string | null
   /** What an equation adds up, in order, once it is solved. */
   terms: Terms | null
@@ -81,8 +87,8 @@ export interface Dimension {
   swept: boolean
   description: string
   labels: Cell[]
-  /** The parameter that says how many each label stands for. */
-  stands: string | null
+  /** The parameter that the model counts each label by, as a typical day by the days it stands for. */
+  counted: string | null
   /** Whether a file under `places/` says where each label is, so that a map can be drawn. */
   placed: boolean
 }
@@ -116,6 +122,8 @@ export interface Tile {
   over: Record<string, How>
   /** The dimensions whose numbers a duration curve sorts, over how long each lasts. */
   duration: string[] | null
+  /** How long each of them lasts: a parameter that has it, or an expression. */
+  lasts: string | null
   /** The scenario that the others are held against: what is drawn is the change from it. */
   against: string | null
   /** Other entries as lines over the chart, by name or with what they do otherwise. A file has them, and the page keeps them. */
@@ -136,6 +144,8 @@ export interface Drawing {
   /** What was done to the numbers, and what there is to mind in them. */
   said?: string
   mind?: string[]
+  /** The expression that counts each label as often as the model does, where these numbers do not. */
+  instead?: string
   /** What the numbers are in, and what the length of a duration curve is in. */
   measured?: string
   lasting?: string
@@ -170,7 +180,7 @@ export interface Board {
   tiles: { was: number | null; tile: Tile }[]
 }
 
-/** How far an entry is from what it is in another case, as `effects.py` has it: whole, or at the label its change is in. */
+/** How far an entry, which is the title of the tile, is from what it is in another case, as `effects.py` has it: whole, or at the label its change is in. */
 export interface Move {
   tile: Tile
   at: Row
@@ -184,6 +194,8 @@ export interface Move {
 
 export interface Comparison {
   runs: [string, string]
+  /** Whether each of them has a solution. */
+  answered: [boolean, boolean]
   levers: Record<string, [Value, Value]>
   spec: string[]
   sources: Record<string, (Table & { height: number }) | null>
@@ -333,6 +345,9 @@ export const useJobs = () =>
 
 export const useEntries = () =>
   useQuery({ queryKey: ['entries'], queryFn: () => call<{ entries: Entry[]; dimensions: Dimension[] }>('entries') })
+/** An expression over the entries, as an entry itself. */
+export const useExpression = (text: string | null) =>
+  useQuery({ queryKey: ['expression', text], queryFn: () => call<Entry>(`expression?${new URLSearchParams({ text: text! })}`), enabled: text !== null })
 export const useFigures = () => useQuery({ queryKey: ['figures'], queryFn: () => call<(Table & { note: string }) | null>('figures') })
 
 /**

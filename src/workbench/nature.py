@@ -39,6 +39,8 @@ class Nature:
         sparse: The entries that may have no row at a coordinate.
         picked: The dimensions of an entry that list some combinations of others only, each with those others.
         aliases: The dimensions that take the labels of another, each with that other.
+        counted: The dimensions that the model never adds up over without a parameter that says how often each label
+            counts, as ``weight`` does for typical days, each with that parameter.
     """
 
     rates: Mapping[str, str]
@@ -49,6 +51,7 @@ class Nature:
     sparse: frozenset[str]
     picked: Mapping[str, Mapping[str, tuple[str, ...]]]
     aliases: Mapping[str, str]
+    counted: Mapping[str, str]
 
     def usual(self, table: str, dim: str, handed: Mapping[str, str] | None = None) -> Usual | None:
         """How *table* is put together over *dim*, or ``None`` where the maths does not say.
@@ -70,7 +73,7 @@ class Nature:
 
 
 def handed(sweep: Mapping[str, Any] | None) -> dict[str, str]:
-    """The variables that *sweep*, as project.yaml has it, hands on from slice to slice, with its dimension."""
+    """The variables that *sweep*, as ``scenarios.yaml`` or an archive has it, hands on from slice to slice, with its dimension."""
     return {f'primal.{by}': sweep['dim'] for by in _carried(sweep).values()}
 
 
@@ -135,7 +138,46 @@ def of(spec: Spec) -> Nature:
         sparse=frozenset(_sparse(spec)),
         picked=_members(spec),
         aliases={name: one.alias for name, one in spec.dimensions.items() if one.alias},
+        counted=counted(spec),
     )
+
+
+def counted(spec: Spec) -> dict[str, str]:
+    """Each dimension whose labels the model counts more than once, with the parameter that says how often.
+
+    That is the one parameter over the dimension alone that every sum over it
+    multiplies by. Where there are two, neither is it. ``cost`` is none for a
+    technology, because a balance adds output up without it.
+    """
+    built, found = spec.program, {}
+    maths = [side for rule in built.constraints.values() for side in (rule.lhs, rule.rhs)]
+    for one in _nodes([*maths, *([built.objective.expression] if built.objective else [])]):
+        if not isinstance(one, program.Sum) or not names(one.operand, program.VariableReference):
+            continue
+        by = [name for name in factored(one.operand) if spec.parameters[name].dtype in ('int', 'float')]
+        for dim in {axis.dimension for axis in one.over}:
+            alone = {name for name in by if [*spec.parameters[name].dims] == [dim]}
+            found[dim] = found.get(dim, alone) & alone
+    return {dim: min(some) for dim, some in found.items() if len(some) == 1}
+
+
+def factored(node: Any) -> set[str]:
+    """The parameters that all of *node* that has a variable is multiplied by."""
+    match node:
+        case program.ParameterReference():
+            return {node.name}
+        case program.Multiply():
+            return factored(node.left) | factored(node.right)
+        case program.Divide():
+            return factored(node.numerator)
+        case program.Negate() | program.Sum():
+            return factored(node.operand)
+        case program.ExpressionReference():
+            return factored(node.body)
+        case program.Add():
+            some = [factored(one) for one in (node.left, node.right) if names(one, program.VariableReference)]
+            return set.intersection(*some) if some else set()
+    return set()
 
 
 def _sparse(spec: Spec) -> Iterator[str]:

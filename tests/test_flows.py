@@ -158,6 +158,8 @@ def test_each_panel_is_a_chain_of_its_own(placed, tmp_path: Path, facet: str | N
 def test_what_is_no_flow_is_said_before_a_run(tmp_path: Path, tile: str, message: str):
     board = f'title: M\nfilters: {{scenario: one}}\ntiles: [{{title: T, {tile}}}]'
     port = "select scenario, 'south' as site, 'quay' as port, 1 as mw from scenarios"
-    (problem, *more) = check(write(tmp_path, PLACED | {'views/port.sql': port, 'dashboards/mine.yaml': board}))
+    (problem, *more) = check(
+        write(tmp_path, PLACED | {'views/port.sql': port, 'dashboards/mine.yaml': board}), tmp_path / 'runs'
+    )
     assert message in problem
     assert more == [], 'one problem is said once'

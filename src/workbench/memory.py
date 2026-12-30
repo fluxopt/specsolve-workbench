@@ -16,9 +16,9 @@ from pathlib import Path
 from typing import Any
 
 #: The files and folders that make a scenario's question. Any other one changes what is drawn, and no answer.
-ASKING = ('project.yaml', 'model.yaml', 'data', 'bindings', 'patches', 'scenarios')
+ASKING = ('model.yaml', 'data', 'bindings', 'patches', 'scenarios.yaml')
 #: And with those that say what is drawn.
-DRAWING = (*ASKING, 'places', 'views', 'dashboards')
+DRAWING = (*ASKING, 'units.yaml', 'places', 'views', 'dashboards')
 
 
 class _Answer:

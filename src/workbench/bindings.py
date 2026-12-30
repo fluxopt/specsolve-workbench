@@ -17,8 +17,9 @@ from __future__ import annotations
 import functools
 import re
 import runpy
-from collections.abc import Iterable
+from collections.abc import Iterable, Mapping
 from pathlib import Path
+from typing import Any
 
 import duckdb
 import polars as pl
@@ -61,9 +62,8 @@ def columns(spec: Spec) -> dict[str, dict[str, str]]:
     }
 
 
-def sliced(project: Project) -> str | None:
-    """The dimension a sweep cuts the sources by and the spec does not declare, such as the year."""
-    sweep = project.settings.sweep
+def sliced(sweep: Mapping[str, Any] | None) -> str | None:
+    """The dimension that *sweep* cuts the sources by and the spec does not declare, such as the year."""
     return sweep['dim'] if sweep and sweep.get('each') == 'label' else None
 
 
@@ -76,7 +76,7 @@ class Bindings:
 
     def __init__(self, project: Project, case: Case) -> None:
         self.project, self.case = project, case
-        self.files, self.slices = files(project), sliced(project)
+        self.files, self.slices = files(project), sliced(project.plan.sweep)
         self.schemas: dict[str, pl.Schema] = {}
         self._con = raw(project)
 

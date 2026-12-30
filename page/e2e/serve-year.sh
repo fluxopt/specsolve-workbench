@@ -4,9 +4,12 @@ set -e
 cd "$(dirname "$0")/../.."
 work=$(mktemp -d)
 cp -r projects/regions "$work/regions"
-rm "$work/regions/scenarios/more_storage.yaml" "$work/regions/dashboards/overview.yaml"
-echo "levers: {storage: 0}" > "$work/regions/scenarios/base.yaml"
-echo "levers: {storage: 0, gas_price: 90}" > "$work/regions/scenarios/dear_gas.yaml"
+rm "$work/regions/dashboards/overview.yaml"
+sed -i.before '/^scenarios:/,$d' "$work/regions/scenarios.yaml"
+rm "$work/regions/scenarios.yaml.before"
+echo "scenarios:
+  base: {levers: {storage: 0}}
+  dear_gas: {levers: {storage: 0, gas_price: 90}}" >> "$work/regions/scenarios.yaml"
 uv run workbench run --project "$work/regions" --runs "$work/runs" base &
 uv run workbench run --project "$work/regions" --runs "$work/runs" dear_gas
 wait $!

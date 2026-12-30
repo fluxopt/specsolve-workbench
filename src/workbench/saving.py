@@ -22,7 +22,7 @@ from ruamel.yaml import YAML
 from ruamel.yaml.comments import CommentedMap, CommentedSeq
 from ruamel.yaml.scalarstring import LiteralScalarString
 
-from workbench.project import Dashboard, Project, ProjectError, Scenario, Tile, parsed, whole
+from workbench.project import OVERVIEW, Plan, Project, ProjectError, Scenario, Tile, board, parsed, whole
 
 #: Held from reading a file's digest to writing the file, so that of two changes at once the second is refused.
 SAVING = threading.Lock()
@@ -63,35 +63,32 @@ def digest(project: Project, name: str) -> str | None:
     return hashlib.sha256(file.read_bytes()).hexdigest()[:16] if file.is_file() else None
 
 
-def dashboard(project: Project, name: str, board: Board) -> None:
+def dashboard(project: Project, name: str, sketch: Board) -> None:
     """Write ``dashboards/<name>.yaml``.
 
     Raises:
         ProjectError: A name that is no file name, a file that has changed
             since it was read, or a dashboard the project would refuse.
     """
-    _put(_file(project, 'dashboards', name), _board(project, name, board))
+    _put(_file(project, 'dashboards', name), _board(project, name, sketch))
 
 
-def shown(project: Project, name: str, board: Board) -> dict[str, Any]:
-    """The text of each tile of *board*, as its file has it or would once it is saved. Nothing is written.
+def shown(project: Project, name: str, sketch: Board) -> dict[str, Any]:
+    """The text of each tile of *sketch*, as its file has it or would once it is saved. Nothing is written.
 
     Returns:
         ``tiles``, each with its ``text``, comments above it included, and the
         ``line`` it starts on; ``there``, whether there is such a file; and
-        ``saved``, whether it says all that *board* does.
+        ``saved``, whether it says all that *sketch* does.
 
     Raises:
         ProjectError: As :func:`dashboard`.
     """
-    file, text = _file(project, 'dashboards', name), _board(project, name, board)
-    there = file.is_file()
-    saved = there and _read(text) == _read(file.read_text())
-    return {'tiles': _apart(file.read_text() if saved else text), 'there': there, 'saved': saved}
-
-
-def _read(text: str) -> Dashboard:
-    return Dashboard.model_validate(YAML(typ='safe').load(text))
+    file, text = _file(project, 'dashboards', name), _board(project, name, sketch)
+    before = YAML(typ='safe').load(file.read_text()) or {} if file.is_file() else {}
+    model = board(name)
+    saved = 'tiles' in before and model.model_validate(YAML(typ='safe').load(text)) == model.model_validate(before)
+    return {'tiles': _apart(file.read_text() if saved else text), 'there': file.is_file(), 'saved': saved}
 
 
 def _apart(text: str) -> list[dict[str, Any]]:
@@ -115,60 +112,59 @@ def _apart(text: str) -> list[dict[str, Any]]:
     ]
 
 
-def _board(project: Project, name: str, board: Board) -> str:
-    """The text of ``dashboards/<name>.yaml`` that says what *board* does, and what else the file says already."""
+def _board(project: Project, name: str, sketch: Board) -> str:
+    """The text of ``dashboards/<name>.yaml`` that says what *sketch* does, and what else the file says already.
+
+    An overview that has no tiles in its file, such as one with colours alone,
+    is cut as the page has cut it so far, and says so from then on.
+    """
     file = _file(project, 'dashboards', name)
-    if board.digest != digest(project, f'dashboards/{name}.yaml'):
+    if sketch.digest != digest(project, f'dashboards/{name}.yaml'):
         raise ProjectError(
             f'dashboards/{name}.yaml has changed since this page read it. Read it again, and repeat your change'
-            if file.is_file() and board.digest else f'dashboards/{name}.yaml exists already. Choose another name'
+            if file.is_file() and sketch.digest else f'dashboards/{name}.yaml exists already. Choose another name'
             if file.is_file() else f'dashboards/{name}.yaml is not there any more'
         )  # fmt: skip
     yaml = _yaml()
-    if file.is_file():
-        written = yaml.load(file.read_text())
-        before = written['tiles']
-        _set(written, 'title', board.title)
-        _set(written, 'description', board.description, after='title')
-    else:
-        written = CommentedMap(title=board.title)
-        if board.description:
-            written['description'] = board.description
-        if board.filters:
-            written['filters'] = _flow(board.filters)
-        before = CommentedSeq()
+    written = (yaml.load(file.read_text()) if file.is_file() else None) or CommentedMap()
+    before, filters = written.get('tiles', CommentedSeq()), sketch.filters
+    if 'tiles' not in written and file.is_file():
+        filters = written.get('filters', OVERVIEW['filters'])
+    _set(written, 'title', sketch.title, first=True)
+    _set(written, 'description', sketch.description, after='title')
+    if 'tiles' not in written and filters:
+        written['filters'] = _flow(filters)
     tiles = CommentedSeq()
-    for at, placed in enumerate(board.tiles):
+    for at, placed in enumerate(sketch.tiles):
         kept = placed.was is not None and placed.was < len(before)
         tiles.append(_changed(before[placed.was], placed.tile) if kept else _new(placed.tile))
         if kept and placed.was in before.ca.items:
             tiles.ca.items[at] = before.ca.items[placed.was]
     written['tiles'] = tiles
-    return _dumped(file, yaml, written, Dashboard)
+    return _dumped(file, yaml, written, board(name))
 
 
 def scenario(project: Project, name: str, one: Scenario) -> None:
-    """Write ``scenarios/<name>.yaml``, a new file.
+    """Add a scenario to ``scenarios.yaml``, below those that are there.
 
     Raises:
-        ProjectError: A name that is no file name or is taken, or a scenario the project would refuse.
+        ProjectError: A name that is taken or that no page could ask for, or a scenario the project would refuse.
     """
-    file = _file(project, 'scenarios', name)
-    if file.exists():
-        raise ProjectError(f'scenarios/{name}.yaml exists already. Choose another name')
-    written = CommentedMap()
-    if one.description:
-        written['description'] = one.description
-    if one.levers:
-        written['levers'] = _flow(one.levers)
-    if one.patches:
-        written['patches'] = _flow(one.patches)
-    _put(file, _dumped(file, _yaml(), written, Scenario))
-    try:
-        Project(project.root).case(name)
-    except ProjectError:
-        file.unlink()
-        raise
+    if not re.fullmatch(r'\w[\w-]*', name):
+        raise ProjectError(f"'{name}' cannot be the name of a scenario. Use letters, digits, - and _")
+    if name in project.scenarios:
+        raise ProjectError(f"scenarios.yaml has a scenario '{name}' already. Choose another name")
+    file, yaml = project.root / 'scenarios.yaml', _yaml()
+    written = (yaml.load(file.read_text()) if file.is_file() else None) or CommentedMap()
+    if not written.get('scenarios'):
+        written['scenarios'] = CommentedMap(base=CommentedMap())
+    said = one.model_dump(exclude_defaults=True)
+    written['scenarios'][name] = CommentedMap((key, _flow(some)) for key, some in said.items())
+    text = _dumped(file, yaml, written, Plan)
+    tried = Project(project.root)
+    tried.plan = Plan.model_validate(YAML(typ='safe').load(text))
+    tried.case(name)
+    _put(file, text)
 
 
 def model(project: Project, typed: Text) -> None:
@@ -221,12 +217,12 @@ def _put(file: Path, text: str) -> None:
         part.write_text(text)
 
 
-def _set(node: CommentedMap, key: str, value: Any, after: str | None = None) -> None:
+def _set(node: CommentedMap, key: str, value: Any, after: str | None = None, *, first: bool = False) -> None:
     """*key* as *value*, left alone where it says so already, and gone where it says nothing."""
     if value in (None, '', {}):
         node.pop(key, None)
     elif key not in node:
-        node.insert(list(node).index(after) + 1 if after in node else len(node), key, value)
+        node.insert(0 if first else list(node).index(after) + 1 if after in node else len(node), key, value)
     elif _text(node[key]) != _text(value):
         node[key] = value
 

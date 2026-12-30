@@ -1,0 +1,25 @@
+# The values a scenario may set. A binding reads one as $name.
+levers:
+  demand_outlook: {default: reference, choices: [reference, high], description: "which outlook in data/demand_outlook.csv demand follows"}
+  solar_cost: {default: 1.0, description: "what solar costs to build, as a multiple of data/build_cost.csv"}
+  co2_policy: {default: none, choices: [none, tightening], description: "which policy in data/co2_cap.csv caps emissions; none leaves them free"}
+
+# One solve per investment period. Each inherits the fleet the last one left standing.
+sweep: {each: label, dim: year, carry: {existing: total}}
+
+# What is solved, in the order the page has it. A scenario that says nothing is the model as it stands.
+scenarios:
+  base:
+    description: the reference assumptions
+  carbon_cap:
+    description: a CO2 cap that tightens every period
+    levers: {co2_policy: tightening}
+  cheap_solar:
+    description: solar builds at 60% of the reference cost
+    levers: {solar_cost: 0.6}
+  high_demand:
+    description: demand grows about twice as fast
+    levers: {demand_outlook: high}
+  no_new_gas:
+    description: gas that stands today may run, and none is added
+    patches: [no_new_gas]

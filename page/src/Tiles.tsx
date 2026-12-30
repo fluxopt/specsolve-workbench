@@ -6,6 +6,7 @@ import 'react-grid-layout/css/styles.css'
 
 import { another, boardFile, useWritten, type Board, type Dashboard, type Placed, type Shown, type Tile } from './api'
 import { Drawing } from './Explore'
+import { inUnit } from './format'
 import { COLUMNS, GAP, laid, nudged, pixelsOf, ROW, ROWS, rowsFor, settled, spoken } from './grid'
 import { withLines } from './lines'
 import { Dialog, Menu, Problems, Segment, Snippet, useSize, Whole, Words } from './parts'
@@ -294,7 +295,7 @@ function Look({ tile, known, change }: { tile: Tile; /** The unit that the spec 
         </label>
       )}
       <label>
-        Unit <input value={tile.unit} placeholder={known || 'none'} onChange={(event) => change({ unit: event.target.value }, 'unit')} />
+        Unit <input value={tile.unit} placeholder={inUnit(known) || 'none'} onChange={(event) => change({ unit: event.target.value }, 'unit')} />
       </label>
     </div>
   )

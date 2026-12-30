@@ -4,6 +4,7 @@ import difflib
 from pathlib import Path
 
 import pytest
+from conftest import write
 
 from workbench import Project, ProjectError, saving
 from workbench.check import check
@@ -275,26 +276,39 @@ def test_what_is_refused_leaves_every_file_as_it_was(mine, asked: dict, message:
     assert {file: file.read_bytes() for file in mine.rglob('*') if file.is_file()} == before
 
 
-def test_a_scenario_is_saved_as_a_new_file(mine):
+def test_a_scenario_is_added_below_the_others(mine):
+    before = (mine / 'scenarios.yaml').read_text()
     one = Scenario(description='solar: cheap', levers={'solar_cost': 0.7}, patches=['no_new_gas'])
     saving.scenario(Project(mine), 'mine', one)
+    assert (mine / 'scenarios.yaml').read_text() == before + (
+        "  mine:\n    description: 'solar: cheap'\n    levers: {solar_cost: 0.7}\n    patches: [no_new_gas]\n"
+    ), 'and nothing else of the file changes, its comments included'
     assert Project(mine).scenarios['mine'] == one
+
+
+@pytest.mark.parametrize(
+    'text', [pytest.param(None, id='no file'), pytest.param('# Nothing yet.\n', id='a file that says nothing')]
+)
+def test_the_first_scenario_leaves_the_model_as_it_stands_beside_it(mine, text: str | None):
+    write(mine, {'scenarios.yaml': text, 'patches/more.yaml': 'constraints: {}'})
+    saving.scenario(Project(mine), 'mine', Scenario(patches=['more']))
+    assert list(Project(mine).scenarios) == ['base', 'mine'], 'base was there without a file, and still is'
 
 
 @pytest.mark.parametrize(
     ('name', 'one', 'message'),
     [
-        pytest.param('base', {}, 'exists already', id='taken'),
-        pytest.param('a/b', {}, 'cannot be the name of a file', id='a path'),
-        pytest.param('mine', {'levers': {'nope': 1}}, "no lever 'nope'", id='no such lever'),
+        pytest.param('base', {}, "has a scenario 'base' already", id='taken'),
+        pytest.param('a/b', {}, 'cannot be the name of a scenario', id='a path'),
+        pytest.param('mine', {'levers': {'nope': 1}}, "there is no lever 'nope'", id='no such lever'),
         pytest.param('mine', {'patches': ['nope']}, 'patches/nope.yaml does not exist', id='no such patch'),
     ],
 )
-def test_a_scenario_that_is_refused_leaves_no_file(mine, name: str, one: dict, message: str):
-    before = {file: file.read_bytes() for file in (mine / 'scenarios').iterdir()}
+def test_a_scenario_that_is_refused_leaves_the_file_as_it_was(mine, name: str, one: dict, message: str):
+    before = (mine / 'scenarios.yaml').read_bytes()
     with pytest.raises(ProjectError, match=message):
         saving.scenario(Project(mine), name, Scenario(**one))
-    assert {file: file.read_bytes() for file in (mine / 'scenarios').iterdir()} == before
+    assert (mine / 'scenarios.yaml').read_bytes() == before
 
 
 def rewrite(root: Path, text: str, digest: str | None = 'read') -> None:
@@ -341,4 +355,6 @@ def test_a_model_may_leave_the_rest_of_the_project_behind(mine):
     """A change of a name goes through every file that has it, and the model is the first."""
     before = (mine / 'model.yaml').read_text()
     rewrite(mine, before.replace('emissions', 'co2'))
-    assert any('emissions' in problem for problem in check(Project(mine))), 'the files that still have the old name'
+    assert any('emissions' in problem for problem in check(Project(mine), mine / 'runs')), (
+        'the files that still have the old name'
+    )

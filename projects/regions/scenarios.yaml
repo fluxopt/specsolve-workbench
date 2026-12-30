@@ -1,0 +1,16 @@
+# The values a scenario may set. A binding reads one as $name.
+levers:
+  gas_price: {default: 60.0, description: "what gas costs per MWh"}
+  storage: {default: 1.0, description: "battery power and size, as a multiple of data/region.csv"}
+  step: {default: 1, choices: [1, 2, 3, 6], description: "how many hours one snapshot stands for"}
+
+# What is solved, in the order the page has it. A scenario that says nothing is the model as it stands.
+scenarios:
+  base:
+    description: the year as it is
+  dear_gas:
+    description: gas at one and a half times its price
+    levers: {gas_price: 90.0}
+  more_storage:
+    description: batteries four times as large
+    levers: {storage: 4.0}

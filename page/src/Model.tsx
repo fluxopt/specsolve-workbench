@@ -11,19 +11,21 @@ const Editor = lazy(() => import('./Editor'))
 const AS = [['math', 'Maths'], ['yaml', 'YAML'], ['edit', 'Edit']] as const
 const FILE = 'model.yaml'
 
-/** The spec: as maths and as YAML for one scenario, and the file that every scenario starts from, to be changed. */
+/** The spec: as maths and as YAML for one case, and the file that every scenario starts from, to be changed. */
 export function Model() {
-  const { place, project, cases } = useWorkspace()
-  const names = Object.keys(project.scenarios)
-  const scenario = place.asked.get('scenario') || cases.find((name) => names.includes(name)) || names[0] || ''
-  const as = AS.find(([one]) => one === place.asked.get('as'))?.[0] ?? 'math'
+  const { place, project, cases, known } = useWorkspace()
+  const names = known.filter((one) => one.filed || one.run?.given).map((one) => one.name)
+  const scenario = place.asked.get('scenario') || cases.find((name) => names.includes(name)) || names[0]
+  const ways = Object.keys(project.scenarios).length > 0 ? AS : AS.filter(([one]) => one !== 'edit')
+  const as = ways.find(([one]) => one === place.asked.get('as'))?.[0] ?? 'math'
+  const solved = scenario && project.scenarios[scenario] ? 'The spec as this scenario solves it, with its patches laid over model.yaml.' : 'The spec that this archive was solved with.'
   return (
     <>
       <div className="head">
         <div>
           <h1>Model</h1>
           <p className="lede">
-            {as === 'edit' ? 'The file that every scenario starts from. The patches of a scenario are laid over it.' : 'The spec as this scenario solves it, with its patches laid over model.yaml.'}
+            {as === 'edit' ? 'The file that every scenario starts from. The patches of a scenario are laid over it.' : solved}
           </p>
         </div>
         <div className="act">
@@ -34,10 +36,10 @@ export function Model() {
               ))}
             </select>
           )}
-          <Segment of={AS} on={as} pick={(one) => go(link('model', '', said(place.asked, 'as', [one])))} name="Show the model as" />
+          <Segment of={ways} on={as} pick={(one) => go(link('model', '', said(place.asked, 'as', [one])))} name="Show the model as" />
         </div>
       </div>
-      {as === 'edit' ? <File /> : <Solved scenario={scenario} as={as} />}
+      {as === 'edit' ? <File /> : scenario && <Solved scenario={scenario} as={as} />}
     </>
   )
 }

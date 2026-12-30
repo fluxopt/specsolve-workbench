@@ -91,7 +91,7 @@ test('a view that is another query changes the charts of it, on each board that 
 
 test('each side is over the results of its time, and says so', async ({ page, request }) => {
   const write = await drafted(request, 'results')
-  write('scenarios/cheap_solar.yaml', (text) => text.replace('0.6', '0.2'))
+  write('scenarios.yaml', (text) => text.replace('solar_cost: 0.6', 'solar_cost: 0.2'))
   await review(page, 'results')
   await region(page, 'What it does').getByRole('button', { name: 'Solve cheap_solar' }).click()
   await expect(region(page, 'What it does')).toContainText('What moved', { timeout: 60_000 })

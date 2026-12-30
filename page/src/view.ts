@@ -12,7 +12,7 @@ import { finer, isPart, partsOf, stepsOf, within, type Step } from './steps'
 /** A tile that says nothing yet. */
 export const BLANK: Tile = {
   title: '', text: null, summary: null, view: null, show: null, mark: 'table', x: null, y: null, color: null, facet: null, to: null,
-  at: {}, range: {}, every: {}, over: {}, duration: null, against: null, lines: [], axis: null, order: null, unit: '', description: '', place: { left: null, width: null, height: null },
+  at: {}, range: {}, every: {}, over: {}, duration: null, lasts: null, against: null, lines: [], axis: null, order: null, unit: '', description: '', place: { left: null, width: null, height: null },
 } // prettier-ignore
 
 /**
@@ -71,16 +71,24 @@ const MOST = 20_000
 /** Bars get too thin to read above this many. */
 const BARS = 12
 
+/** The schema of an expression over the entries, which is an entry by its text, as `maths.sum(p, over=day)`. */
+const MATHS = 'maths.'
+/** Whether *show* names an entry, as `p` and `dual.balance` do, and is no expression over them. */
+const isName = (show: string) => /^\w+(\.\w+)*$/.test(show)
+
 export const kindOf = (entry: Entry) => entry.table.split('.')[0]!
-export const nameOf = (table: string) => table.split('.').at(-1)!
+export const nameOf = (table: string) => (table.startsWith(MATHS) || isName(table) ? table.slice(table.indexOf('.') + 1) : table)
 
 /** The entry that *show* names, looked up as a query looks up a name without its schema. */
 export const named = (entries: Entry[], show: string) =>
   [show, `primal.${show}`, `expression.${show}`, `source.${show}`].map((table) => entries.find((one) => one.table === table)).find(Boolean)
 
+/** The expression that *show* is, or `null` where it is a name. */
+export const expressionIn = (show: string | null) => (show === null || isName(show) ? null : show.startsWith(MATHS) ? show.slice(MATHS.length) : show)
+
 /** *dims* with the terms of *entry* as one more, if it is an equation taken apart. */
 export const withTerms = (dims: Record<string, Dimension>, entry: Entry | undefined): Record<string, Dimension> =>
-  entry?.terms ? { ...dims, [TERM]: { name: TERM, kind: 'text', swept: false, description: 'What the equation adds up', labels: Object.keys(entry.terms), stands: null, placed: false } } : dims
+  entry?.terms ? { ...dims, [TERM]: { name: TERM, kind: 'text', swept: false, description: 'What the equation adds up', labels: Object.keys(entry.terms), counted: null, placed: false } } : dims
 
 /** Whether one number can stand for all labels of *dim*. The terms of an equation come to nothing together, and scenarios are alternatives. */
 export const isJoined = ({ entry }: Scope, dim: string) => dim !== SCENARIO && !(entry.terms && dim === TERM)
@@ -95,7 +103,7 @@ export function labels({ dims, cases, keep, range }: Scope, dim: string): string
 const isOrdered = ({ dims }: Scope, dim: string | null) => dim !== null && dim in dims && dims[dim]!.kind !== 'text'
 
 /** Whether a label of *dim* lasts, as an hour does, or a day that stands for many: what is sorted into a duration curve. */
-const lasts = (scope: Scope, dim: string | null) => dim !== null && !scope.dims[dim]?.swept && (isOrdered(scope, dim) || Boolean(scope.dims[dim]?.stands))
+const lasts = (scope: Scope, dim: string | null) => dim !== null && !scope.dims[dim]?.swept && (isOrdered(scope, dim) || Boolean(scope.dims[dim]?.counted))
 
 /** The dimensions that run across: one, or all that a duration curve sorts. */
 export const across = (view: View) => [...(view.x === null ? [] : [view.x]), ...view.sorted]
@@ -294,7 +302,10 @@ function landed(view: View, next: View, scope: Scope, left: Left, just: string |
 }
 
 /** Whether *dim* names things that stand beside each other, so that a total or a mean of them all is a fair first look. */
-const isMany = (scope: Scope, dim: string) => !isOrdered(scope, dim) && !scope.dims[dim]?.swept && !scope.dims[dim]?.stands
+const isMany = (scope: Scope, dim: string) => !isOrdered(scope, dim) && !scope.dims[dim]?.swept && !scope.dims[dim]?.counted
+
+/** Whether *entry* is a price, or a ratio of others such as a price by the hour, so that nothing of it is a part of a whole. */
+const isLevel = (entry: Entry) => kindOf(entry) === 'dual' || (kindOf(entry) === 'maths' && entry.dims.every((dim) => entry.usual[dim]?.how !== 'sum'))
 
 /**
  * *show* as it is drawn before anyone has said how: along its longest scale, a technology in colour, a panel a case.
@@ -313,7 +324,7 @@ export function arranged(scope: Scope): View {
   let cases = x === null ? false : compared
   const scenario = () => (cases ? ((cases = false), SCENARIO) : null)
   const colour = () => take(scope.entry.terms ? TERM : text().filter((dim) => size(dim) <= COLOURS).at(-1))
-  const color = kindOf(scope.entry) === 'dual' ? (scenario() ?? colour()) : (colour() ?? scenario())
+  const color = isLevel(scope.entry) ? (scenario() ?? colour()) : (colour() ?? scenario())
   const facet = scenario() ?? take(text().filter((dim) => size(dim) > 1 && size(dim) <= PANELS).at(-1))
   const over = Object.fromEntries([...free].flatMap((dim) => (isMany(scope, dim) && scope.entry.usual[dim] ? [[dim, scope.entry.usual[dim].how]] : [])))
   return settled({ show: scope.entry.table, mark: null, x: x ?? SCENARIO, color, facet, sorted: [], at: {}, over, every: {}, against: null }, scope)
@@ -507,8 +518,9 @@ export function tileOf(view: View, scope: Scope, title = nameOf(view.show)): Til
   const mark = view.mark === 'bar' && view.color !== null && !stacks(view, scope) ? 'grouped' : view.mark === 'flows' ? 'map' : (view.mark as Exclude<Drawn, 'duration' | 'days' | 'flows'>)
   const [cells, days, runs] = [view.mark === 'cells', view.mark === 'days', isRunning(view.mark!)]
   const sorted = view.mark === 'duration'
+  const counted = across(view).flatMap((dim) => scope.dims[dim]?.counted ?? [])
   return {
-    ...BLANK, title, show: ['dual', 'terms'].includes(kindOf(scope.entry)) ? view.show : nameOf(view.show), mark: sorted ? 'line' : days ? 'cells' : mark, duration: sorted ? across(view) : null, x: sorted ? null : x, y: cells ? color : days ? `${view.x}.hour` : null, color: cells || runs ? null : color,
+    ...BLANK, title, show: ['dual', 'terms'].includes(kindOf(scope.entry)) ? view.show : nameOf(view.show), mark: sorted ? 'line' : days ? 'cells' : mark, duration: sorted ? across(view) : null, lasts: sorted ? counted.join(' * ') || null : null, x: sorted ? null : x, y: cells ? color : days ? `${view.x}.hour` : null, color: cells || runs ? null : color,
     facet, to: runs ? color : null, at, range, every, over: view.over, against: view.against,
   } // prettier-ignore
 }

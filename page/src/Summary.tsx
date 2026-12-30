@@ -3,7 +3,7 @@ import type { ReactNode } from 'react'
 
 import { useDifferences, type Move } from './api'
 import { FigureTable } from './Explore'
-import { change, label, short } from './format'
+import { change, inUnit, label, short } from './format'
 import { Problems } from './parts'
 import { link } from './place'
 import { asked, nameOf, viewOf } from './view'
@@ -20,7 +20,7 @@ export function KeyFigures() {
   if (!figures || rows.length === 0)
     return (
       <p className="note">
-        Write a view with a row per scenario, and name it as <code>figures</code> in <code>project.yaml</code>.
+        Write a view with a row per scenario, and name it as <code>figures</code> in <code>dashboards/overview.yaml</code>.
       </p>
     )
   return (
@@ -72,8 +72,8 @@ function Different({ name, first, moves }: { name: string; first: string; moves:
         <p>Every number is as in {first}.</p>
       ) : (
         <>
-          <Moves title="Quantities" moves={large.quantities} name={(move) => <a href={open(move)}>{nameOf(move.tile.show!)}</a>} />
-          <Moves title="Prices" moves={large.prices} name={(move) => <a href={open(move)}>{nameOf(move.tile.show!)}</a>} />
+          <Moves title="Quantities" moves={large.quantities} name={(move) => <a href={open(move)}>{nameOf(move.tile.title)}</a>} />
+          <Moves title="Prices" moves={large.prices} name={(move) => <a href={open(move)}>{nameOf(move.tile.title)}</a>} />
           <a className="plain" href={link('review', '', { since: 'cases', one: first, other: name })}>
             All that differs
           </a>
@@ -130,13 +130,13 @@ export function Moves({ title, moves, name, picked }: Moving) {
         <caption>{title}</caption>
         <tbody>
           {moves.map((move) => (
-            <tr key={move.tile.show} aria-selected={picked && move === picked}>
+            <tr key={move.tile.title} aria-selected={picked && move === picked}>
               <th scope="row">
                 {name(move)} {Object.values(move.at).map((one) => label(one)).join(', ')}
-                <small>{entries.find((one) => one.table === move.tile.show)?.description}</small>
+                <small>{entries.find((one) => one.table === move.tile.title)?.description}</small>
               </th>
               <td>
-                {told(move.before)} → <b>{told(move.after)}</b> <small>{move.unit}</small>
+                {told(move.before)} → <b>{told(move.after)}</b> <small>{inUnit(move.unit)}</small>
                 {move.how && (
                   <small className="how" title={move.said}>
                     {move.how}

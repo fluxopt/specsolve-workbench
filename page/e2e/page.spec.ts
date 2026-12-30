@@ -282,11 +282,11 @@ test('levers are tried, compared, and kept as a scenario', async ({ page }) => {
   await expect(region(page, 'What comes of it').getByRole('region', { name: 'Quantities' })).toBeVisible()
   await page.getByRole('button', { name: 'About base solar_cost=0.75' }).click()
   await dialog.getByLabel('Name of the scenario').fill('sunny')
-  await dialog.getByRole('button', { name: 'Save scenarios/sunny.yaml' }).click()
+  await dialog.getByRole('button', { name: 'Add to scenarios.yaml' }).click()
   await expect(dialog).toHaveCount(0)
   await expect(tick(page, 'sunny'), 'the run is there already').toBeEnabled({ timeout: 30_000 })
   await page.getByRole('button', { name: 'Not committed' }).click()
-  await expect(region(page, 'What it writes')).toContainText('+levers: {solar_cost: 0.75}')
+  await expect(region(page, 'What it writes')).toContainText('+    levers: {solar_cost: 0.75}')
 })
 
 test('an infeasible case says which constraints exclude a solution', async ({ page }) => {
@@ -387,8 +387,8 @@ test('a board is cut by its filters, with the numbers behind each chart', async 
 
 test('a changed scenario is solved, and is beside what it was', async ({ page }) => {
   await page.goto('/#/review?of=cheap_solar')
-  await expect(region(page, 'What it writes')).toContainText('-levers: {solar_cost: 0.6}')
-  await expect(region(page, 'What it writes')).toContainText('+levers: {solar_cost: 0.5}')
+  await expect(region(page, 'What it writes')).toContainText('-    levers: {solar_cost: 0.6}')
+  await expect(region(page, 'What it writes')).toContainText('+    levers: {solar_cost: 0.5}')
   await page.getByRole('button', { name: 'Solve cheap_solar' }).last().click()
   const effect = region(page, 'What it does')
   await expect(effect.getByRole('region', { name: 'Key figures' }).getByRole('rowheader')).toHaveText(['before', 'now'], { timeout: 30_000 })

@@ -257,17 +257,19 @@ def _project(app: FastAPI, name: str, root: Path, folder: Path, queue: Queue, dr
         found = Project(root)
         return {
             'name': name,
-            'levers': {name: lever.model_dump() for name, lever in found.settings.levers.items()},
-            'scenarios': {name: scenario.model_dump() for name, scenario in found.scenarios.items()},
+            'levers': {name: lever.model_dump() for name, lever in found.plan.levers.items()},
+            'scenarios': {name: found.scenarios[name].model_dump() for name in found.ordered(found.scenarios)},
             'views': list(found.views),
             'dashboards': {name: one.title for name, one in found.dashboards.items()},
-            'colors': found.settings.colors,
+            'colors': found.overview.colors,
+            'reference': found.overview.reference,
         }
 
     @app.get('/api/check')
     def checked() -> list[dict[str, Any]]:
         found = Project(root)
-        problems = checks.recall(root, DRAWING, None, lambda: check(found))
+        archives = None if found.scenarios else runs.state(folder)
+        problems = checks.recall(root, DRAWING, archives, lambda: check(found, folder))
         return [{'problem': problem, 'scenarios': some} for problem, some in problems.items()]
 
     @app.get('/api/status')
@@ -276,8 +278,9 @@ def _project(app: FastAPI, name: str, root: Path, folder: Path, queue: Queue, dr
 
     @app.get('/api/runs')
     def every_run() -> list[dict[str, Any]]:
+        told = ('run', 'status', 'answered', 'conflict', 'asked')
         return [
-            {'run': one.run, 'status': one.status, 'conflict': one.conflict, 'asked': asdict(one)['asked']}
+            {name: value for name, value in asdict(one).items() if name in told} | {'given': one.given}
             for one in reversed(runs.every(folder))
         ]
 
@@ -322,7 +325,7 @@ def _project(app: FastAPI, name: str, root: Path, folder: Path, queue: Queue, dr
     def save_scenario(name: str, scenario: Scenario) -> None:
         with saving.SAVING:
             saving.scenario(Project(root), name, scenario)
-            saved(f'scenarios/{name}.yaml')
+            saved('scenarios.yaml')
 
     @app.post('/api/tile')
     def tile(asked: Draw) -> dict[str, Any]:
@@ -336,12 +339,17 @@ def _project(app: FastAPI, name: str, root: Path, folder: Path, queue: Queue, dr
     def model_entries() -> dict[str, Any]:
         return remembered('entries', lambda: entries.read(Project(root), folder))
 
+    @app.get('/api/expression')
+    def expression(text: str) -> Any:
+        """What an expression over the entries is as an entry itself."""
+        return remembered(('expression', text), lambda: entries.expression(Project(root), folder, text))
+
     @app.get('/api/figures')
     def figures() -> dict[str, Any] | None:
         def work() -> dict[str, Any] | None:
             found = Project(root)
             rows = effects.figures(Warehouse(found, folder))
-            view = found.settings.figures
+            view = found.overview.figures
             note = sql.note(found.views[view]) if view else 'The objective of each scenario.'
             return None if rows is None else table(rows) | {'note': note}
 
@@ -411,7 +419,10 @@ def _project(app: FastAPI, name: str, root: Path, folder: Path, queue: Queue, dr
 
     @app.get('/api/model/{scenario}')
     def model(scenario: str) -> dict[str, Any]:
-        spec = Project(root).case(scenario).spec
+        """The model of a scenario as the files have it, or that of a run which is no scenario."""
+        project = Project(root)
+        there = scenario in project.scenarios
+        spec = project.case(scenario).spec if there else runs.Model.of(folder / runs.find(folder, scenario).run).spec
         return {'markdown': mathspec.to_markdown(spec), 'yaml': spec.to_yaml(canonical=True)}
 
 

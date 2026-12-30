@@ -40,7 +40,10 @@ def main(argv: list[str] | None = None) -> None:
     args = _parser().parse_args(argv)
     try:
         project = Project(args.project)
-        found = args.command(project, (args.runs or project.root / 'runs').resolve(), args)
+        folder = (args.runs or project.root / 'runs').resolve()
+        if args.command is not _guide and not ((project.root / 'model.yaml').is_file() or folder.is_dir()):
+            raise ProjectError(f'{project.root} has no model.yaml to solve, and {folder} is no folder of runs')
+        found = args.command(project, folder, args)
     except (ProjectError, SpecsolveError) as error:
         sys.exit(str(error))
     if args.json:
@@ -102,24 +105,27 @@ def _parser() -> argparse.ArgumentParser:
     return parser
 
 
-def _check(project: Project, _: Path, args: argparse.Namespace) -> dict[str, Any]:
-    problems = check(project)
+def _check(project: Project, folder: Path, args: argparse.Namespace) -> dict[str, Any]:
+    problems = check(project, folder)
     if not args.json:
         for problem, scenarios in problems.items():
             some = f' (in {", ".join(scenarios)})' if scenarios else ''
             print(f'{problem}{some}', file=sys.stderr)
         if not problems:
-            print(
-                f'{len(project.scenarios)} scenarios, {len(project.views)} views and {len(project.dashboards)} dashboards hold to the spec'
-            )
+            views, dashboards = len(project.views), len(project.dashboards)
+            cases = f'{len(project.scenarios)} scenarios, ' if project.scenarios else ''
+            print(f'{cases}{views} views and {dashboards} dashboards hold to the spec')
     return {'ok': not problems, 'problems': [{'problem': p, 'scenarios': s} for p, s in problems.items()]}
 
 
 def _status(project: Project, folder: Path, args: argparse.Namespace) -> list[dict[str, Any]]:
     found = runs.status(project, folder)
     if not args.json:
+        wide = {name: max((len(one[name] or '') for one in found), default=0) for name in ('scenario', 'run', 'status')}
         for one in found:
-            print(f'{one["scenario"]:<20} {one["run"] or "-":<12}  {one["status"] or "-":<10}  {one["state"]}')
+            print('  '.join([*((one[name] or '-').ljust(wide[name]) for name in wide), one['state']]))
+            for problem in one.get('problems', []):
+                print(f'    {problem}')
     return found
 
 
@@ -189,6 +195,8 @@ def _guide(project: Project, _: Path, args: argparse.Namespace) -> str:
 
 
 def _run(project: Project, folder: Path, args: argparse.Namespace) -> list[dict[str, Any]]:
+    if not project.scenarios:
+        raise ProjectError(f'{project.root} has no model.yaml to solve')
     done = []
     for scenario in args.scenarios or project.scenarios:
         run, solved = runs.run(project, scenario, _changes(args), runs=folder)

@@ -8,7 +8,7 @@ import { huesOf, Named, painted } from './chart'
 import { label, short } from './format'
 import { Mark } from './parts'
 import { kindOf, nameOf, type Drawn } from './view'
-import { figuresIn, useWorkspace, type Case } from './workspace'
+import { figuresIn, isAnswered, useWorkspace, type Case } from './workspace'
 
 const KINDS = { source: 'Inputs', primal: 'Decisions', expression: 'Results', terms: 'Balances', dual: 'What each constraint costs' }
 /** A dimension with more labels than this is a scale, and is cut on the chart. */
@@ -33,11 +33,13 @@ export function Tree({ find, done }: { find: string; done: () => void }) {
 }
 
 function Cases({ cases, all }: { cases: Case[]; all: boolean }) {
-  const { cases: ticked, setCases, known } = useWorkspace()
-  const answered = known.filter((one) => one.run?.status === 'optimal').map((one) => one.name)
+  const { cases: ticked, setCases, known, project } = useWorkspace()
+  const answered = known.filter(isAnswered).map((one) => one.name)
   const [trying, setTrying] = useState(false)
+  const isGiven = (one: Case) => !one.filed && (one.run?.given ?? one.status?.state === 'refused')
   const filed = cases.filter((one) => one.filed)
-  const tried = cases.filter((one) => !one.filed)
+  const given = cases.filter(isGiven)
+  const tried = cases.filter((one) => !one.filed && !isGiven(one))
   if (cases.length === 0 && !all) return null
   return (
     <section aria-label="Cases">
@@ -46,10 +48,14 @@ function Cases({ cases, all }: { cases: Case[]; all: boolean }) {
         <span>
           {ticked.length > 1 && <button aria-label="Tick one case" onClick={() => setCases(ticked.slice(0, 1))}>One</button>}
           {ticked.length < answered.length && <button aria-label="Tick every case" onClick={() => setCases(answered)}>All</button>}
-          <button onClick={() => setTrying(true)}>Try levers</button>
+          {Object.keys(project.scenarios).length > 0 && <button onClick={() => setTrying(true)}>Try levers</button>}
         </span>
       </h2>
       {filed.map((one) => (
+        <CaseRow key={one.name} of={one} />
+      ))}
+      {filed.length > 0 && given.length > 0 && <h2>Archives</h2>}
+      {given.map((one) => (
         <CaseRow key={one.name} of={one} />
       ))}
       {tried.length > 0 && <h2>Tried</h2>}
@@ -68,7 +74,7 @@ function CaseRow({ of }: { of: Case }) {
   const [first] = figuresIn(figures)
   const figure = first === undefined ? null : of.figures?.[first]
   const ticked = cases.includes(of.name)
-  const answered = of.run?.status === 'optimal'
+  const answered = isAnswered(of)
   const known = [...cases.filter((name) => name !== of.name), ...(ticked ? [] : [of.name])]
   return (
     <div className="row">

@@ -13,7 +13,7 @@ import pytest
 from conftest import git
 from fastapi.testclient import TestClient
 
-from workbench import run
+from workbench import Project, run
 from workbench.cli import main
 from workbench.serve import create_app
 
@@ -24,7 +24,8 @@ told = sys.stdin.read()
 print('I read', len(told.splitlines()), 'lines', flush=True)
 pathlib.Path('told.txt').write_text(told)
 if told.startswith('Add'):
-    pathlib.Path('scenarios/added.yaml').write_text('levers: {demand: 0.7}')
+    with open('scenarios.yaml', 'a') as file:
+        file.write('  added: {levers: {demand: 0.7}}\\n')
 if told.startswith('Leave'):
     subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(60)'])
 if told.startswith('Fail'):
@@ -90,7 +91,7 @@ def test_a_draft_has_the_name_of_its_project(server, home, tmp_path: Path):
     git(
         whole,
         'mv',
-        *(f'dispatch/{one}' for one in ('project.yaml', 'model.yaml', 'data', 'bindings', 'scenarios')),
+        *(f'dispatch/{one}' for one in ('model.yaml', 'data', 'bindings', 'scenarios.yaml')),
         '.',
     )
     git(whole, '-c', 'user.name=a', '-c', 'user.email=a@b', 'commit', '-qm', 'the project alone')
@@ -124,8 +125,8 @@ def test_a_save_that_git_refuses_is_a_save_all_the_same(server, home):
     hook.write_text('#!/bin/sh\necho "the hook says no" >&2\nexit 1\n')
     hook.chmod(0o755)
     assert client.put('/drafts/one/api/scenarios/new', json={'levers': {'demand': 0.5}}).status_code == 204
-    assert (root / 'scenarios' / 'new.yaml').is_file()
-    assert client.get('/api/drafts/one').json()['files'] == ['scenarios/new.yaml'], 'the page says that it is open'
+    assert 'new' in Project(root).scenarios
+    assert client.get('/api/drafts/one').json()['files'] == ['scenarios.yaml'], 'the page says that it is open'
     refused = client.post('/api/drafts/one/commit', json={'text': 'mine'})
     assert (refused.status_code, refused.json()) == (422, {'problems': ['git says: the hook says no']})
     hook.unlink()

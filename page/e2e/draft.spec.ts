@@ -1,5 +1,5 @@
 /** A change beside the project: a draft from its start to its end, and an agent that works in one. `agent.py` stands in for the agent, and `gh` for GitHub. */
-import { writeFileSync } from 'node:fs'
+import { appendFileSync } from 'node:fs'
 
 import { expect, test, type Page } from '@playwright/test'
 
@@ -74,7 +74,7 @@ test('what an agent does is followed, solved and ends in the change', async ({ p
   await start(page, 'dear', 'Add a scenario where solar is dear')
   await expect(agent(page).getByRole('status')).toContainText('Done after')
   await expect(agent(page).locator('strong'), 'what it says is Markdown').toHaveText('dear_solar')
-  await expect(page.getByRole('region', { name: 'What it writes' })).toContainText('+levers: {solar_cost: 1.5}')
+  await expect(page.getByRole('region', { name: 'What it writes' })).toContainText('+    levers: {solar_cost: 1.5}')
   await expect(page.getByRole('button', { name: 'Compare dear_solar' }), 'the list has the new case').toBeVisible()
   await panel(page).getByRole('button', { name: 'Propose…' }).click()
   await expect(dialog(page)).toContainText('dear_solar has no answer yet')
@@ -102,7 +102,7 @@ for (const [name, of, says, isLate] of [
       isAnswered = true
     }, { times: 1 }) // prettier-ignore
     await start(page, name, 'Add a scenario where solar is dear')
-    await expect(page.getByRole('region', { name: 'What it writes' })).toContainText('+levers: {solar_cost: 1.5}')
+    await expect(page.getByRole('region', { name: 'What it writes' })).toContainText('+    levers: {solar_cost: 1.5}')
     await expect.poll(() => isAnswered).toBe(true)
     await page.waitForTimeout(200)
     await expect(page.getByRole('button', { name: 'Compare dear_solar' })).toBeVisible()
@@ -159,15 +159,16 @@ test('an agent is stopped, or fails, and is asked again', async ({ page }) => {
 test('a file that is changed by hand is committed, and a draft that is discarded says what goes', async ({ page, request }) => {
   await start(page, 'by-hand')
   const { path } = await (await request.get('/api/drafts/by-hand')).json()
-  writeFileSync(`${path}/scenarios/mine.yaml`, 'levers: {solar_cost: 0.9}\n')
+  appendFileSync(`${path}/scenarios.yaml`, '  mine: {levers: {solar_cost: 0.9}}\n')
   await page.reload()
-  await expect(panel(page)).toContainText('scenarios/mine.yaml is changed and not committed')
+  await expect(panel(page)).toContainText('scenarios.yaml is changed and not committed')
   await expect(page.getByRole('group', { name: 'What to review' }).getByRole('button')).toHaveText(['This draft', 'Not committed', 'Two cases'])
   await panel(page).getByRole('button', { name: 'Commit' }).click()
   await expect(panel(page)).toContainText('1 commit')
   await expect(panel(page)).not.toContainText('not committed')
   await panel(page).getByRole('button', { name: 'Discard…' }).click()
   await expect(dialog(page)).toContainText('Nothing else has its 1 commit.')
+  page.removeAllListeners('console')
   await dialog(page).getByRole('button', { name: 'Discard it all the same' }).click()
   await expect(page).toHaveURL(/8768\/#\/boards/)
   await switcher(page).click()
@@ -189,7 +190,7 @@ test('a draft that cannot start says why', async ({ page, request }) => {
 test('what the server refuses is said where it was asked for', async ({ page, request }) => {
   await start(page, 'refused')
   const { path } = await (await request.get('/api/drafts/refused')).json()
-  writeFileSync(`${path}/scenarios/mine.yaml`, 'levers: {no_such_lever: 1}\n')
+  appendFileSync(`${path}/scenarios.yaml`, '  mine: {levers: {no_such_lever: 1}}\n')
   page.removeAllListeners('console')
   await page.route('**/api/drafts/refused/agent', (route) => route.fulfill({ status: 422, json: { problems: ['The agent does not start'] } }))
   await page.reload()

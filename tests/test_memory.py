@@ -5,6 +5,7 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 import pytest
+from conftest import ask
 
 from workbench import runs
 from workbench.memory import Memory
@@ -26,17 +27,17 @@ def test_a_scenario_is_asked_again_only_once_a_file_of_its_question_changes(path
     assert {name: runs.named(pathway({}), name) for name in every} == before
     pathway({'views/headline.sql': 'select 1'})
     assert ({name: runs.named(pathway({}), name) for name in every}, asked) == (before, every), 'a view asks nothing'
-    changed = pathway({'scenarios/cheap_solar.yaml': 'levers: {solar_cost: 0.5}'})
+    changed = ask(project.root, cheap_solar={'levers': {'solar_cost': 0.5}}, new={})
     after = {name: runs.named(changed, name) for name in every}
     assert [name for name in every if after[name] != before[name]] == ['cheap_solar']
-    assert asked == [*every, 'cheap_solar'], 'a scenario file is its own scenario alone'
+    assert asked == [*every, 'cheap_solar'], 'what one scenario says is its own alone'
     data = (changed.root / 'data' / 'typical_day.csv').read_text()
     other = pathway({'data/typical_day.csv': data.replace('winter,120.0', 'winter,121.0')})
     assert runs.named(other, 'base') != before['base'], 'data of the same length is other data'
 
 
 def test_what_cannot_be_asked_says_so_every_time(pathway):
-    project = pathway({'scenarios/base.yaml': 'patches: [nope]'})
+    project = ask(pathway({}).root, base={'patches': ['nope']})
     for _ in range(2):
         with pytest.raises(runs.ProjectError, match='patches/nope'):
             runs.named(project, 'base')

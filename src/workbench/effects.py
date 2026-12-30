@@ -10,7 +10,7 @@ from typing import Any, Literal
 
 import polars as pl
 
-from workbench import aggregate, nature
+from workbench import aggregate, maths, nature
 from workbench.project import Project, Tile
 from workbench.runs import find
 from workbench.warehouse import SECONDS, Warehouse
@@ -26,13 +26,14 @@ class Move:
     """How far one entry is from what it is in the first case, whole or at the label that its change is in.
 
     Attributes:
-        tile: The entry as a chart by scenario and, where it is at a label, by the dimension of that.
+        tile: The entry as a chart by scenario and, where it is at a label, by the dimension of that. Its title is the
+            table of the entry, and what it shows may be an expression over it.
         at: The label by its dimension, or nothing where the entry is whole.
         before: What it comes to in the first case, or ``None`` where that has none.
         after: The same in the other.
         how: How its labels were put together, in a word or two.
         said: The same in a sentence, as under a chart.
-        unit: What both are in, or ``''`` where project.yaml does not say.
+        unit: What both are in, or ``''`` where units.yaml does not say.
         share: How far apart they are, of the most that any entry comes to in the same unit.
     """
 
@@ -85,7 +86,7 @@ def read(project: Project, runs: Path, one: str, other: str) -> dict[str, Any]:
 
 def answered(warehouse: Warehouse, some: Sequence[str] | None = None) -> list[str]:
     """The cases that have an answer, of *some* or of all, in the project's own order."""
-    found = warehouse.query("select scenario from scenarios where status = 'optimal' order by all")['scenario']
+    found = warehouse.query('select scenario from scenarios where answered order by all')['scenario']
     known = [*warehouse.order, *(name for name in found if name not in warehouse.order)]
     return [name for name in known if name in set(found) and (some is None or name in some)]
 
@@ -93,15 +94,15 @@ def answered(warehouse: Warehouse, some: Sequence[str] | None = None) -> list[st
 def figures(warehouse: Warehouse) -> pl.DataFrame | None:
     """A row per case with what the project judges it by.
 
-    That is the view ``figures`` in project.yaml names or, without one, the
+    That is the view ``figures`` in the overview names or, without one, the
     objective. A sweep has an objective per slice and nothing that says what
     they come to together, so it has ``None``.
     """
-    if name := warehouse.project.settings.figures:
+    if name := warehouse.project.overview.figures:
         return warehouse.query(name, seconds=SECONDS)
     if warehouse.slices:
         return None
-    return warehouse.query("select scenario, objective from scenarios join solves using (run) where status = 'optimal'")
+    return warehouse.query('select scenario, objective from scenarios join solves using (run) where answered')
 
 
 def moved(warehouse: Warehouse, cases: Sequence[str], of: Literal['quantities', 'prices']) -> dict[str, list[Move]]:
@@ -111,8 +112,9 @@ def moved(warehouse: Warehouse, cases: Sequence[str], of: Literal['quantities', 
     up, and a price is averaged. Slices of a sweep are averaged, as nothing
     says how many years each stands for. Where one label of a dimension of
     names has nine tenths of the change or more, or where changes cancel out,
-    the entry is shown at that label, and whole otherwise. A dimension whose
-    labels have weights in project.yaml is never shown at one of them.
+    the entry is shown at that label, and whole otherwise. Labels that the
+    model counts by a parameter, such as typical days, are put together by it,
+    and the entry is never shown at one of them.
 
     Args:
         warehouse: The runs.
@@ -138,7 +140,7 @@ def moved(warehouse: Warehouse, cases: Sequence[str], of: Literal['quantities', 
             if telling := _telling([move for one in drawings if (move := one.move(first, case))]):
                 found[case].append(telling)
     ranked = {
-        case: [replace(one, share=one.share / most[case, one.unit or one.tile.show]) for one in moves]
+        case: [replace(one, share=one.share / most[case, one.unit or one.tile.title]) for one in moves]
         for case, moves in found.items()
     }
     return {case: sorted(moves, key=lambda one: -one.share) for case, moves in ranked.items()}
@@ -199,20 +201,21 @@ class _Drawing:
 
 
 def _drawings(warehouse: Warehouse, table: str, says: nature.Nature, cases: Sequence[str]) -> Iterator[_Drawing]:
-    """*table* whole, and by each of its dimensions of names, put together as *says* has it.
-
-    A label of a dimension with weights moves the whole by its weight as well
-    as by its number, so such a dimension is only ever put together.
-    """
-    settings = warehouse.project.settings
-    handed = nature.handed(settings.sweep)
+    """*table* whole, and by each of its dimensions of names, put together as *says* has it."""
+    sweep = next((one for case in cases if (one := warehouse.sweep(warehouse.cases[case].run))), None)
+    handed, keys = nature.handed(sweep), {*warehouse.slices.values()}
     schema = {dim: dtype for dim, dtype in warehouse.columns(table).items() if dim not in ('run', 'value')}
     usual = {dim: says.usual(table, dim, handed) for dim in schema}
-    hows = {dim: 'mean' if dim == warehouse.slices else one.how for dim, one in usual.items() if one}
-    names = [dim for dim, dtype in schema.items() if not (dtype.is_numeric() or dtype.is_temporal())]
-    for dim in [None, *(dim for dim in names if dim not in settings.weights)]:
+    hows = {dim: 'mean' if dim in keys else one.how for dim, one in usual.items() if one}
+    counted = {dim: by for dim, by in says.counted.items() if dim in hows and by not in says.uses.get(table, ())}
+    sums, means = ({dim: by for dim, by in counted.items() if hows[dim] == how} for how in ('sum', 'mean'))
+    show = maths.counting(table, sums, means) if counted else table
+    show = maths.summed(show, sums) if sums else show
+    hows = {dim: how for dim, how in hows.items() if dim not in counted}
+    names = [dim for dim in hows if not (schema[dim].is_numeric() or schema[dim].is_temporal())]
+    for dim in [None, *names]:
         over = {one: how for one, how in hows.items() if one != dim}
-        tile = Tile(title=table, show=table, mark='bar', x=dim or 'scenario', color=dim and 'scenario', over=over)
+        tile = Tile(title=table, show=show, mark='bar', x=dim or 'scenario', color=dim and 'scenario', over=over)
         drawn = aggregate.draw(warehouse, tile, {'scenario': cases}, None)
         yield _Drawing(tile, dim, hows.get(dim) == 'mean', drawn)
 

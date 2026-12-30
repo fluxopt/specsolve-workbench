@@ -5,7 +5,7 @@ import { useSaveScenario, useSolve, type Lever, type Value } from './api'
 import { short, took, when } from './format'
 import { Badge, Dialog, Problems } from './parts'
 import { link } from './place'
-import { figuresIn, useWorkspace, type Case } from './workspace'
+import { figuresIn, isAnswered, useWorkspace, type Case } from './workspace'
 
 export function CaseDialog({ of, close }: { of: Case; close: () => void }) {
   const { project, known, figures } = useWorkspace()
@@ -13,8 +13,9 @@ export function CaseDialog({ of, close }: { of: Case; close: () => void }) {
   const [trying, setTrying] = useState(false)
   const file = project.scenarios[of.name]
   const levers = file?.levers ?? movedBy(project.levers, of.run?.asked[of.name]?.levers ?? {})
-  const against = known.find((one) => one.filed && one.name !== of.name && one.run?.status === 'optimal')
+  const against = known.find((one) => one.name !== of.name && isAnswered(one))
   const asked = of.run?.asked[of.name]
+  const isTried = !file && of.run !== null && !of.run.given
   if (trying) return <TryDialog from={of.name} close={close} />
   return (
     <Dialog title={of.name} close={close}>
@@ -24,15 +25,19 @@ export function CaseDialog({ of, close }: { of: Case; close: () => void }) {
       {of.job?.error && <Problems error={of.job.error} />}
       {of.status?.problems && <Problems error={of.status.problems.join('\n')} />}
       <dl className="facts">
-        <dt>Levers</dt>
-        <dd>
-          {Object.keys(levers).length === 0 && 'all at their defaults'}
-          {Object.entries(levers).map(([name, value]) => (
-            <code key={name}>
-              {name}: {String(value)}
-            </code>
-          ))}
-        </dd>
+        {(file || isTried) && (
+          <>
+            <dt>Levers</dt>
+            <dd>
+              {Object.keys(levers).length === 0 && 'all at their defaults'}
+              {Object.entries(levers).map(([name, value]) => (
+                <code key={name}>
+                  {name}: {String(value)}
+                </code>
+              ))}
+            </dd>
+          </>
+        )}
         {file && file.patches.length > 0 && (
           <>
             <dt>Patches</dt>
@@ -54,7 +59,7 @@ export function CaseDialog({ of, close }: { of: Case; close: () => void }) {
           ))}
         {of.run && asked && (
           <>
-            <dt>Run</dt>
+            <dt>{of.run.given ? 'Archive' : 'Run'}</dt>
             <dd>
               <code>{of.run.run}</code> {when(asked.at)}
             </dd>
@@ -78,22 +83,22 @@ export function CaseDialog({ of, close }: { of: Case; close: () => void }) {
             Try other levers
           </button>
         )}
-        {against && of.run?.status === 'optimal' && (
+        {against && isAnswered(of) && (
           <a className="btn" href={link('review', '', { since: 'cases', one: against.name, other: of.name })} onClick={close}>
             Compare with {against.name}
           </a>
         )}
       </div>
-      {!file && of.run && <Keep of={of} levers={levers} close={close} />}
+      {isTried && <Keep of={of} levers={levers} close={close} />}
     </Dialog>
   )
 }
 
-/** The levers of *asked* that are not where project.yaml has them. */
+/** The levers of *asked* that are not at their defaults. */
 const movedBy = (levers: Record<string, Lever>, asked: Record<string, Value>) =>
   Object.fromEntries(Object.entries(asked).filter(([name, value]) => value !== levers[name]?.default))
 
-/** Save what was tried as a scenario file, and ask it, which takes no solve because its run is there. */
+/** Save what was tried as a scenario of the project, and ask it, which takes no solve because its run is there. */
 function Keep({ of, levers, close }: { of: Case; levers: Record<string, Value>; close: () => void }) {
   const { project } = useWorkspace()
   const [name, setName] = useState('')
@@ -112,7 +117,7 @@ function Keep({ of, levers, close }: { of: Case; levers: Record<string, Value>; 
         <input value={name} onChange={(event) => setName(event.target.value)} placeholder="its name" aria-label="Name of the scenario" />
       </label>
       <button className="btn" disabled={name === '' || save.isPending}>
-        Save scenarios/{name || '…'}.yaml
+        Add to scenarios.yaml
       </button>
       {save.error && <Problems error={save.error} />}
     </form>

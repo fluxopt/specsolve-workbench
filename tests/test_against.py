@@ -20,11 +20,16 @@ SOMETIMES = {
           least: {dims: [time, unit], where: open, expression: p >= 0.1 * size}
         """,
     'bindings/open.sql': "select unit, unit = 'coal' or $demand > 0.4 as value from raw.units",
-    'scenarios/base.yaml': 'levers: {demand: 0.4}\npatches: [sometimes]',
-    'scenarios/peak.yaml': 'levers: {demand: 1.4}\npatches: [sometimes]',
-    'scenarios/same.yaml': 'levers: {demand: 0.4}\npatches: [sometimes]',
-    'scenarios/close.yaml': 'levers: {demand: 0.4000000000000001}\npatches: [sometimes]',
-    'project.yaml': 'levers: {demand: {default: 1.0}}\nunits: {p: MW, time: h}',
+    'scenarios.yaml': """
+        levers: {demand: {default: 1.0}}
+        scenarios:
+          base: {levers: {demand: 0.4}, patches: [sometimes]}
+          close: {levers: {demand: 0.4000000000000001}, patches: [sometimes]}
+          impossible: {levers: {demand: 2}}
+          peak: {levers: {demand: 1.4}, patches: [sometimes]}
+          same: {levers: {demand: 0.4}, patches: [sometimes]}
+        """,
+    'units.yaml': '{p: MW, time: h}',
 }
 
 

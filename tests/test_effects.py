@@ -7,13 +7,18 @@ import pytest
 from workbench import dashboards, effects, query, run
 from workbench.warehouse import Warehouse
 
-SETTINGS = 'levers: {demand: {default: 1.0}, gas: {default: 1.0}}'
 #: Two scenarios that ask less or more of the same two units, one in which gas is the cheap one, and one without an answer.
 FILES = {
-    'project.yaml': SETTINGS,
+    'scenarios.yaml': """
+        levers: {demand: {default: 1.0}, gas: {default: 1.0}}
+        scenarios:
+          base:
+          dear: {levers: {gas: 1.1}}
+          impossible: {levers: {demand: 2}}
+          peak: {levers: {demand: 1.4}}
+          swap: {levers: {gas: 0.1}}
+        """,
     'bindings/cost.sql': "select unit, case when unit = 'gas' then cost * $gas else cost end as value from raw.units",
-    'scenarios/swap.yaml': 'levers: {gas: 0.1}',
-    'scenarios/dear.yaml': 'levers: {gas: 1.1}',
 }
 
 
@@ -110,7 +115,7 @@ TRIFLE = {
 def test_a_trifle_does_not_come_before_what_is_large_in_the_same_unit(
     moved, units: str, other: str, order: list[str], small: bool
 ):
-    found = moved(TRIFLE | {'project.yaml': f'{SETTINGS}\nunits: {units or "{}"}'}, 'base', other)[other]
+    found = moved(TRIFLE | {'units.yaml': units}, 'base', other)[other]
     assert [one.tile.show for one in found] == order, 'what moves most comes first'
     share = next(one.share for one in found if one.tile.show == 'expression.spend')
     assert (share < 0.01) is small
@@ -136,21 +141,21 @@ SEASONS = {
 
 
 @pytest.mark.parametrize(
-    ('weights', 'at', 'after', 'by', 'most'),
+    ('cost', 'at', 'after', 'by', 'most'),
     [
-        pytest.param('{day: often}', {}, 20 + 25.5 / 365, 25.5 / 365, 20 + 25.5 / 365, id='one day of 365'),
+        pytest.param('p * cost * often', {}, 20 + 25.5 / 365, 25.5 / 365, 20 + 25.5 / 365, id='one day of 365'),
         pytest.param(
-            '{}', {'day': 'cold'}, 45.5, 25.5 / 2, (364 * 20 + 45.5) / 2, id='one label of two that count the same'
+            'p * cost', {'day': 'cold'}, 45.5, 25.5 / 2, (20 + 45.5) / 2, id='one label of two that count the same'
         ),
     ],
 )
 def test_a_price_that_moves_on_one_day_moves_the_average_by_what_the_day_stands_for(
-    moved, weights: str, at: dict, after: float, by: float, most: float
+    moved, cost: str, at: dict, after: float, by: float, most: float
 ):
     """The cold day was named with all of its change, as if it stood for as many days as the usual one."""
-    files = SEASONS | {'project.yaml': f'{SETTINGS}\nweights: {weights}'}
+    files = SEASONS | {'model.yaml': SEASONS['model.yaml'].replace('p * cost * often', cost)}
     (price,) = moved(files, 'base', 'peak', of='prices')['peak']
-    assert (price.tile.show, price.at) == ('dual.balance', at)
+    assert (price.tile.title, price.at) == ('dual.balance', at)
     assert (price.before, price.after) == pytest.approx((20, after))
     assert price.share == pytest.approx(by / most), 'of the average that there is'
 
@@ -160,7 +165,9 @@ def test_a_number_there_is_none_of_moves_nothing(moved):
     met = 'expressions: {met: {expression: "sum(p, over=unit) / load"}}'
     model = SEASONS['model.yaml'].replace('constraints:', f'{met}\n        constraints:')
     files = SEASONS | {'model.yaml': model, 'data/days.csv': 'day,mwh,often\nusual,0,364\ncold,40,1\n'}
-    assert [move.tile.show for move in moved(files, 'base', 'peak')['peak']] == ['primal.p'], 'met is 1 or nothing'
+    (one,) = moved(files, 'base', 'peak')['peak']
+    assert one.tile.title == 'primal.p', 'met is 1 or nothing'
+    assert one.tile.show == 'sum(often * p, over=day)', 'a day counts for all it stands for'
 
 
 def test_a_rule_that_only_one_case_has_is_told_with_its_price(solved):
@@ -178,13 +185,13 @@ def test_a_case_beside_itself_moves_nothing_and_one_alone_has_no_other(solved):
 
 
 def test_the_reference_comes_first_and_what_has_no_answer_is_left_out(dispatch, tmp_path: Path):
-    project = dispatch(FILES | {'project.yaml': f'{SETTINGS}\nreference: peak'})
+    project = dispatch(FILES | {'dashboards/overview.yaml': 'reference: peak'})
     runs = tmp_path / 'runs'
     for scenario in ('swap', 'peak', 'impossible', 'base'):
         run(project, scenario, runs=runs)
     run(project, 'base', {'demand': 0.5}, runs=runs)
     warehouse = Warehouse(project, runs)
-    assert list(project.scenarios) == ['peak', 'base', 'dear', 'impossible', 'swap'], 'then by name'
+    assert project.ordered(project.scenarios) == ['peak', 'base', 'dear', 'impossible', 'swap'], 'then as in the file'
     everything = ['peak', 'base', 'swap', 'base demand=0.5']
     assert effects.answered(warehouse) == everything, 'what was tried comes last, and impossible not at all'
     assert effects.answered(warehouse, ['swap', 'peak', 'nope']) == ['peak', 'swap'], 'in order, whoever asks'
@@ -211,10 +218,8 @@ def test_a_project_without_figures_has_the_objective_and_a_sweep_has_none(dispat
         run(project, scenario, runs=tmp_path / 'runs')
     rows = effects.figures(Warehouse(project, tmp_path / 'runs')).sort('scenario').rows()
     assert rows == [('base', pytest.approx(3620)), ('peak', pytest.approx(5731))], 'no row for what has no answer'
-    settings = (solved[0].root / 'project.yaml').read_text().replace('figures: headline', '')
-    assert effects.figures(Warehouse(pathway({'project.yaml': settings}), solved[1])) is None, (
-        'four objectives are not one figure'
-    )
+    without = pathway({'dashboards/overview.yaml': None})
+    assert effects.figures(Warehouse(without, solved[1])) is None, 'four objectives are not one figure'
 
 
 def test_the_parts_of_the_cost_add_up_to_it(solved):

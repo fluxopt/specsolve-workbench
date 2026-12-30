@@ -178,8 +178,8 @@ def committed(root: Path, commit: str) -> Iterator[Project | None]:
             with tarfile.open(fileobj=io.BytesIO(packed.stdout)) as tar:
                 tar.extractall(folder, filter='data')
             with suppress(ProjectError):
-                old = Project(folder)
-                old = old if old.scenarios else None
+                found = Project(folder)
+                old = found if found.scenarios else None
         yield old
 
 

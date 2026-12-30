@@ -1,21 +1,26 @@
-"""A project folder: the spec, the data, the bindings between them, and the scenarios.
+"""A project folder: the runs, how they are shown, and, where the workbench solves them itself, all they are made from.
 
-    project.yaml       the levers, the sweep and the solver
+    runs/<run>/        an archive as specsolve writes it, one per run
+    dashboards/*.yaml  views and entries as tables and charts
+    views/*.sql        queries over the runs
+    places/*.sql       where the labels of a dimension are, for a map
+    units.yaml         what the numbers are in
+
     model.yaml         the spec, in mathspec's language
+    scenarios.yaml     what to solve: the scenarios, the levers they move, the sweep and the solver
     patches/*.yaml     changes to the spec, laid over it by the scenarios that name them
     data/*             raw tables, csv or parquet
     bindings/*         one query per name the spec declares, .sql or .py
-    places/*.sql       where the labels of a dimension are, for a map
-    scenarios/*.yaml   levers and patches, by name
-    views/*.sql        queries over the runs
-    dashboards/*.yaml  views as tables and charts
 
-Everything here is a text file or a table, so the folder is what a team versions.
+Each of them is there only where it is needed: a folder of runs is a project,
+and so is one with a model alone. All but the runs is a text file or a table,
+so the folder is what a team versions.
 """
 
 from __future__ import annotations
 
-from collections.abc import Callable, Collection, Iterator, Mapping
+import re
+from collections.abc import Callable, Collection, Iterable, Iterator, Mapping
 from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import date
@@ -38,16 +43,21 @@ from pydantic import (
     StrictFloat,
     StrictInt,
     StrictStr,
+    StringConstraints,
     Tag,
     ValidationError,
     model_validator,
 )
+
+from workbench.units import Units
 
 type Value = StrictBool | StrictInt | StrictFloat | StrictStr
 #: A label of a dimension. YAML reads one such as 2030-06-01 as a date, and here it is the text again.
 type Label = Annotated[Value, BeforeValidator(lambda one: one.isoformat() if isinstance(one, date) else one)]
 #: A step of time that hours, or anything finer than the step, are put together to.
 type Period = Literal['hour', 'day', 'week', 'month', 'quarter', 'year']
+#: An entry by name, or an expression over some.
+type Shown = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1)]
 #: What a label may be drawn in, in the order a chart hands them out.
 type Color = Literal['blue', 'orange', 'teal', 'yellow', 'pink', 'green', 'purple', 'red']
 #: The keys of a tile that name a column to draw by.
@@ -81,18 +91,27 @@ def whole(file: Path) -> Iterator[Path]:
         part.unlink(missing_ok=True)
 
 
+#: The columns that tell the answers of several runs apart, so that no dimension can have the name of one.
+APART = ('run', 'scenario')
+
+
 def parsed(named: str, read: Callable[[], Spec]) -> Spec:
     """What mathspec has *read*, one spec at a time.
 
     Raises:
-        ProjectError: What it refuses, as a problem of *named*.
+        ProjectError: What it refuses, as a problem of *named*, or a dimension with a name of ``APART``.
     """
     try:
-        return read()
+        spec = read()
     except yaml.YAMLError as error:
         raise ProjectError(f'{named}: this is not YAML: {error}') from error
     except (MathSpecError, FileNotFoundError) as error:
         raise ProjectError(f'{named}: {error}') from error
+    if taken := [name for name in spec.dimensions if name.lower() in APART]:
+        raise ProjectError(
+            f"{named}: dimension '{taken[0]}' has the name of a column that tells the runs apart, so rename it"
+        )
+    return spec
 
 
 def _key(loc: tuple[str | int, ...]) -> tuple[str | int, ...]:
@@ -133,36 +152,21 @@ class Scenario(_File):
     patches: list[str] = []
 
 
-class Settings(_File):
-    """``project.yaml``.
+class Plan(_File):
+    """``scenarios.yaml``: what the workbench solves, in the order that the page has it.
 
     ``sweep`` is a specsolve axis as plain data; without one, a run is a single
-    solve. ``reference`` names the scenario that the others are held against,
-    which comes first everywhere; without one, it is the first by name.
-    ``figures`` names a view with one row per scenario, the numbers the page
-    puts beside each; without one, they are the objective. ``colors`` gives labels of a dimension a colour of
-    their own, as ``{generator: {wind: blue}}``. ``weights`` names the parameter
-    that says how many each label of a dimension stands for, as ``{day: weight}``
-    for typical days, and what is added up over it counts each that often.
-
-    ``units`` gives an entry the unit it is in, named as a tile's ``show`` names
-    it, and a dimension the unit that one of its labels counts, as
-    ``{p: MW, hour: h}``. It is text that nothing converts, and ``1`` for a count.
-    Of MW added up over hours it says MWh.
+    solve. A scenario that says nothing is the model as it stands, and it is
+    the only one, ``base``, where none is named.
     """
 
     levers: dict[str, Lever] = {}
     sweep: dict[str, Any] | None = None
     solver: Solver = Field(default_factory=Solver)
-    reference: str | None = None
-    figures: str | None = None
-    colors: dict[str, dict[str, Color]] = {}
-    weights: dict[str, str] = {}
-    units: dict[str, Annotated[str, Field(coerce_numbers_to_str=True)]] = {}
-
-    def unit(self, table: str) -> str | None:
-        """The unit of an entry by its *table*, as ``primal.p``."""
-        return self.units.get(table if table.startswith(('dual.', 'terms.')) else table.partition('.')[2])
+    scenarios: Annotated[
+        dict[str, Annotated[Scenario, BeforeValidator(lambda said: {} if said is None else said)]],
+        BeforeValidator(lambda said: said or {'base': {}}),
+    ] = {'base': Scenario()}
 
 
 Finite = Annotated[StrictFloat, Field(allow_inf_nan=False)]
@@ -194,24 +198,34 @@ class Place(_File):
         return self
 
 
+def is_name(show: str) -> bool:
+    """Whether *show* is an entry, as ``p`` or ``dual.balance``, and no expression over some."""
+    return re.fullmatch(r'\w+(\.\w+)*', show) is not None
+
+
+def called(show: str) -> str:
+    """*show* without its schema, as ``balance`` for ``dual.balance``. An expression is called what it is."""
+    return show.rpartition('.')[2] if is_name(show) else show
+
+
 class Line(_File):
     """An entry as a line over the chart of another, and what to do with a dimension where that is not what the chart does.
 
     Attributes:
-        show: The entry.
+        show: The entry, or an expression over some.
         title: What the line is called, by default as the entry is.
         at: The labels it is of.
         over: How it puts a dimension together.
     """
 
-    show: str
+    show: Shown
     title: str = ''
     at: dict[str, Label | Annotated[list[Label], Field(min_length=1)]] = {}
     over: dict[str, Literal['sum', 'mean', 'max', 'min']] = {}
 
     @property
     def name(self) -> str:
-        return self.title or self.show.rpartition('.')[2]
+        return self.title or called(self.show)
 
 
 #: A line as a file has it: the name of an entry, or more than that.
@@ -233,7 +247,10 @@ class Tile(_File):
 
     With ``view``, the columns are the view's. With ``show``, an entry such as
     ``p`` or ``dual.balance``, they are its dimensions and ``scenario``, and its
-    value is the number drawn, which the tile does not name. Every dimension is
+    value is the number drawn, which the tile does not name. ``show`` is also any
+    expression over the entries, as the model itself would write it:
+    ``sum(weight * p, over=day)`` for the energy of a year of typical days, and
+    ``dual(balance) / weight`` for the price in one of them. Every dimension is
     then on a channel, held at a label by ``at``, or put together by ``over``.
     ``at`` with a list keeps those labels, and ``range`` all from the first to
     the last it names. ``every`` cuts a long scale on a channel into steps, as
@@ -258,8 +275,8 @@ class Tile(_File):
     another channel. That is an average too, or what ``over`` says of the time.
 
     ``duration`` makes the line a duration curve: the numbers of the dimensions
-    it lists, sorted from the highest, over how long each lasts, which is the
-    weight of its label.
+    it lists, sorted from the highest, over how long each lasts. A label counts
+    as one, or as ``lasts`` says, a parameter or an expression such as ``hours``.
 
     ``terms.balance`` is the constraint ``balance`` taken apart: its dimensions
     and ``term``, which goes on a channel. What goes in is above zero, and what
@@ -268,8 +285,8 @@ class Tile(_File):
     ``against`` names the scenario that the others are held against: what is
     drawn is the change from it, and it is not drawn itself.
 
-    ``lines`` draws up to three other entries as lines over a bar, a line or an
-    area, as ``[load]``. Each is in the unit of the chart, because there is one
+    ``lines`` draws up to three other entries or expressions as lines over a bar,
+    a line or an area, as ``[load]``. Each is in the unit of the chart, because there is one
     axis. It has one number at each ``x`` of a panel, and is made as the chart
     is: of the same labels, in the same steps, put together the same way. Where
     it needs something else it says so, as ``{show: capacity, over: {tech: sum}}``
@@ -279,7 +296,7 @@ class Tile(_File):
     ``axis`` sets the first and the last number of the axis, or of the colours
     of ``cells``, with null for an end that the rows decide. ``order: size``
     puts the names of bars and of cells from the largest to the smallest.
-    ``unit`` names what the numbers are in, where that is not what project.yaml
+    ``unit`` names what the numbers are in, where that is not what units.yaml
     says, and changes none of them. ``description`` is a line below the title.
 
     With ``text``, it is what somebody wrote, in Markdown, and needs no title.
@@ -290,7 +307,7 @@ class Tile(_File):
     text: Annotated[str, Field(min_length=1)] | None = None
     summary: Literal['figures', 'differences'] | None = None
     view: str | None = None
-    show: str | None = None
+    show: Shown | None = None
     mark: Literal['table', 'bar', 'grouped', 'line', 'area', 'cells', 'map', 'sankey'] = 'table'
     x: str | None = None
     y: str | None = None
@@ -302,6 +319,7 @@ class Tile(_File):
     every: dict[str, Period | Annotated[StrictInt, Field(gt=1)]] = {}
     over: dict[str, Literal['sum', 'mean', 'max', 'min']] = {}
     duration: Annotated[list[str], Field(min_length=1)] | None = None
+    lasts: Shown | None = None
     against: str | None = None
     lines: Annotated[list[Lined], Field(max_length=3)] = []
     axis: Annotated[list[StrictInt | Finite | None], Field(min_length=2, max_length=2)] | None = None
@@ -313,6 +331,8 @@ class Tile(_File):
     def _lasting(self) -> None:
         """Refuse a duration curve that is no line, that says what x is, or that sorts what is somewhere else."""
         if self.duration is None:
+            if self.lasts is not None:
+                raise ValueError("'lasts' says how long a number of a duration curve does, so it goes with 'duration'")
             return
         if self.mark != 'line':
             raise ValueError(f"'duration' is drawn as a line, so 'mark' is 'line' and not '{self.mark}'")
@@ -500,16 +520,43 @@ class Dashboard(_File):
     tiles: list[Tile] = Field(min_length=1)
 
 
-#: The page to start on where a project has not written ``dashboards/overview.yaml``.
-OVERVIEW = Dashboard(
-    title='Overview',
-    description='What each case comes to, and what makes it differ from the first.',
-    filters={'scenario': 'many'},
-    tiles=[
-        Tile(title='Key figures', summary='figures'),
-        Tile(title='What makes the difference', summary='differences'),
+class Overview(Dashboard):
+    """``dashboards/overview.yaml``: the page to start on, and what every other one shares with it.
+
+    ``reference`` names the scenario that the others are held against, which
+    comes first everywhere; without one, it is the first there is. ``figures``
+    names a view with one row per scenario, the numbers the page puts beside
+    each; without one, they are the objective. ``colors`` gives labels of a
+    dimension a colour of their own, as ``{generator: {wind: blue}}``.
+
+    Without ``tiles`` it has those of a project that has no such file.
+    """
+
+    reference: str | None = None
+    figures: str | None = None
+    colors: dict[str, dict[str, Color]] = {}
+
+    @model_validator(mode='before')
+    @classmethod
+    def _filled(cls, said: dict[str, Any]) -> dict[str, Any]:
+        return said if 'tiles' in said else {**OVERVIEW, **said}
+
+
+#: What the overview has where nobody has written its tiles.
+OVERVIEW = {
+    'title': 'Overview',
+    'description': 'What each case comes to, and what makes it differ from the first.',
+    'filters': {'scenario': 'many'},
+    'tiles': [
+        {'title': 'Key figures', 'summary': 'figures'},
+        {'title': 'What makes the difference', 'summary': 'differences'},
     ],
-)
+}
+
+
+def board(name: str) -> type[Dashboard]:
+    """What ``dashboards/<name>.yaml`` is."""
+    return Overview if name == 'overview' else Dashboard
 
 
 @dataclass(frozen=True)
@@ -532,20 +579,33 @@ class Project:
 
     def __init__(self, root: str | Path) -> None:
         self.root = Path(root).resolve()
-        if not (self.root / 'project.yaml').is_file():
-            raise ProjectError(f'{self.root} has no project.yaml, so it is not a project folder')
 
     @cached_property
-    def settings(self) -> Settings:
-        return self._read(self.root / 'project.yaml', Settings)
+    def plan(self) -> Plan:
+        """What to solve. It says nothing where there is no model."""
+        there = [name for name in ('model.yaml', 'scenarios.yaml') if (self.root / name).is_file()]
+        return self._read(self.root / 'scenarios.yaml', Plan) if there else Plan.model_construct(scenarios={})
 
-    @cached_property
+    @property
     def scenarios(self) -> dict[str, Scenario]:
-        files = sorted((self.root / 'scenarios').glob('*.yaml'))
-        if not files:
-            raise ProjectError('scenarios/ has no scenario. Write scenarios/base.yaml; it may be empty')
-        found = {file.stem: self._read(file, Scenario) for file in files}
-        return {name: found[name] for name in sorted(found, key=lambda name: name != self.settings.reference)}
+        """What to solve, as it is written, and nothing where there is no model."""
+        return self.plan.scenarios
+
+    @cached_property
+    def units(self) -> Units:
+        """What the numbers are in, which ``units.yaml`` says."""
+        return self._read(self.root / 'units.yaml', Units)
+
+    @cached_property
+    def overview(self) -> Overview:
+        """The page to start on, with the colours, the figures and the reference of all of them."""
+        return self._read(self.root / 'dashboards' / 'overview.yaml', Overview)
+
+    def ordered(self, names: Iterable[str]) -> list[str]:
+        """The cases *names* as every page has them: the reference, the scenarios as they are written, and the others by name."""
+        first, known = self.overview.reference, [*self.scenarios]
+        rank = {name: at for at, name in enumerate(known)}
+        return sorted({*names}, key=lambda name: (name != first, rank.get(name, len(known)), name))
 
     @cached_property
     def views(self) -> dict[str, str]:
@@ -556,7 +616,8 @@ class Project:
     def dashboards(self) -> dict[str, Dashboard]:
         """The files under ``dashboards/``, by name, the ``overview`` first. A project that has written none has one."""
         files = sorted((self.root / 'dashboards').glob('*.yaml'))
-        return {'overview': OVERVIEW} | {file.stem: self._read(file, Dashboard) for file in files}
+        others = {file.stem: self._read(file, Dashboard) for file in files if file.stem != 'overview'}
+        return {'overview': self.overview, **others}
 
     def case(self, scenario: str, changes: Mapping[str, Value] | None = None) -> Case:
         """The scenario, with *changes* to its levers on top.
@@ -568,31 +629,33 @@ class Project:
         """
         if scenario not in self.scenarios:
             raise ProjectError(
-                f'scenarios/{scenario}.yaml does not exist. The scenarios are: {", ".join(self.scenarios)}'
+                f"scenarios.yaml has no scenario '{scenario}'. The scenarios are: {', '.join(self.scenarios) or 'none'}"
             )
         chosen, changes = self.scenarios[scenario], changes or {}
-        levers = {name: lever.default for name, lever in self.settings.levers.items()}
+        levers = {name: lever.default for name, lever in self.plan.levers.items()}
         for name, value in [*chosen.levers.items(), *changes.items()]:
-            levers[name] = self._settled(name, value, f'scenarios/{scenario}.yaml')
+            levers[name] = self._settled(name, value, scenario)
         label = ' '.join([scenario, *(f'{name}={levers[name]}' for name in sorted(changes))])
         return Case(label, self._spec(chosen.patches), levers)
 
-    def _settled(self, name: str, value: Value, where: str) -> Value:
+    def _settled(self, name: str, value: Value, scenario: str) -> Value:
         """*value* in the type of the lever's default, a whole number passing for a float."""
-        if name not in self.settings.levers:
-            declared = ', '.join(self.settings.levers) or 'none'
-            raise ProjectError(f"{where}: project.yaml declares no lever '{name}'. The levers are: {declared}")
-        lever = self.settings.levers[name]
+        where = f'scenarios.yaml: {scenario}:'
+        if name not in self.plan.levers:
+            raise ProjectError(
+                f"{where} there is no lever '{name}'. The levers are: {', '.join(self.plan.levers) or 'none'}"
+            )
+        lever = self.plan.levers[name]
         if isinstance(lever.default, float) and type(value) is int:
             value = float(value)
         if type(value) is not type(lever.default):
             raise ProjectError(
-                f"{where}: lever '{name}' is {value!r}, and its default in project.yaml is {lever.default!r}. "
+                f"{where} lever '{name}' is {value!r}, and its default is {lever.default!r}. "
                 f'Write a {type(lever.default).__name__}'
             )
         if lever.choices and value not in lever.choices:
             choices = ', '.join(map(str, lever.choices))
-            raise ProjectError(f"{where}: lever '{name}' is {value!r}. project.yaml lets it be: {choices}")
+            raise ProjectError(f"{where} lever '{name}' is {value!r}. It can be: {choices}")
         return value
 
     def _spec(self, patches: list[str]) -> Spec:
@@ -602,10 +665,11 @@ class Project:
         named = ' with '.join(['model.yaml', *(f'patches/{file.name}' for file in files)])
         return parsed(named, lambda: mathspec.override(self.root / 'model.yaml', files))
 
-    def _read[F: _File](self, file: Path, model: type[F]) -> F:
+    def _read[F: BaseModel](self, file: Path, model: type[F]) -> F:
+        """What *file* says as *model* has it, a file that is not there saying nothing."""
         where = file.relative_to(self.root)
         try:
-            return model.model_validate(yaml.safe_load(file.read_text()) or {})
+            return model.model_validate((yaml.safe_load(file.read_text()) if file.is_file() else None) or {})
         except yaml.YAMLError as error:
             raise ProjectError(f'{where} is not YAML: {error}') from error
         except ValidationError as error:

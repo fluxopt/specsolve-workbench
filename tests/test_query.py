@@ -125,7 +125,7 @@ def test_a_program_reads_every_command_as_json(dispatch, tmp_path: Path, capsys)
 @pytest.mark.parametrize(
     ('command', 'message'),
     [
-        pytest.param(['run', 'bas'], 'scenarios/bas.yaml does not exist. The scenarios are: base,', id='no such scenario'),
+        pytest.param(['run', 'bas'], "scenarios.yaml has no scenario 'bas'. The scenarios are: base,", id='no such scenario'),
         pytest.param(['run', 'base', '--set', 'demand'], "--set demand has no '='", id='no value'),
         pytest.param(['run', 'base', '--set', 'demand=high'], "lever 'demand' is 'high'", id='wrong type'),
         pytest.param(['inputs', 'base', 'loads'], "model.yaml declares no 'loads'", id='no such name'),

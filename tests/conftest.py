@@ -3,8 +3,10 @@ import shutil
 import subprocess
 from collections.abc import Callable
 from pathlib import Path
+from typing import Any
 
 import pytest
+import yaml
 
 from workbench import Project, run
 
@@ -12,7 +14,13 @@ PATHWAY = Path(__file__).parents[1] / 'projects' / 'pathway'
 
 #: A project that is one solve rather than a sweep, over the types pathway has none of: a datetime, a mapping, parquet.
 DISPATCH = {
-    'project.yaml': 'levers: {demand: {default: 1.0}}',
+    'scenarios.yaml': """
+        levers: {demand: {default: 1.0}}
+        scenarios:
+          base:
+          impossible: {levers: {demand: 2}}
+          peak: {levers: {demand: 1.4}}
+        """,
     'model.yaml': """
         dimensions:
           time: {dtype: datetime, ordered: true}
@@ -39,9 +47,6 @@ DISPATCH = {
     'bindings/cost.sql': 'select unit, cost as value from raw.units',
     'bindings/size.sql': 'select unit, size as value from raw.units',
     'bindings/load.sql': 'select time, mw * $demand as value from raw.demand',
-    'scenarios/base.yaml': '',
-    'scenarios/peak.yaml': 'levers: {demand: 1.4}',
-    'scenarios/impossible.yaml': 'levers: {demand: 2}',
 }
 
 
@@ -54,6 +59,18 @@ def write(root: Path, files: dict[str, str | None]) -> Project:
             file.unlink(missing_ok=True)
         else:
             file.write_text(text)
+    return Project(root)
+
+
+def ask(root: Path, **scenarios: dict[str, Any] | None) -> Project:
+    """The project at *root* with each of *scenarios* saying what is given, one given as ``None`` being removed."""
+    file = root / 'scenarios.yaml'
+    said = yaml.safe_load(file.read_text())
+    said['scenarios'] |= scenarios
+    said['scenarios'] = {
+        name: one for name, one in said['scenarios'].items() if name not in scenarios or one is not None
+    }
+    file.write_text(yaml.safe_dump(said, sort_keys=False))
     return Project(root)
 
 
@@ -86,7 +103,7 @@ def dispatch(tmp_path: Path) -> Callable[[dict[str, str | None]], Project]:
 @pytest.fixture
 def home(dispatch, tmp_path: Path) -> Project:
     """The dispatch project, committed in a folder of a repository that has an ``origin``."""
-    project = dispatch({'../.gitignore': 'runs/\n*.secret\n', 'scenarios/impossible.yaml': None})
+    project = ask(dispatch({'../.gitignore': 'runs/\n*.secret\n'}).root, impossible=None)
     git(tmp_path, 'init', '--bare', '-b', 'main', 'origin.git')
     git(tmp_path, 'init', '-b', 'main')
     git(tmp_path, 'config', 'user.name', 'somebody')

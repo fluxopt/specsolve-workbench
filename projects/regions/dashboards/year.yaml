@@ -21,20 +21,21 @@ tiles:
     range: {snapshot: [2030-06-01, 2030-06-07]}
     over: {bus: sum}
   - title: Price, the average of each day
-    show: dual.balance
+    show: dual(balance) / hours
     mark: line
     x: snapshot
     color: scenario
     every: {snapshot: day}
     over: {bus: mean}
   - title: Price, from the highest hour
-    show: dual.balance
+    show: dual(balance) / hours
     mark: line
     duration: [snapshot]
+    lasts: hours
     color: scenario
     over: {bus: mean}
   - title: Price, hour by week
-    show: dual.balance
+    show: dual(balance) / hours
     mark: cells
     x: snapshot
     y: snapshot.hour
@@ -49,27 +50,27 @@ tiles:
     range: {snapshot: [2030-06-01, 2030-06-07]}
     over: {bus: sum}
   - title: Energy by region
-    show: p
+    show: hours * p
     mark: bar
     x: bus
     color: tech
     facet: scenario
     over: {snapshot: sum}
   - title: Where the energy comes from
-    show: p
+    show: hours * p
     mark: map
     x: bus
     color: tech
     facet: scenario
     over: {snapshot: sum}
   - title: Price by region
-    show: dual.balance
+    show: dual(balance) / hours
     mark: map
     x: bus
     facet: scenario
     over: {snapshot: mean}
   - title: What each scenario changes in the energy of a region
-    show: p
+    show: hours * p
     mark: bar
     x: bus
     color: tech

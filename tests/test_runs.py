@@ -7,6 +7,7 @@ from pathlib import Path
 
 import polars as pl
 import pytest
+from conftest import ask
 from specsolve.errors import SpecsolveError
 
 from workbench import ProjectError, compare, query, run, runs
@@ -60,7 +61,7 @@ def test_a_file_that_is_not_written_to_the_end_leaves_the_one_before(tmp_path: P
         pytest.param({'model.yaml': None}, False, id='refused: no spec'),
         pytest.param({'data/demand.csv': 'time,mw\n2030-01-01 00:00:00,40\n2030-01-01 01:00:00,91\n'}, False, id='another value'),
         pytest.param({'bindings/unit.sql': 'select unit from raw.units order by unit desc'}, False, id='labels in another order'),
-        pytest.param({'project.yaml': 'levers: {demand: {default: 1.0}}\nsolver: {options: {time_limit: 60.0}}'}, False, id='another solver option'),
+        pytest.param({'scenarios.yaml': 'levers: {demand: {default: 1.0}}\nsolver: {options: {time_limit: 60.0}}'}, False, id='another solver option'),
     ],
 )  # fmt: skip
 def test_the_name_follows_the_question(dispatch, tmp_path: Path, files: dict, same: bool):
@@ -193,7 +194,7 @@ def test_a_scenario_is_unsolved_current_changed_or_refused(dispatch, tmp_path: P
     folder = tmp_path / 'runs'
     run(dispatch({}), 'base', runs=folder)
     run(dispatch({}), 'peak', runs=folder)
-    project = dispatch({'scenarios/peak.yaml': 'levers: {demand: 1.3}'})
+    project = ask(dispatch({}).root, peak={'levers': {'demand': 1.3}})
     found = {one['scenario']: (one['state'], one['status']) for one in runs.status(project, folder)}
     assert found == {'base': ('current', 'optimal'), 'impossible': ('unsolved', None), 'peak': ('changed', 'optimal')}
     (one, *_) = runs.status(dispatch({'bindings/cost.sql': 'select nope from raw.units'}), folder)
@@ -205,7 +206,7 @@ def test_a_question_put_back_is_current_again_without_a_solve(dispatch, tmp_path
     """The run is still there, though another one answered the scenario last."""
     folder = tmp_path / 'runs'
     first, _ = run(dispatch({}), 'base', runs=folder)
-    run(dispatch({'project.yaml': 'levers: {demand: {default: 1.1}}'}), 'base', runs=folder)
+    run(dispatch({'scenarios.yaml': 'levers: {demand: {default: 1.1}}'}), 'base', runs=folder)
     again, solved = run(dispatch({}), 'base', runs=folder)
     assert (again.run, solved) == (first.run, False)
     assert runs.status(dispatch({}), folder)[0]['state'] == 'current'

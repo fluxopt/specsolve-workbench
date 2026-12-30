@@ -109,11 +109,11 @@ for (const part of [0, 1, 2])
   })
 
 const DIMS: Record<string, Dimension> = {
-  year: { name: 'year', kind: 'number', swept: true, description: '', labels: [2030, 2045], stands: null, placed: false },
-  generator: { name: 'generator', kind: 'text', swept: false, description: '', labels: ['solar', 'wind', 'gas'], stands: null, placed: false },
-  hour: { name: 'hour', kind: 'number', swept: false, description: '', labels: Array.from({ length: 24 }, (_, at) => at), stands: null, placed: false },
-  snapshot: { name: 'snapshot', kind: 'time', swept: false, description: '', labels: Array.from({ length: 8760 }, (_, at) => new Date(Date.UTC(2030, 0, 1, at)).toISOString().slice(0, 19)), stands: 'hours', placed: false },
-  bus: { name: 'bus', kind: 'text', swept: false, description: '', labels: Array.from({ length: 30 }, (_, at) => `region ${at}`), stands: null, placed: false },
+  year: { name: 'year', kind: 'number', swept: true, description: '', labels: [2030, 2045], counted: null, placed: false },
+  generator: { name: 'generator', kind: 'text', swept: false, description: '', labels: ['solar', 'wind', 'gas'], counted: null, placed: false },
+  hour: { name: 'hour', kind: 'number', swept: false, description: '', labels: Array.from({ length: 24 }, (_, at) => at), counted: null, placed: false },
+  snapshot: { name: 'snapshot', kind: 'time', swept: false, description: '', labels: Array.from({ length: 8760 }, (_, at) => new Date(Date.UTC(2030, 0, 1, at)).toISOString().slice(0, 19)), counted: 'hours', placed: false },
+  bus: { name: 'bus', kind: 'text', swept: false, description: '', labels: Array.from({ length: 30 }, (_, at) => `region ${at}`), counted: null, placed: false },
 }
 const entryOf = (table: string, dims: string[], how: How | null = 'sum') =>
   ({ table, dims, description: '', tex: null, uses: [], file: null, text: null, scenarios: [], unit: null, terms: null, usual: how ? Object.fromEntries(dims.map((dim) => [dim, { how, why: '' }])) : {} }) as Entry
@@ -126,6 +126,9 @@ test('a quantity is first drawn over its longest scale, stacked by technology, a
 test('a price is first drawn with a line a case', () => {
   const view = arranged({ ...P, entry: entryOf('dual.balance', ['year', 'hour'], 'mean') })
   expect([view.mark, view.x, view.color, view.facet]).toEqual(['line', 'hour', 'scenario', null])
+  const by = arranged({ ...P, entry: entryOf('maths.dual(balance) / weight', ['year', 'hour', 'generator'], 'mean') })
+  expect([by.color, by.facet], 'and so is what is made of one').toEqual(['scenario', 'generator'])
+  expect(arranged({ ...P, entry: entryOf('maths.2 * p', ['year', 'hour', 'generator']) }).color, 'an amount is not').toBe('generator')
 })
 
 test('what was on a channel takes the place that is left', () => {
@@ -281,7 +284,7 @@ for (const [step, first, last, from, to] of [
 const DAYS: Scope = {
   ...P,
   entry: entryOf('dual.balance', ['year', 'day', 'hour'], 'mean'),
-  dims: { ...DIMS, day: { name: 'day', kind: 'text', swept: false, description: '', labels: ['winter', 'spring', 'summer'], stands: 'weight', placed: false } },
+  dims: { ...DIMS, day: { name: 'day', kind: 'text', swept: false, description: '', labels: ['winter', 'spring', 'summer'], counted: 'weight', placed: false } },
 }
 const PLACED: Scope = {
   ...P,

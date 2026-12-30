@@ -34,6 +34,7 @@ import { label, quantity, tick } from './format'
 import { isIn, linesOver, withSteps, type Line } from './lines'
 import { useSize } from './parts'
 import { moment, stepOf } from './steps'
+import { nameOf } from './view'
 
 const Places = lazy(() => import('./map'))
 const Sankey = lazy(() => import('./sankey'))
@@ -41,7 +42,7 @@ const Sankey = lazy(() => import('./sankey'))
 const HUES = ['blue', 'orange', 'teal', 'yellow', 'pink', 'green', 'purple', 'red']
 const paint = (hue: string | undefined) => (hue ? `var(--${hue})` : 'var(--dim)')
 
-/** The colours that project.yaml gives to labels by name. */
+/** The colours that dashboards/overview.yaml gives to labels by name. */
 export const Named = createContext<Record<string, Record<string, string>>>({})
 
 /**
@@ -251,7 +252,7 @@ function define(frame: Frame, rows: Row[], panel: Cell, plot: Plot) {
   const { tile, columns, value, along, sideways, steps, down, kinds, low, high } = frame
   const amount = (row: Row) => row[value] as number
   const step = (row: Row) => String(row[along])
-  const called = tile.show?.split('.').at(-1) ?? value
+  const called = tile.show === null ? value : nameOf(tile.show)
   const balanced = tile.show?.startsWith('terms.')
   const series = (row: Row) => (tile.color === null ? value : String(row[tile.color]))
   const key = (row: Row) => `${step(row)}|${tile.mark === 'cells' ? row[tile.y!] : series(row)}`
@@ -662,7 +663,7 @@ function leastOf({ tile, sideways, steps, down, kinds }: Frame): number {
 
 /** Which colour is which. The labels that no colour is left for come last, after one grey mark for them all. */
 function Legend({ frame: { tile, value, kinds: colours, colour, lines }, pick }: { frame: Frame; pick?: (label: string) => void }) {
-  const kinds = tile.color === null ? [tile.show?.split('.').at(-1) ?? value] : colours
+  const kinds = tile.color === null ? [tile.show === null ? value : nameOf(tile.show)] : colours
   const words = (kind: Cell) => label(kind, tile.color === null ? undefined : stepOf(tile, tile.color))
   const isGrey = (kind: Cell) => colour(String(kind)) === paint(undefined)
   const greys = kinds.filter(isGrey)

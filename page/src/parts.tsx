@@ -103,7 +103,8 @@ export function standing({ job, status, run }: Case): [Tone, string] {
   if (status?.state === 'refused') return ['critical', 'cannot run']
   if (status?.state === 'changed') return ['warning', 'changed since it was solved']
   if (!run) return ['quiet', 'not solved yet']
-  return run.status === 'optimal' ? ['good', 'solved'] : ['critical', run.status]
+  if (run.status === 'optimal') return ['good', 'solved']
+  return run.answered ? ['warning', `${run.status}, with a solution`] : ['critical', run.status]
 }
 
 /** A state as an icon and a word, so that colour is never the only sign of it. */

@@ -61,7 +61,7 @@ test('a bar of a balance says each of its terms with its sign, and that they com
 })
 
 test('a button draws how far each case is from the first, and again what each has', async ({ page, request }) => {
-  await page.goto('/#/explore?show=dual.balance&mark=bar&x=bus&color=scenario&over.snapshot=mean&case=base&case=dear_gas')
+  await page.goto('/#/explore?show=dual(balance)%20/%20hours&mark=bar&x=bus&color=scenario&over.snapshot=mean&case=base&case=dear_gas')
   await expect(page.locator('main figure')).toHaveCount(1)
   await expect(change(page)).toHaveAttribute('aria-pressed', 'false')
   await change(page).click()
@@ -69,7 +69,7 @@ test('a button draws how far each case is from the first, and again what each ha
   await expect(page.locator('main')).toContainText('Shown is the change from base.')
   await expect(column(page, 'scenario'), 'one case is left, so nothing tells it from another').toHaveCount(0)
   await expect(page.locator('main figure svg').first(), 'the axis says so too').toContainText('change, EUR/MWh')
-  const prices = async (scenario: string) => rowsOf(request, { show: 'dual.balance', x: 'bus', over: { snapshot: 'mean' }, at: { scenario } })
+  const prices = async (scenario: string) => rowsOf(request, { show: 'dual(balance) / hours', x: 'bus', over: { snapshot: 'mean' }, at: { scenario } })
   const [before, after] = [await prices('base'), await prices('dear_gas')]
   const box = (await page.locator('main figure').first().locator('svg').first().boundingBox())!
   await page.mouse.move(box.x + box.width * 0.5, box.y + box.height * 0.6)

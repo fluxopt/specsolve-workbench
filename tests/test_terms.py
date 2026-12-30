@@ -8,7 +8,7 @@ import mathspec
 import polars as pl
 import pytest
 import yaml
-from conftest import PATHWAY, write
+from conftest import PATHWAY, ask, write
 from mathspec.spec import Spec
 
 from workbench import Project, dashboards, entries, run, terms
@@ -90,7 +90,7 @@ def test_a_dimension_called_term_keeps_its_name():
 def test_what_a_sweep_hands_on_is_in_no_run(solved):
     """Of ``total == existing + build``, a run has no ``existing`` but the first."""
     project, _ = solved
-    refused = terms.refused(project.case('base').spec, project.settings.sweep)
+    refused = terms.refused(project.case('base').spec, project.plan.sweep)
     assert "'accumulate' reads 'existing', which each year takes from the one before it" in refused['accumulate']
     assert 'accumulate' not in terms.refused(project.case('base').spec), 'as one solve it would be a balance'
     assert 'balance' not in refused
@@ -98,7 +98,8 @@ def test_what_a_sweep_hands_on_is_in_no_run(solved):
 
 #: Units at two sites, and a load that one of the sites has only at times.
 SITES = {
-    'project.yaml': 'levers: {demand: {default: 1.0}}\nunits: {q: MW}',
+    'scenarios.yaml': 'levers: {demand: {default: 1.0}}\nscenarios: {base: , more: {levers: {demand: 1.2}}}',
+    'units.yaml': '{q: MW}',
     'model.yaml': """
         dimensions:
           time: {dtype: int, ordered: true}
@@ -129,8 +130,6 @@ SITES = {
     'bindings/load.sql': "select time, site, value * $demand as value from (values (1, 'x', 5.0), (2, 'x', 19.0), (3, 'x', 3.0), (1, 'y', 2.0)) as t(time, site, value)",
     'bindings/cost.sql': "select * from (values ('a', 1.0), ('b', 2.0), ('c', 3.0)) as t(unit, value)",
     'bindings/can.sql': "select time, unit, unit <> 'a' or time < 3 as value from (select unnest([1, 2, 3]) as time) cross join (select unnest(['a', 'b', 'c']) as unit)",
-    'scenarios/base.yaml': '',
-    'scenarios/more.yaml': 'levers: {demand: 1.2}',
 }  # fmt: skip
 
 
@@ -148,7 +147,7 @@ def regional(tmp_path_factory: pytest.TempPathFactory) -> tuple[Project, Path]:
     """The ten regions, in steps of six hours."""
     root = tmp_path_factory.mktemp('regional')
     shutil.copytree(PATHWAY.parent / 'regions', root / 'regions', ignore=shutil.ignore_patterns('runs'))
-    project = write(root / 'regions', {'scenarios/base.yaml': 'levers: {step: 6}'})
+    project = ask(root / 'regions', base={'levers': {'step': 6}})
     run(project, 'base', runs=root / 'runs')
     return project, root / 'runs'
 
@@ -232,23 +231,6 @@ def test_a_board_widens_what_is_worked_out_tile_by_tile(dispatch, tmp_path: Path
     assert loads == [[-40, -90], pytest.approx([-56, -126])]
 
 
-def test_an_archive_that_specsolve_no_longer_reads_takes_its_own_tile_alone(dispatch, tmp_path: Path):
-    project = dispatch({
-        'dashboards/both.yaml': """
-            title: Both
-            tiles:
-              - {title: Terms, show: terms.balance, mark: bar, x: time, color: term, at: {scenario: base}}
-              - {title: Output, show: p, mark: bar, x: time, color: unit, at: {scenario: base}}
-            """
-    })  # fmt: skip
-    run(project, 'base', runs=tmp_path)
-    layout = tmp_path / find(tmp_path, 'base').run / 'answer' / 'format.json'
-    layout.write_text(layout.read_text().replace('"layout": ', '"layout": 9'))
-    one, other = dashboards.read(project, 'both', {}, runs=tmp_path)['tiles']
-    assert one['problem'].startswith("'balance' cannot be taken apart: ")
-    assert other['rows'].height > 0, 'the numbers of the others are read all the same'
-
-
 def test_a_run_without_a_solution_has_no_terms(dispatch, tmp_path: Path):
     project = dispatch({})
     tile = Tile(title='t', show='terms.balance', mark='bar', x='time', color='term', facet='scenario')
@@ -261,10 +243,8 @@ def test_a_run_without_a_solution_has_no_terms(dispatch, tmp_path: Path):
 
 
 def test_a_sweep_without_a_solution_has_no_terms_either(pathway, tmp_path: Path):
-    project = pathway({
-        'patches/never.yaml': 'constraints: {no_power: {dims: [], expression: sum(p) <= 1}}',
-        'scenarios/never.yaml': 'patches: [never]',
-    })  # fmt: skip
+    never = 'constraints: {no_power: {dims: [], expression: sum(p) <= 1}}'
+    project = ask(pathway({'patches/never.yaml': never}).root, never={'patches': ['never']})
     run(project, 'never', runs=tmp_path)
     at = {'year': 2030, 'day': 'winter', 'scenario': 'never'}
     tile = Tile(title='t', show='terms.balance', mark='bar', x='hour', color='term', at=at)

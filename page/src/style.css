@@ -175,6 +175,9 @@ button.item:hover, a.item:hover { background: color-mix(in srgb, var(--ink) 6%, 
 /* The explorer */
 .head { display: flex; justify-content: space-between; gap: 8px 16px; align-items: flex-start; }
 .head .act, .head .seg { margin: 0; justify-content: flex-end; flex: none; }
+.formula { display: flex; gap: 10px; align-items: center; margin-bottom: 8px; }
+.formula label { display: flex; flex: 1; gap: 8px; align-items: center; color: var(--dim); font-size: 13px; }
+.formula input { flex: 1; min-width: 0; font-family: ui-monospace, 'SF Mono', Menlo, Consolas, monospace; font-size: 12.5px; }
 .drawn-as { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-bottom: 8px; }
 /* It wraps in what is left of the row, so that the cards stay where they are when it comes and goes. */
 .drawn-as .note { flex: 1 1 200px; margin: 0; line-height: 1.2; }

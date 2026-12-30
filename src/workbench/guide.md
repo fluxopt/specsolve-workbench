@@ -1,7 +1,9 @@
 # Working in a project folder
 
 A project folder is an optimisation model with its data, its scenarios and its charts, all of it
-files. You change the files, check them, solve what a change touches, and say what came of it.
+files. Each of them is there only where it is needed: a folder with nothing but `runs/` is a project
+too, whose results can be queried and drawn. You change the files, check them, solve what a change
+touches, and say what came of it.
 
 ## The loop
 
@@ -22,31 +24,35 @@ scenario that shows the effect first.
 
 | File | What it is | When to change it |
 |---|---|---|
-| `project.yaml` | the levers, the sweep, the solver, weights, units, key figures, colours | a new lever, or a unit of a new quantity |
 | `model.yaml` | the spec, in the language of mathspec | the maths of every scenario changes |
 | `patches/<name>.yaml` | a change of the spec, laid over it by the scenarios that name it | one scenario has other maths |
-| `scenarios/<name>.yaml` | `description`, `levers: {name: value}`, `patches: [name]` | another case |
+| `scenarios.yaml` | `levers`, `sweep` and `solver`, and under `scenarios` each by its name: `description`, `levers: {name: value}`, `patches: [name]` | another case, or a new lever |
 | `data/` | raw tables, csv or parquet | other numbers; say where they are from |
 | `bindings/<name>.sql` | the query that makes one input of the spec from `raw.<file>` | an input is new, or is made in another way |
 | `places/<dimension>.sql` | where its labels are: the label, `lon`, `lat` | a map |
-| `views/<name>.sql` | a query over the runs | a number that no entry of the spec has |
+| `units.yaml` | what each entry is in, and what a label of a scale counts: `{p: MW, hour: h}` | a new quantity |
+| `views/<name>.sql` | a query over the runs | a table that no entry and no expression gives |
 | `dashboards/<name>.yaml` | a board: `title`, `description`, `filters`, `tiles` | a chart somebody should see |
+| `dashboards/overview.yaml` | the board to start on, and for all of them `figures`, the view with the key figures, `colors` and `reference` | another key figure or colour |
 
-`runs/` is what was solved. Never write there.
+`runs/` is what was solved. Never write there. A folder in it that has no `.json` beside it is an
+archive that somebody else solved and put there. It is a case by the name of its folder.
 
 - A parameter's binding returns its dimensions and `value`, and a dimension's its labels in order.
   A lever is `$name` in it. `workbench inputs base <name>` prints what a binding returns.
-- A quantity of the model belongs in a named expression of `model.yaml`, and not in a view.
+- A number that the entries give, such as `sum(weight * p, over=day)`, is the `show` of a tile. One
+  that several charts need belongs in a named expression of `model.yaml`, and not in a view.
 - Look at a file of the same kind before you write a new one. Keep its style, and its comments.
 - Change as little as does it. The change is read by a person, next to its effect on the results.
 
 ## The tables of a query
 
-`scenarios` has a row for each scenario with its `run`, and `solves` one for each solve with its
-`objective`. An entry of the spec is `primal.<variable>`, `dual.<constraint>`, `expression.<name>`,
-`source.<input>`, or `terms.<constraint>` for the terms of an equation. Each has its dimensions,
-`value` and `run`, so `join scenarios using (run)` says which scenario a row is of. A query that
-names a table there is none of is answered with those there are.
+`scenarios` has a row for each scenario with its `run` and whether that has a solution, as
+`answered`, and `solves` one for each solve with its `objective`. An entry of the spec is
+`primal.<variable>`, `dual.<constraint>`, `expression.<name>`, `source.<input>`,
+`terms.<constraint>` for the terms of an equation, or `maths."<expression>"` for any expression over
+them. Each has its dimensions, `value` and `run`, so `join scenarios using (run)` says which scenario
+a row is of. A query that names a table there is none of is answered with those there are.
 
 ## A change beside the project
 

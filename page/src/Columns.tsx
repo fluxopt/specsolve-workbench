@@ -7,7 +7,7 @@ import { Menu } from './parts'
 import { isPart, PARTS } from './steps'
 import { narrowed, Values } from './Values'
 import { across, again, CHANNELS, chosen, drawnAs, held, isDrawn, isFree, isLong, keeping, kindOf, labels, marks, misfit, moved, SCENARIO, several, stepping, together, traded, settled, usual, without, type Channel, type Drawn, type Left, type Scope, type View } from './view'
-import { useWorkspace } from './workspace'
+import { isAnswered, useWorkspace } from './workspace'
 
 export const MARKS: Record<Drawn, string> = { area: 'Area', line: 'Line', duration: 'Duration curve', bar: 'Bars', cells: 'Heat map', days: 'Hour by day', map: 'Map', flows: 'Flows', sankey: 'Sankey', table: 'Table' }
 const FEATURES: Record<Channel, string> = { x: 'X axis', color: 'Colour', facet: 'Panels' }
@@ -277,7 +277,7 @@ function Ways({ dim, scope, view, moves }: { dim: string; scope: Scope; view: Vi
   const { known: cases } = useWorkspace()
   const channel = channelOf(view, dim)
   const some = labels(scope, dim)
-  const every = dim === SCENARIO ? cases.filter((one) => one.run?.status === 'optimal' && one.name !== view.against).map((one) => one.name) : scope.dims[dim]!.labels.map(String)
+  const every = dim === SCENARIO ? cases.filter((one) => isAnswered(one) && one.name !== view.against).map((one) => one.name) : scope.dims[dim]!.labels.map(String)
   const isOne = channel === null && (dim in view.at || some.length === 1)
   const off = together(view, dim, scope, left)
   const other = (next: View) => besides(view, again(next, wanted, scope), dim, scope)

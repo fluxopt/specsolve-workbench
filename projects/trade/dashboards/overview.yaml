@@ -1,11 +1,15 @@
 title: Overview
 description: What the year costs in each scenario, who supplies whom, and what makes it differ from the first.
 filters: {scenario: many}
+# The view with the key figures: a row per scenario, the first number shown first.
+figures: headline
+# Every board has these colours.
+colors: {fuel: {sun: yellow, wind: blue, water: teal, nuclear: purple, coal: red, gas: orange}}
 tiles:
   - title: Key figures
     summary: figures
   - title: What each zone sends to another
-    show: flow
+    show: hours * flow
     mark: map
     x: origin
     to: zone
@@ -14,14 +18,14 @@ tiles:
     over: {snapshot: sum}
     place: {width: 12}
   - title: Energy by fuel
-    show: output
+    show: hours * output
     mark: bar
     x: scenario
     color: fuel
     over: {snapshot: sum, zone: sum}
     place: {width: 4}
   - title: Average price
-    show: dual.balance
+    show: dual(balance) / hours
     mark: map
     x: zone
     facet: scenario

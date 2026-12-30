@@ -55,6 +55,13 @@ def test_every_page_is_answered(client, path: str):
     assert client.get(f'/api/{path}').status_code == 200
 
 
+def test_an_expression_is_answered_as_an_entry_or_with_why_not(client):
+    found = client.get('/api/expression', params={'text': 'weight * p'})
+    assert (found.status_code, found.json()['table']) == (200, 'maths.weight * p')
+    refused = client.get('/api/expression', params={'text': 'weight * q'})
+    assert refused.status_code == 422 and "'q' not found" in refused.json()['problems'][0]
+
+
 def test_the_differences_are_those_of_the_cases_asked_for(client):
     found = client.get('/api/differences?case=no_new_gas&case=base').json()
     assert found['first'] == 'base', 'whichever is asked for first'
@@ -226,11 +233,11 @@ def until(true) -> None:
 @pytest.mark.parametrize(
     ('asked', 'problem'),
     [
-        pytest.param({'scenario': 'nope'}, 'scenarios/nope.yaml does not exist', id='no such scenario'),
-        pytest.param({'scenario': 'base', 'levers': {'nope': 1}}, "no lever 'nope'", id='no such lever'),
+        pytest.param({'scenario': 'nope'}, "scenarios.yaml has no scenario 'nope'", id='no such scenario'),
+        pytest.param({'scenario': 'base', 'levers': {'nope': 1}}, "there is no lever 'nope'", id='no such lever'),
         pytest.param({'scenario': 'base', 'levers': {'solar_cost': 'x'}}, 'Write a float', id='text for a number'),
         pytest.param(
-            {'scenario': 'base', 'levers': {'co2_policy': 'x'}}, 'lets it be: none, tightening', id='no choice'
+            {'scenario': 'base', 'levers': {'co2_policy': 'x'}}, 'It can be: none, tightening', id='no choice'
         ),
     ],
 )

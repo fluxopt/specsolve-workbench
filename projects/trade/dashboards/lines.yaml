@@ -17,17 +17,17 @@ tiles:
     over: {snapshot: sum}
     description: Below zero, the system gets cheaper by that much in a year.
   - title: Who sends to whom
-    show: flow
+    show: hours * flow
     mark: sankey
     x: origin
     to: zone
     over: {snapshot: sum}
-  - title: What meets the load of a zone
+  - title: What meets the load of a zone, on average
     show: terms.balance
     mark: bar
     x: zone
     color: term
-    over: {snapshot: sum}
+    over: {snapshot: mean}
   - title: From the fuels to the load
     view: energy
     mark: sankey

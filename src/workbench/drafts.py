@@ -128,8 +128,12 @@ def start(project: Project, folder: Path, name: str, about: str = '', *, along: 
         _bring(root, draft.root, changes.paths(root, 'HEAD'))
         commit(draft, 'What had changed in the project')
     for one in {one.run: one for one in runs.latest(runs.every(folder)).values()}.values():
-        runs.link(folder / one.run, draft.runs / one.run)
-        shutil.copy2(folder / f'{one.run}.json', draft.runs)
+        if one.given:
+            draft.runs.mkdir(parents=True, exist_ok=True)
+            (draft.runs / one.run).symlink_to((folder / one.run).resolve())
+        else:
+            runs.link(folder / one.run, draft.runs / one.run)
+            shutil.copy2(folder / f'{one.run}.json', draft.runs)
     return draft
 
 
@@ -268,7 +272,7 @@ def propose(draft: Draft, title: str, text: str = '') -> dict[str, Any]:
             changes nothing, or what git refuses.
     """
     project = Project(draft.root)
-    if problems := check(project):
+    if problems := check(project, draft.runs):
         raise ProjectError(*problems)
     if not title.strip():
         raise ProjectError('A pull request needs a title. Say what the change does')
@@ -341,7 +345,7 @@ def _told(project: Project, folder: Path, one: dict[str, Any]) -> list[str]:
     if not now.get('solved'):
         return [head, 'It is not solved yet.' if 'run' in now else 'It cannot be solved.']
     was = before and before.get('solved') and before['run']
-    beside = 'before' if was else next(iter(project.scenarios))
+    beside = 'before' if was else project.ordered(project.scenarios)[0]
     if not was and beside == name:
         return [head, 'It was not solved before.']
     try:

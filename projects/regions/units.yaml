@@ -1,0 +1,14 @@
+# What each quantity is in. Nothing is converted, but MW added up over hours are MWh, and a chart says so.
+hours: h
+load: MW
+capacity: MW
+power: MW
+size: MWh
+cost: EUR/MWh
+p: MW
+charge: MW
+discharge: MW
+level: MWh
+shed: MW
+spend: EUR
+dual.balance: EUR/MW

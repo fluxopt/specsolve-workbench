@@ -10,7 +10,7 @@ import { DRAFT, go, link, said } from './place'
 import { Redrawn } from './Redrawn'
 import { Moves } from './Summary'
 import { arranged, held, nameOf, tileOf, type Scope, type View } from './view'
-import { useWorkspace } from './workspace'
+import { isAnswered, useWorkspace } from './workspace'
 
 type Since = 'HEAD' | 'main' | 'cases'
 const MOST = 8
@@ -107,7 +107,7 @@ function Effect({ of }: { of: Changes['scenarios'][number] }) {
   const { scenario, state, before, now } = of
   if (state === 'removed') return <p>{scenario} is removed.</p>
   if (now && 'problems' in now) return <Problems error={now.problems.join('\n')} />
-  const base = known.find((one) => one.filed && one.name !== scenario && one.run?.status === 'optimal')
+  const base = known.find((one) => one.filed && one.name !== scenario && isAnswered(one))
   if (!isSolved(now))
     return (
       <div className="notice">
@@ -194,14 +194,14 @@ function Answer({ data, names }: { data: Comparison; names: [string, string] }) 
   const [picked, setPicked] = useState(data.quantities[0] ?? data.prices[0])
   const [all, setAll] = useState(false)
   const ended = data.objective.rows.flatMap((row) => [row.termination_condition, row.termination_condition_other]).filter((how) => how !== undefined && how !== 'optimal')
-  if (ended.length > 0) return <p>One of them has no answer: {String(ended[0])}. Its case on the left says why.</p>
+  if (!data.answered.every(Boolean)) return <p>One of them has no answer: {String(ended[0])}. Its case on the left says why.</p>
   if (!picked) return <p>Every number of the answer is the same.</p>
   const some = (moves: Move[]) => (all ? moves : moves.slice(0, MOST))
   const more = Math.max(data.quantities.length, data.prices.length) > MOST && !all
   const [one, other] = names
   const name = (move: Move) => (
     <button className="plain" aria-pressed={move === picked} onClick={() => setPicked(move)}>
-      {nameOf(move.tile.show!)}
+      {nameOf(move.tile.title)}
     </button>
   )
   return (
@@ -225,7 +225,7 @@ function Answer({ data, names }: { data: Comparison; names: [string, string] }) 
 /** The entry that is picked, of both runs, held at the label where it moved. */
 function Before({ move, runs, names }: { move: Move; runs: [string, string]; names: [string, string] }) {
   const { entries, dims, to, known } = useWorkspace()
-  const entry = entries.find((one) => one.table === move.tile.show)
+  const entry = entries.find((one) => one.table === move.tile.title)
   const scope = entry && { entry, dims, cases: names, keep: {}, range: {} }
   const view = scope && alongside(move, scope)
   const { data } = useTile(scope && view ? tileOf(view, scope) : null, { [names[0]]: runs[0], [names[1]]: runs[1] })
