@@ -40,6 +40,8 @@ test('a balance is supply above zero and use below it, in the colours that both 
   expect(Math.max(...above.map((one) => one.bottom)), 'gas is above it').toBeLessThan(foot + 2)
   const [low, high] = [Math.max(...all.map((one) => one.bottom)) - foot, foot - Math.min(...all.map((one) => one.top))]
   expect(low / high, 'and one side is as high as the other').toBeCloseTo(1, 1)
+  await page.getByRole('button', { name: 'Change from dear_gas' }).click()
+  await expect(page.locator('main'), 'below zero is another thing in a change').toContainText('Below it, less goes in or more goes out.')
 })
 
 test('a bar of a balance says each of its terms with its sign, and that they come to nothing is not said', async ({ page, request }) => {

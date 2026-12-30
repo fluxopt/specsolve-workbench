@@ -63,7 +63,7 @@ function Explorer({ scope, view }: { scope: Scope; view: View }) {
           <p className="lede">
             {sentence(entry.description)}
             {kind === 'dual' && '. Shown is its price: how far the objective of a solve moves when the limit moves by one.'}
-            {kind === 'terms' && '. What goes in is above zero, and what goes out is below it.'}
+            {kind === 'terms' && (view.against ? '. Above zero, more goes in or less goes out. Below it, less goes in or more goes out.' : '. What goes in is above zero, and what goes out is below it.')}
           </p>
         </div>
         <Pinning scope={scope} view={view} />
