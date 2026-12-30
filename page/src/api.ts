@@ -89,7 +89,7 @@ export interface Dimension {
 
 /** How labels are put together: added up, averaged, or the highest or lowest of them. */
 export type How = 'sum' | 'mean' | 'max' | 'min'
-export type Mark = 'table' | 'bar' | 'grouped' | 'line' | 'area' | 'cells' | 'map'
+export type Mark = 'table' | 'bar' | 'grouped' | 'line' | 'area' | 'cells' | 'map' | 'sankey'
 /** Where a tile is on its board of 12 columns. What it leaves open is up to `grid.ts`. */
 export interface Place {
   left: number | null
@@ -108,6 +108,8 @@ export interface Tile {
   y: string | null
   color: string | null
   facet: string | null
+  /** The column that has the other end of what runs from each label across. */
+  to: string | null
   at: Record<string, Cell | Cell[]>
   range: Record<string, [Cell, Cell]>
   every: Record<string, string | number>
@@ -135,8 +137,8 @@ export interface Drawing {
   lasting?: string
   /** Whether they are prices or shares, two of which come to nothing together. */
   rate?: boolean
-  /** The longitude and the latitude of each label. */
-  places?: Record<string, [number, number]>
+  /** The longitude and the latitude of each label, by the column that has it, and the file that says so. */
+  places?: Record<string, { file: string; at: Record<string, [number, number]> }>
   terms?: Terms
 }
 export type Shown = Tile & ({ problem: string } | (Table & Drawing))

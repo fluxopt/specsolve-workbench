@@ -25,7 +25,7 @@ def checked(project: Project, capsys: pytest.CaptureFixture) -> list[dict]:
     return report['problems']
 
 
-@pytest.mark.parametrize('name', ['pathway', 'regions'])
+@pytest.mark.parametrize('name', ['pathway', 'regions', 'trade'])
 def test_a_project_as_committed_has_no_problem(name: str, capsys):
     assert checked(Project(PATHWAY.parent / name), capsys) == []
 

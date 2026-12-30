@@ -7,7 +7,7 @@ import { CaseDialog, TryDialog } from './Case'
 import { huesOf, Named, painted } from './chart'
 import { label, short } from './format'
 import { Mark } from './parts'
-import { kindOf, nameOf } from './view'
+import { kindOf, nameOf, type Drawn } from './view'
 import { figuresIn, useWorkspace, type Case } from './workspace'
 
 const KINDS = { source: 'Inputs', primal: 'Decisions', expression: 'Results', terms: 'Balances', dual: 'What each constraint costs' }
@@ -109,6 +109,9 @@ function Entries({ title, entries, done }: { title: string; entries: Entry[]; do
   )
 }
 
+/** What has another use for the place of a colour. */
+const UNPAINTED: Drawn[] = ['cells', 'flows', 'sankey']
+
 /** The dimensions, whose labels cut every chart of the explorer at once. */
 function Dimensions({ dimensions }: { dimensions: Dimension[] }) {
   const { kept: { keep, range }, setKept, view, scope } = useWorkspace()
@@ -137,7 +140,7 @@ function Dimensions({ dimensions }: { dimensions: Dimension[] }) {
               <div className="labels">
                 {labels.map((one) => (
                   <button key={one} className={kept.length && !kept.includes(one) ? 'item faded' : 'item'} aria-pressed={kept.includes(one)} onClick={() => pick(one)}>
-                    {view?.color === dim.name && <span className="dot" style={{ background: colour(one) }} />}
+                    {view?.color === dim.name && !UNPAINTED.includes(view.mark!) && <span className="dot" style={{ background: colour(one) }} />}
                     <span className="grow">{label(one)}</span>
                   </button>
                 ))}

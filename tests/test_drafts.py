@@ -217,13 +217,18 @@ def test_work_that_is_nowhere_else_is_not_dropped_unasked(home):
     assert git(home.root, 'branch', '--list') == '* main'
 
 
-def test_a_commit_has_the_files_it_names_alone(home):
+@pytest.mark.parametrize('known', [pytest.param(False, id='new files'), pytest.param(True, id='files that git knows')])
+def test_a_commit_has_the_files_it_names_alone(home, known: bool):
     draft = drafts.start(home, folder(home), 'one')
-    for name in ('n?w', 'new'):
-        (draft.root / 'scenarios' / f'{name}.yaml').write_text('levers: {demand: 0.6}')
-    assert drafts.commit(draft, 'new', 'scenarios/n?w.yaml')
-    assert drafts.state(draft)['files'] == ['scenarios/new.yaml'], 'a name is no pattern'
-    assert git(draft.root, 'diff', '--cached', '--name-only') == '', 'and nothing else is on its way'
+    for demand in (0.5, 0.6) if known else (0.6,):
+        drafts.commit(draft, 'both')
+        for name in ('n?w', 'new'):
+            (draft.root / 'scenarios' / f'{name}.yaml').write_text(f'levers: {{demand: {demand}}}')
+    assert drafts.commit(draft, 'one of them', 'scenarios/n?w.yaml')
+    assert git(draft.root, 'status', '--porcelain', '.').split() == [
+        'M' if known else '??',
+        'dispatch/scenarios/new.yaml',
+    ], 'a name is no pattern, and nothing else is on its way'
 
 
 def test_runs_are_no_change_where_git_does_not_ignore_them(home):

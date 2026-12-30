@@ -11,7 +11,6 @@ A term is worked out once for each run and kept beside the runs, under
 
 from __future__ import annotations
 
-import os
 from collections.abc import Iterator, Mapping, Sequence
 from dataclasses import dataclass
 from functools import cached_property
@@ -28,7 +27,7 @@ from mathspec.errors import MathSpecError
 from mathspec.spec import Spec
 
 from workbench import nature
-from workbench.project import ProjectError, Settings
+from workbench.project import ProjectError, Settings, whole
 
 #: The column that says which term a number is of.
 TERM = 'term'
@@ -185,9 +184,8 @@ def kept(runs: Path, run: str, name: str, sweep: Mapping[str, Any] | None = None
         except MathSpecError as error:
             raise ProjectError(f"'{name}' cannot be taken apart: {error}") from error
         file.parent.mkdir(parents=True, exist_ok=True)
-        half = file.with_name(f'.{name}.{os.getpid()}.{id(rows)}')
-        rows.write_parquet(half)
-        half.replace(file)
+        with whole(file) as part:
+            rows.write_parquet(part)
     return file
 
 

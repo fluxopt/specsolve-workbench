@@ -116,10 +116,13 @@ def read(project: Project, runs: Path) -> dict[str, Any]:
         *([_dimension(warehouse, sliced, 'number', 'what the sweep solves one after the other', swept=True)] if sliced else []),
         *(_dimension(warehouse, name, KINDS.get(one.dtype, 'text'), one.description or '') for name, one in declared.items()),
     ]  # fmt: skip
-    placed = places.files(project)
+    placed, aliases = (
+        places.files(project),
+        {name: dim for one in natures.values() for name, dim in one.aliases.items()},
+    )
     for one in dimensions:
         one['stands'] = project.settings.weights.get(one['name'])
-        one['placed'] = one['name'] in placed
+        one['placed'] = one['name'] in placed or aliases.get(one['name']) in placed
     return {'entries': list(found.values()), 'dimensions': dimensions}
 
 

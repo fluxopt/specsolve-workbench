@@ -1,0 +1,38 @@
+title: Lines
+description: Which lines are full, what more capacity on one is worth, and what passes through each zone.
+filters: {scenario: one}
+tiles:
+  - title: How full each line is
+    show: loading
+    mark: map
+    x: origin
+    to: zone
+    over: {snapshot: mean}
+    description: The average share of its capacity, in each direction.
+  - title: What one more MW changes in the cost
+    show: dual.transfer
+    mark: map
+    x: origin
+    to: zone
+    over: {snapshot: sum}
+    description: Below zero, the system gets cheaper by that much in a year.
+  - title: Who sends to whom
+    show: flow
+    mark: sankey
+    x: origin
+    to: zone
+    over: {snapshot: sum}
+  - title: What meets the load of a zone
+    show: terms.balance
+    mark: bar
+    x: zone
+    color: term
+    over: {snapshot: sum}
+  - title: From the fuels to the load
+    view: energy
+    mark: sankey
+    x: source
+    to: target
+    y: twh
+    unit: TWh
+    place: {width: 12}

@@ -32,6 +32,8 @@ from workbench.project import Project, ProjectError
 
 #: Who a commit is by, where git does not know who works here.
 SOMEBODY = ('-c', 'user.name=workbench', '-c', 'user.email=workbench@localhost')
+#: A file is meant by its name. Without this, git 2.56 takes ``n?w.yaml`` for ``new.yaml`` as well.
+NAMED = '--literal-pathspecs'
 #: How many entries that move a pull request names for each scenario.
 MOST = 6
 
@@ -190,8 +192,8 @@ def commit(draft: Draft, message: str, *files: str) -> bool:
     if not changed:
         return False
     who = () if git.asked(draft.root, 'var', 'GIT_COMMITTER_IDENT') else SOMEBODY
-    git.told(draft.root, 'add', '--all', '--', *changed)
-    git.told(draft.root, *who, 'commit', '--quiet', '--message', message, '--', *changed)
+    git.told(draft.root, NAMED, 'add', '--all', '--', *changed)
+    git.told(draft.root, NAMED, *who, 'commit', '--quiet', '--message', message, '--', *changed)
     return True
 
 
