@@ -65,11 +65,9 @@ def rested(client: TestClient, name: str = 'one') -> dict:
 def test_a_draft_is_served_like_the_project(server, home):
     run(home, 'base', runs=home.root / 'runs')
     client = server()
-    assert client.get('/api/project').json()['draft'] is None
     made = client.post('/api/drafts', json={'name': 'one', 'about': 'a try'})
-    assert (made.status_code, made.json()['about'], made.json()['commits']) == (201, 'a try', 0)
+    assert (made.status_code, made.json()['about'], made.json()['commits']) == (201, 'a try', [])
     draft = '/drafts/one/api'
-    assert client.get(f'{draft}/project').json()['draft'] == 'one'
     assert client.get(f'{draft}/figures').json() == client.get('/api/figures').json(), 'the same runs answer both'
     assert client.put(f'{draft}/scenarios/new', json={'levers': {'demand': 0.5}}).status_code == 204
     job = client.post(f'{draft}/jobs', json={'scenario': 'new'}).json()
@@ -78,7 +76,23 @@ def test_a_draft_is_served_like_the_project(server, home):
     assert [one['scenario'] for one in client.get(f'{draft}/figures').json()['rows']] == ['base', 'new']
     assert 'new' not in client.get('/api/project').json()['scenarios'], 'the project stays as it is'
     (one,) = client.get('/api/drafts').json()['drafts']
-    assert (one['commits'], one['files'], one['base']) == (1, [], 'main'), 'a save is a commit'
+    assert (len(one['commits']), one['files'], one['base']) == (1, [], 'main'), 'a save is a commit'
+
+
+def test_a_draft_has_the_name_of_its_project(server, home, tmp_path: Path):
+    """The folder of a draft is called as the draft is, and the project was too where it is a whole repository."""
+    whole = tmp_path / 'whole'
+    git(tmp_path, 'clone', '-q', str(tmp_path / 'origin.git'), 'whole')
+    git(
+        whole,
+        'mv',
+        *(f'dispatch/{one}' for one in ('project.yaml', 'model.yaml', 'data', 'bindings', 'scenarios')),
+        '.',
+    )
+    git(whole, '-c', 'user.name=a', '-c', 'user.email=a@b', 'commit', '-qm', 'the project alone')
+    with TestClient(create_app(whole, whole / 'runs', ['localhost']), base_url='http://localhost') as client:
+        assert client.post('/api/drafts', json={'name': 'one'}).status_code == 201
+        assert client.get('/drafts/one/api/project').json()['name'] == 'whole'
 
 
 def test_every_save_in_a_draft_is_a_commit_that_says_what_it_is_of(server, home):
@@ -181,7 +195,8 @@ def test_an_agent_works_in_a_draft_and_what_it_does_is_a_commit(server, home):
     assert told.startswith('Add a scenario\nwith less demand\n') and 'workbench guide' in told
     message = git(root, 'log', '-1', '--format=%B')
     assert message.startswith('Add a scenario\n\nwith less demand\n\nThe agent said:\n\nI read')
-    assert (now['commits'], now['files']) == (1, [])
+    assert (len(now['commits']), now['files']) == (1, [])
+    assert (now['commits'][0]['message'], now['commits'][0]['by']) == (message, 'somebody'), 'the page has it to read'
     client.post('/api/drafts/one/agent', json={'text': 'And another'})
     rested(client)
     assert (
@@ -200,7 +215,7 @@ def test_an_agent_is_stopped_and_what_it_has_done_is_kept(server):
         assert refused.status_code == 422 and "at work in 'one'" in refused.json()['problems'][0]
     client.delete('/api/drafts/one/agent')
     now = client.get('/api/drafts/one').json()
-    assert (now['busy'], now['tasks'][0]['state'], now['commits']) == (False, 'stopped', 1)
+    assert (now['busy'], now['tasks'][0]['state'], len(now['commits'])) == (False, 'stopped', 1)
 
 
 def test_an_agent_that_does_not_end_when_told_is_ended(server, monkeypatch: pytest.MonkeyPatch):

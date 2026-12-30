@@ -7,11 +7,12 @@ import '@fontsource-variable/instrument-sans'
 import { client, useChanges, useCheck, useJobs, useSilent, waiting } from './api'
 import { Boards, Stale } from './Boards'
 import { Named } from './chart'
+import { Switcher } from './Beside'
 import { Details, Explore } from './Explore'
 import { took } from './format'
 import { Model } from './Model'
 import { Menu, Problems, Whole } from './parts'
-import { back, go, link, TABS, type Tab } from './place'
+import { back, DRAFT, go, link, TABS, type Tab } from './place'
 import { Review } from './Review'
 import { Sql } from './Sql'
 import { SolveAll, Tree } from './Tree'
@@ -29,7 +30,7 @@ function App() {
   const at = `${name}?${place.asked}`
   useEffect(() => {
     middle.current?.scrollTo(0, 0)
-    document.title = [TABS[tab], project.name].join(' · ')
+    document.title = [TABS[tab], DRAFT, project.name].filter(Boolean).join(' · ')
   }, [tab, name, project.name])
   const Page = PAGES[tab]
   const done = () => (setFind(''), setOpen(false))
@@ -70,8 +71,7 @@ interface TopProps {
   done: () => void
 }
 function Top({ find, setFind, toggle, open, done }: TopProps) {
-  const { project } = useWorkspace()
-  const { data: changes } = useChanges('HEAD')
+  const { data: changes } = useChanges(DRAFT ? 'main' : 'HEAD')
   const input = useRef<HTMLInputElement>(null)
   useEffect(() => {
     const focus = (event: KeyboardEvent) => {
@@ -89,11 +89,11 @@ function Top({ find, setFind, toggle, open, done }: TopProps) {
   }
   const files = changes?.files.length ?? 0
   return (
-    <header className="top">
+    <header className={DRAFT ? 'top draft' : 'top'}>
       <button className="btn menu" aria-expanded={open} aria-controls="left" onClick={toggle}>
         Browse
       </button>
-      <strong>{project.name}</strong>
+      <Switcher />
       <input ref={input} type="search" className="find" placeholder="Search the model  Ctrl K" aria-label="Search the model" value={find} onChange={(event) => setFind(event.target.value)} onKeyDown={keys} />
       <span className="grow" />
       <Solving />
@@ -132,12 +132,12 @@ function Tabs() {
 function Solving() {
   const { data: jobs = [] } = useJobs()
   const open = jobs.filter(waiting)
-  const running = open.find((job) => job.state === 'running')
-  if (!running) return null
+  const first = open.find((job) => job.state === 'running') ?? open.at(-1)
+  if (!first) return null
   return (
     <span className="note solving" role="status">
       <span className="busy" aria-hidden="true" />
-      Solving {running.label}, {took(running.started!, null)}
+      {first.started ? `Solving ${first.label}, ${took(first.started, null)}` : `${first.label} waits for another solve`}
       {open.length > 1 && `, ${open.length - 1} waiting`}
     </span>
   )

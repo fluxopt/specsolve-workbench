@@ -127,7 +127,7 @@ def create_app(root: Path, folder: Path, hosts: list[str] | None = None, agent: 
             return JSONResponse({'problems': ['A page of another site cannot change anything here']}, status_code=403)
         return await answer(request)
 
-    _project(app, root, folder, queue)
+    _project(app, root.name, root, folder, queue)
     _drafts(app, Project(root), folder, queue, agents)
     _page(app)
     return app
@@ -213,7 +213,7 @@ def _drafts(app: FastAPI, project: Project, folder: Path, queue: Queue, agents: 
             return await HTMLResponse(said, status_code=404)(scope, receive, send)
         if draft.root not in apps:
             made = FastAPI(title=f'workbench, draft {name}')
-            _project(made, draft.root, draft.runs, queue, draft)
+            _project(made, project.root.name, draft.root, draft.runs, queue, draft)
             _page(made)
             apps[draft.root] = made
         return await apps[draft.root](scope, receive, send)
@@ -221,8 +221,8 @@ def _drafts(app: FastAPI, project: Project, folder: Path, queue: Queue, agents: 
     app.mount('/drafts/{name}', over)
 
 
-def _project(app: FastAPI, root: Path, folder: Path, queue: Queue, draft: Draft | None = None) -> None:
-    """The endpoints over one project folder, which is that of *draft* where there is one. A save is a commit there."""
+def _project(app: FastAPI, name: str, root: Path, folder: Path, queue: Queue, draft: Draft | None = None) -> None:
+    """The endpoints over a folder of the project *name*: its own, or that of *draft*, in which a save is a commit."""
     checks, drawings = Memory(10), Memory(200)
 
     def remembered(about: Any, work: Callable[[], Any]) -> Any:
@@ -246,8 +246,7 @@ def _project(app: FastAPI, root: Path, folder: Path, queue: Queue, draft: Draft 
     def project() -> dict[str, Any]:
         found = Project(root)
         return {
-            'name': found.root.name,
-            'draft': draft and draft.name,
+            'name': name,
             'levers': {name: lever.model_dump() for name, lever in found.settings.levers.items()},
             'scenarios': {name: scenario.model_dump() for name, scenario in found.scenarios.items()},
             'views': list(found.views),

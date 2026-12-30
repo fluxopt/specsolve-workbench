@@ -137,7 +137,9 @@ def _drafts(project: Project, folder: Path, args: argparse.Namespace) -> list[di
     found = [drafts.state(draft) for draft in drafts.every(project, folder)]
     if not args.json:
         for one in found:
-            commits, files = (drafts.counted(*one) for one in ((one['commits'], 'commit'), (len(one['files']), 'file')))
+            commits, files = (
+                drafts.counted(*one) for one in ((len(one['commits']), 'commit'), (len(one['files']), 'file'))
+            )
             print(f'{one["name"]:<20} {commits}, {files} not committed  {one["pull"] or ""}'.rstrip())
             print(f'    {one["path"]}')
     return found

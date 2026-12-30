@@ -34,7 +34,7 @@ def test_a_draft_has_the_answers_of_the_project_and_changes_none_of_it(home):
     (one,) = drafts.every(home, folder(home))
     assert drafts.state(one) == {
         'name': 'dearer', 'path': str(draft.root), 'branch': 'draft/dearer', 'about': 'coal at twice its cost',
-        'base': 'main', 'commits': 0, 'files': ['data/units.csv'], 'unsent': 0, 'pull': None, 'link': None,
+        'base': 'main', 'commits': [], 'files': ['data/units.csv'], 'unsent': 0, 'pull': None, 'link': None,
     }  # fmt: skip
 
 
@@ -72,7 +72,10 @@ def test_a_draft_is_compared_with_the_branch_it_was_started_from(home):
     assert drafts.commit(draft, 'one more') and not drafts.commit(draft, 'nothing more')
     found = changes.read(Project(draft.root), draft.runs, 'main')
     assert [file['path'] for file in found['files']] == ['scenarios/new.yaml'], 'and not mine.yaml as well'
-    assert (drafts.state(draft)['base'], drafts.state(draft)['commits']) == ('mine', 1)
+    assert (drafts.state(draft)['base'], [one['message'] for one in drafts.state(draft)['commits']]) == (
+        'mine',
+        ['one more'],
+    )
 
 
 def test_what_no_commit_has_comes_along(home):
@@ -84,7 +87,7 @@ def test_what_no_commit_has_comes_along(home):
     for draft, scenarios in ((without, {'base', 'peak'}), (along, {'base', 'new'})):
         assert (draft.root / 'data' / 'big.secret').read_text() == '1'
         assert set(Project(draft.root).scenarios) == scenarios
-    assert [drafts.state(draft)['commits'] for draft in (without, along)] == [0, 1]
+    assert [len(drafts.state(draft)['commits']) for draft in (without, along)] == [0, 1]
     assert changes.paths(home.root, 'HEAD') == ['scenarios/new.yaml', 'scenarios/peak.yaml'], 'the project keeps them'
 
 
@@ -237,7 +240,7 @@ def test_the_command_line_does_all_of_it(home, gh: Path, capsys: pytest.CaptureF
         'in its folder it needs no name'
     )
     (one,) = json.loads(said('draft', 'list', '--json', project=root))
-    assert (one['name'], one['about'], one['commits']) == ('one', 'more of it', 1), 'a draft knows of the others'
+    assert (one['name'], one['about'], len(one['commits'])) == ('one', 'more of it', 1), 'a draft knows of the others'
     assert 'It is not solved yet.' in said('review', '--branch', project=root)
     assert said('review', project=root) == 'Nothing has changed.\n', 'since the last commit'
     for command, message in (

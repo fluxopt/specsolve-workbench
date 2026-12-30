@@ -148,8 +148,9 @@ def state(draft: Draft) -> dict[str, Any]:
 
     Returns:
         ``name``, ``path``, ``branch`` and ``about``; ``base``, the branch it
-        is a change of; ``commits``, how many it has; ``files``, what has
-        changed since the last of them; ``unsent``, how many are on no remote;
+        is a change of; ``commits``, those it has, the last one first, each
+        with who wrote it, when, and its message; ``files``, what has changed
+        since the last of them; ``unsent``, how many are on no remote;
         ``pull``, the address of its pull request; and ``link``, where one can
         be opened by hand.
     """
@@ -161,7 +162,7 @@ def state(draft: Draft) -> dict[str, Any]:
         'branch': draft.branch,
         'about': git.asked(root, 'config', f'{config}.description') or '',
         'base': _base(draft),
-        'commits': int(git.asked(root, 'rev-list', '--count', f'{start}..HEAD') or 0) if start else 0,
+        'commits': _commits(root, start) if start else [],
         'files': changes.paths(root, 'HEAD'),
         'unsent': int(git.asked(root, 'rev-list', '--count', f'{start}..HEAD', '--not', '--remotes') or 0)
         if start
@@ -169,6 +170,12 @@ def state(draft: Draft) -> dict[str, Any]:
         'pull': git.asked(root, 'config', f'{config}.pull'),
         'link': git.asked(root, 'config', f'{config}.link'),
     }
+
+
+def _commits(root: Path, start: str) -> list[dict[str, str]]:
+    keys = {'commit': '%h', 'by': '%an', 'at': '%aI', 'message': '%B'}
+    found = git.asked(root, 'log', '-z', f'--format={"%x1f".join(keys.values())}', f'{start}..HEAD') or ''
+    return [dict(zip(keys, map(str.strip, one.split('\x1f')), strict=True)) for one in found.split('\0') if one]
 
 
 def _base(draft: Draft) -> str:

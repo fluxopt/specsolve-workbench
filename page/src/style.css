@@ -126,6 +126,11 @@ input[type='range'] { accent-color: var(--fill); width: 200px; }
 /* The frame */
 .top { display: flex; align-items: center; gap: 10px; padding: 0 14px; border-bottom: 1px solid var(--line); }
 .top strong { font-size: 15px; }
+.top .over { display: flex; align-items: center; gap: 8px; padding: 5px 8px; margin-left: -8px; border-radius: 7px; white-space: nowrap; }
+.top .over:hover { background: var(--side); }
+.top .over > * { overflow: hidden; text-overflow: ellipsis; max-width: 26ch; }
+.top .draft-name { background: var(--wash); color: var(--accent); border-radius: 6px; padding: 2px 9px; font-weight: 600; }
+.top.draft { box-shadow: inset 0 3px var(--fill); }
 .top .find { width: 240px; }
 .top .menu { display: none; }
 .solving { display: inline-flex; align-items: center; gap: 7px; white-space: nowrap; }
@@ -300,7 +305,32 @@ th.text { text-align: left; }
 .diff .removed { background: var(--badwash); }
 .diff .hunk { color: var(--dim); }
 
+/* A draft */
+.panel { border: 1px solid var(--line); border-radius: 10px; padding: 12px 14px; margin-bottom: 20px; }
+.panel h2 { font-size: 18px; margin: 0 0 2px; }
+.panel .head .act { margin: 0; }
+.panel > .notice { margin: 12px 0 0; }
+.panel > :last-child, .panel .head .note { margin-bottom: 0; }
+.panel .history { margin: 8px 0 0; padding-left: 20px; }
+.panel .history li { margin-bottom: 6px; }
+.panel .history small { color: var(--dim); }
+.panel .words { max-width: 90ch; max-height: 320px; overflow: auto; }
+.agent { border-top: 1px solid var(--line); margin: 12px 0; padding-top: 12px; }
+.agent .asked { font-weight: 600; white-space: pre-wrap; margin-bottom: 3px; max-width: 90ch; }
+.agent .note { display: flex; align-items: center; gap: 7px; }
+.agent .saying { white-space: pre-wrap; overflow-wrap: anywhere; }
+.agent form { display: flex; flex-wrap: wrap; gap: 8px; align-items: end; margin-top: 10px; }
+.agent form textarea { flex: 1 1 320px; width: auto; field-sizing: content; }
+.panel textarea, .fields textarea { font: inherit; }
+
 /* Dialogs */
+.fields { display: grid; gap: 12px; margin-top: 12px; }
+.fields label { display: grid; gap: 4px; }
+.fields label.check { grid-template-columns: max-content minmax(0, 1fr); gap: 9px; align-items: start; }
+.fields label.check input { margin: 3px 0 0; }
+.fields small { display: block; color: var(--dim); }
+.fields .problems { margin: 0; }
+.fields .act { margin: 0; }
 dialog { border: 1px solid var(--line); border-radius: 12px; padding: 0; background: var(--bg); color: var(--ink); width: min(560px, calc(100vw - 24px)); max-height: calc(100dvh - 48px); box-shadow: 0 16px 50px #0004; }
 dialog::backdrop { background: #0006; }
 dialog .inside { padding: 16px 20px 18px; }
