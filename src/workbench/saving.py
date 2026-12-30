@@ -70,6 +70,53 @@ def dashboard(project: Project, name: str, board: Board) -> None:
         ProjectError: A name that is no file name, a file that has changed
             since it was read, or a dashboard the project would refuse.
     """
+    _put(_file(project, 'dashboards', name), _board(project, name, board))
+
+
+def shown(project: Project, name: str, board: Board) -> dict[str, Any]:
+    """The text of each tile of *board*, as its file has it or would once it is saved. Nothing is written.
+
+    Returns:
+        ``tiles``, each with its ``text``, comments above it included, and the
+        ``line`` it starts on; ``there``, whether there is such a file; and
+        ``saved``, whether it says all that *board* does.
+
+    Raises:
+        ProjectError: As :func:`dashboard`.
+    """
+    file, text = _file(project, 'dashboards', name), _board(project, name, board)
+    there = file.is_file()
+    saved = there and _read(text) == _read(file.read_text())
+    return {'tiles': _apart(file.read_text() if saved else text), 'there': there, 'saved': saved}
+
+
+def _read(text: str) -> Dashboard:
+    return Dashboard.model_validate(YAML(typ='safe').load(text))
+
+
+def _apart(text: str) -> list[dict[str, Any]]:
+    """The lines of each tile of a dashboard's *text*, with the comments above it, which are about it."""
+    written, lines = YAML().load(text), text.splitlines()
+    tiles = written['tiles']
+    dash = max(0, tiles.lc.item(0)[1] - 2)
+
+    def above(line: int) -> int:
+        """Where what is at *line* starts: with the comments over it, or a dash on a line of its own."""
+        while line and re.match(rf'\s{{0,{dash}}}(#|-\s*$)', lines[line - 1]):
+            line -= 1
+        return line
+
+    starts = [tiles.lc.item(at)[0] for at in range(len(tiles))]
+    after = [line for line, _ in map(written.lc.key, written) if line > starts[-1]]
+    ends = [*starts[1:], min(after, default=len(lines))]
+    return [
+        {'line': above(start) + 1, 'text': '\n'.join(lines[above(start) : max(above(end), start + 1)]).rstrip()}
+        for start, end in zip(starts, ends, strict=True)
+    ]
+
+
+def _board(project: Project, name: str, board: Board) -> str:
+    """The text of ``dashboards/<name>.yaml`` that says what *board* does, and what else the file says already."""
     file = _file(project, 'dashboards', name)
     if board.digest != digest(project, f'dashboards/{name}.yaml'):
         raise ProjectError(
@@ -97,7 +144,7 @@ def dashboard(project: Project, name: str, board: Board) -> None:
         if kept and placed.was in before.ca.items:
             tiles.ca.items[at] = before.ca.items[placed.was]
     written['tiles'] = tiles
-    _write(file, yaml, written, Dashboard)
+    return _dumped(file, yaml, written, Dashboard)
 
 
 def scenario(project: Project, name: str, one: Scenario) -> None:
@@ -116,7 +163,7 @@ def scenario(project: Project, name: str, one: Scenario) -> None:
         written['levers'] = _flow(one.levers)
     if one.patches:
         written['patches'] = _flow(one.patches)
-    _write(file, _yaml(), written, Scenario)
+    _put(file, _dumped(file, _yaml(), written, Scenario))
     try:
         Project(project.root).case(name)
     except ProjectError:
@@ -155,8 +202,8 @@ def _yaml() -> YAML:
     return yaml
 
 
-def _write(file: Path, yaml: YAML, written: CommentedMap, model: type[BaseModel]) -> None:
-    """*written* at *file*, once *model* accepts what the text says."""
+def _dumped(file: Path, yaml: YAML, written: CommentedMap, model: type[BaseModel]) -> str:
+    """*written* as the text of *file*, once *model* accepts what that says."""
     text = io.StringIO()
     yaml.dump(written, text)
     try:
@@ -165,7 +212,7 @@ def _write(file: Path, yaml: YAML, written: CommentedMap, model: type[BaseModel]
         raise ProjectError(
             *(f'{file.name}: {one["msg"].removeprefix("Value error, ")}' for one in error.errors())
         ) from error
-    _put(file, text.getvalue())
+    return text.getvalue()
 
 
 def _put(file: Path, text: str) -> None:

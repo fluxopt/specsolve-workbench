@@ -83,8 +83,10 @@ the largest comes first. *Undo* takes back every step, and nothing is in the fil
 it is saved. A phone has the tiles under each other, in the order of the file.
 
 The same menu gives the numbers of a tile as CSV, with every digit they have, and the
-tile as a PNG for a slide. The menu of the board prints all of it on one sheet, which
-the browser also saves as a PDF.
+tile as a PNG for a slide. *Show YAML* has the lines of the file that the tile is, with
+the line they start on, to copy to another board or to hand to an agent. Of a tile that is
+not saved yet it has what a save would write. The menu of the board prints all of it on one
+sheet, which the browser also saves as a PDF.
 
 *Try levers* solves a scenario with its levers moved. The answer joins the cases,
 and can be kept as a scenario file. The address of the page has all that is on

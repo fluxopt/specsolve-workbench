@@ -418,6 +418,14 @@ export const useSaveBoard = () =>
 export const boardFile = (name: string) => `dashboards/${name}.yaml`
 const save = (name: string, board: Board) => call<{ digest: string }>(`dashboards/${name}`, post(board, 'PUT'))
 
+/** The text of each tile of a board, as its file has it or would once it is saved, and the line it starts on. */
+export const useWritten = (name: string, board: Board) =>
+  useQuery({
+    queryKey: ['written', name, board],
+    queryFn: () => call<{ tiles: { line: number; text: string }[]; there: boolean; saved: boolean }>(`dashboards/${encodeURIComponent(name)}/text`, post(board)),
+    staleTime: 0,
+  })
+
 /** A tile of a board that is being changed. */
 export interface Placed {
   /** What it is told apart by while it moves. */

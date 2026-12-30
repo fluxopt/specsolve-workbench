@@ -4,11 +4,11 @@ import GridLayout, { type EventCallback } from 'react-grid-layout'
 
 import 'react-grid-layout/css/styles.css'
 
-import { another, type Dashboard, type Placed, type Shown, type Tile } from './api'
+import { another, boardFile, useWritten, type Board, type Dashboard, type Placed, type Shown, type Tile } from './api'
 import { Drawing } from './Explore'
 import { COLUMNS, GAP, laid, nudged, pixelsOf, ROW, ROWS, rowsFor, settled, spoken } from './grid'
 import { withLines } from './lines'
-import { Menu, Problems, Segment, useSize, Whole, Words } from './parts'
+import { Dialog, Menu, Problems, Segment, Snippet, useSize, Whole, Words } from './parts'
 import { go, link } from './place'
 import { saveNumbers, savePicture } from './save'
 import { keep as query } from './Sql'
@@ -23,6 +23,8 @@ const STEPS: Record<string, readonly [number, number]> = { ArrowLeft: [-1, 0], A
 interface Tiling {
   tiles: Placed[]
   board: Dashboard
+  /** The board with all that has changed since, as it would be saved. */
+  file: Board
   name: string
   /** The tile that was just added, by its id. */
   added: string | null
@@ -30,10 +32,13 @@ interface Tiling {
   edit: (tiles: Placed[], of?: string) => void
 }
 
-export function Tiles({ tiles, board, name, added, edit }: Tiling) {
+export function Tiles({ tiles, board, file, name, added, edit }: Tiling) {
   const [box, size] = useSize<HTMLDivElement>()
   const [needs, setNeeds] = useState<Record<string, number>>({})
   const [said, say] = useState('')
+  /** The tile whose text is shown, by its id. */
+  const [read, setRead] = useState<string | null>(null)
+  const reading = tiles.findIndex((one) => one.id === read)
   /** What becomes known of the heights while a tile is under the pointer: a narrower text is higher, which nobody asked to be written. */
   const held = useRef<Record<string, number> | null>(null)
   const need = useCallback((id: string, rows: number) => {
@@ -70,6 +75,7 @@ export function Tiles({ tiles, board, name, added, edit }: Tiling) {
         fresh={one.id === added}
         change={(tile, of) => edit(tiles.with(at, { ...one, tile: { ...one.tile, ...tile } }), of && `${of} of ${one.id}`)}
         nudge={stacked ? undefined : (event) => nudge(one.id, event)}
+        text={() => setRead(one.id)}
         copy={() => edit(tiles.toSpliced(at + 1, 0, { ...one, id: another(), was: null, tile: { ...one.tile, title: one.tile.title && `${one.tile.title} (copy)`, place: { ...one.tile.place, left: null } } }))}
         remove={tiles.length > 1 ? (of) => edit(tiles.toSpliced(at, 1), of && `${of} of ${one.id}`) : undefined}
       />
@@ -98,7 +104,28 @@ export function Tiles({ tiles, board, name, added, edit }: Tiling) {
       <p className="unseen" role="status">
         {said}
       </p>
+      {reading >= 0 && <Written name={name} file={file} at={reading} close={() => setRead(null)} />}
     </div>
+  )
+}
+
+/** The lines of the file that one tile is, to be read or copied. */
+function Written({ name, file, at, close }: { name: string; file: Board; at: number; close: () => void }) {
+  const { data, error } = useWritten(name, file)
+  const { line, text } = data?.tiles[at] ?? {}
+  return (
+    <Dialog title={called(file.tiles[at]!.tile)} close={close}>
+      {error && <Problems error={error} />}
+      {data && text !== undefined && (
+        <>
+          <Snippet file={data.saved ? `${boardFile(name)}, line ${line}` : boardFile(name)} text={text} />
+          {!data.saved && <p className="note">{data.there ? 'So it will be in the file once the board is saved.' : 'The project has no such file yet. It gets one with the first change that is saved.'}</p>}
+          <p className="note">
+            The command <code>workbench guide</code> explains every key.
+          </p>
+        </>
+      )}
+    </Dialog>
   )
 }
 
@@ -111,6 +138,8 @@ interface Carded {
   change: (tile: Partial<Tile>, of?: string) => void
   /** What an arrow key does on the grip, where tiles can be moved. */
   nudge?: (event: KeyboardEvent<HTMLButtonElement>) => void
+  /** Show the lines of the file that it is. */
+  text: () => void
   copy: () => void
   remove?: (of?: string) => void
 }
@@ -119,7 +148,7 @@ interface Carded {
 const called = ({ title, text }: Tile) => title || (text ?? '').replace(/^[\s#>*-]+/, '').split('\n')[0]!.slice(0, 60) || 'Text'
 
 /** One tile: its chart, with the numbers behind it one click away, and the way back to where it can be changed. */
-function TileCard({ placed: { id, was, of, tile }, board, name, need, fresh, change, nudge, copy, remove }: Carded) {
+function TileCard({ placed: { id, was, of, tile }, board, name, need, fresh, change, nudge, text, copy, remove }: Carded) {
   const { cases } = useWorkspace()
   const [as, setAs] = useState<'chart' | 'table'>('chart')
   const [writing, write] = useState(fresh && tile.text !== null)
@@ -172,6 +201,7 @@ function TileCard({ placed: { id, was, of, tile }, board, name, need, fresh, cha
               {own && <button onClick={() => (close(), change({ place: { ...tile.place, height: null } }))}>As high as its content</button>}
               {'rows' in shown && <button onClick={() => (close(), saveNumbers(words, withLines(shown)))}>Numbers as CSV</button>}
               <button onClick={() => (close(), failed(null), void savePicture(words, card.current!).catch(failed))}>Picture as PNG</button>
+              <button onClick={() => (close(), text())}>Show YAML</button>
               {tile.lines.length > 0 && <button onClick={() => (close(), change({ lines: [] }))}>Without {tile.lines.length === 1 ? 'its line' : 'its lines'}</button>}
               <button disabled={!remove} title={remove ? undefined : 'A board keeps its last tile'} onClick={() => (close(), remove!())}>
                 Remove
