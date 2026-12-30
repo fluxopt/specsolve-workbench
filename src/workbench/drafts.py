@@ -30,8 +30,6 @@ from workbench.check import check
 from workbench.memory import DRAWING
 from workbench.project import Project, ProjectError
 
-#: Who a commit is by, where git does not know who works here.
-SOMEBODY = ('-c', 'user.name=workbench', '-c', 'user.email=workbench@localhost')
 #: A file is meant by its name. Without this, git 2.56 takes ``n?w.yaml`` for ``new.yaml`` as well.
 NAMED = '--literal-pathspecs'
 #: How many entries that move a pull request names for each scenario.
@@ -101,9 +99,10 @@ def start(project: Project, folder: Path, name: str, about: str = '', *, along: 
 
     Raises:
         ProjectError: A name that is taken or no name, a project that is in no
-            repository or on no branch, or what git refuses.
+            repository or on no branch, a machine without git, or what git refuses.
     """
     root = project.root
+    git.told(root, '--version')
     if not re.fullmatch(r'\w[\w-]*', name):
         raise ProjectError(f"'{name}' cannot be the name of a draft. Use letters, digits, - and _")
     if runs.home_of(folder) != folder:
@@ -191,9 +190,8 @@ def commit(draft: Draft, message: str, *files: str) -> bool:
     changed = [file for file in changes.paths(draft.root, 'HEAD') if not files or file in files]
     if not changed:
         return False
-    who = () if git.asked(draft.root, 'var', 'GIT_COMMITTER_IDENT') else SOMEBODY
     git.told(draft.root, NAMED, 'add', '--all', '--', *changed)
-    git.told(draft.root, NAMED, *who, 'commit', '--quiet', '--message', message, '--', *changed)
+    git.told(draft.root, NAMED, *git.who(draft.root), 'commit', '--quiet', '--message', message, '--', *changed)
     return True
 
 

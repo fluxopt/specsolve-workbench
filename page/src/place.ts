@@ -9,8 +9,12 @@ export interface Place {
   asked: URLSearchParams
 }
 /** The draft that this page is over, or `null` where it is the project, and the way from here to the page of the project. A test reads this without a page. */
-export const DRAFT = /\/drafts\/([^/]+)\/$/.exec(globalThis.location?.pathname ?? '')?.[1] ?? null
+const path = globalThis.location?.pathname ?? ''
+export const DRAFT = /\/drafts\/([^/]+)\/$/.exec(path)?.[1] ?? null
 export const HOME = DRAFT ? '../../' : './'
+/** Whether this is the list of projects and none of them, and the way from here to where the server starts. */
+export const LIST = DRAFT === null && path.endsWith('/projects/')
+export const TOP = LIST ? '../' : /\/projects\/[^/]+\/(drafts\/[^/]+\/)?$/.test(path) ? `${HOME}../../` : HOME
 
 type Asked = URLSearchParams | Record<string, string | string[]>
 

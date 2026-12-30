@@ -49,7 +49,14 @@ npm --prefix page run build
 uv run workbench serve --project projects/pathway
 ```
 
-It is then at <http://localhost:8000>. The cases and everything the model is made
+It is then at <http://localhost:8000>. *Other projects* in the menu at the top left has
+the projects that were opened on this machine. There you open any other folder that has a
+`project.yaml`, or make a new project as a copy of an example. `workbench serve` in a folder
+without a project starts there, and `workbench new my-study` makes one from the command line.
+To open a project is to run it, because its bindings may be Python, so open what you trust.
+A server that other machines reach, with `--host`, has the project it was started with alone.
+
+The cases and everything the model is made
 of are on the left. Tick two cases, and every chart compares them.
 
 - **Boards** are the dashboards of the project, and the page starts on the first of
@@ -147,7 +154,8 @@ of another site that is open in the same browser can change nothing.
 ## Drafts
 
 A draft is a change beside the project. It has a copy of every file on a git branch of its
-own, so the project stays as it is until somebody accepts the change.
+own, so the project stays as it is until somebody accepts the change. It needs git on the
+machine, and all the rest works without.
 
 1. *New draft* in the menu at the top left starts one from the last commit. It may take
    along what you have changed since then.
@@ -499,7 +507,9 @@ names a column the model no longer has is found before anything is solved.
 - an agent that fails, is stopped, or leaves something running ends with all it has started,
   and what it did is a commit;
 - requests at the same time do not read each other's answers, a cancelled solve
-  leaves nothing behind, and a query that takes too long is stopped.
+  leaves nothing behind, and a query that takes too long is stopped;
+- every example is a project without a problem once it is copied, no folder of another user
+  is opened, and a server that other machines reach opens none.
 
 `npm run test`, in `page/`, drives the built page in a browser, over a copy of each
 project:
@@ -539,3 +549,4 @@ Users, an index for thousands of runs, an MCP server for agents that have no she
 way to bring a draft up to date once its branch has moved on. Merge that branch into the
 draft with git until then. Two processes that solve at once are safe for different questions,
 and the last one to finish wins where they ask the same.
+- a new project is made and another folder opened, and each leads back to the list;

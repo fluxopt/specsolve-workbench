@@ -64,6 +64,14 @@ def git(root: Path, *command: str) -> str:
     return subprocess.run(['git', *who, *command], cwd=root, check=True, capture_output=True, text=True).stdout.strip()
 
 
+@pytest.fixture(autouse=True)
+def machine(tmp_path_factory: pytest.TempPathFactory, monkeypatch: pytest.MonkeyPatch) -> Path:
+    """The folder with the list of projects that were opened, which is not that of whoever runs the tests."""
+    place = tmp_path_factory.mktemp('machine')
+    monkeypatch.setenv('WORKBENCH_HOME', str(place))
+    return place
+
+
 @pytest.fixture
 def pathway(tmp_path: Path) -> Callable[[dict[str, str | None]], Project]:
     """A copy of the pathway project, with some of its files changed."""
@@ -110,23 +118,23 @@ esac
 """
 
 
+#: What a test is marked with that asks something of the system which Windows has another way for, or none.
+unix = pytest.mark.skipif(sys.platform == 'win32', reason='Windows has no such thing')
+
+
 @pytest.fixture
 def gh(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     """Where what ``gh`` was asked is written down, a word a line."""
+    if sys.platform == 'win32':
+        pytest.skip('the stand-in for gh is a script of a Unix shell')
     (tmp_path / 'bin').mkdir()
     (tmp_path / 'bin' / 'gh').write_text(GH)
     (tmp_path / 'bin' / 'gh').chmod(0o755)
     monkeypatch.setenv('PATH', f'{tmp_path / "bin"}{os.pathsep}{os.environ["PATH"]}')
     monkeypatch.setenv('GH_LOG', str(tmp_path / 'gh.log'))
-#: What a test is marked with that asks something of the system which Windows has another way for, or none.
-unix = pytest.mark.skipif(sys.platform == 'win32', reason='Windows has no such thing')
-
-
     return tmp_path / 'gh.log'
 
 
-    if sys.platform == 'win32':
-        pytest.skip('the stand-in for gh is a script of a Unix shell')
 @pytest.fixture(scope='session')
 def solved(tmp_path_factory: pytest.TempPathFactory) -> tuple[Project, Path]:
     """The pathway project as committed, with every scenario solved once for the whole session."""

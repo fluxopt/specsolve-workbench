@@ -37,10 +37,19 @@ dev = ["httpx>=0.27", "pytest>=8", "pytest-xdist>=3.6", "ruff>=0.12"]
 [tool.uv.sources]
 specsolve = { git = "https://github.com/fluxopt/specsolve", rev = "2f17ea10398c897ba6388dedf716fe5322ab9053" }
 
+[tool.hatch.build]
+dev-mode-dirs = ["src"]
+
 [tool.hatch.build.targets.wheel]
-packages = ["src/workbench"]
+only-include = ["src/workbench", "projects"]
+exclude = ["projects/*.md"]
 # The built page. It is outside git, and `npm run build` in page/ writes it.
 artifacts = ["src/workbench/page"]
+
+# The projects are the examples that a new one is a copy of.
+[tool.hatch.build.targets.wheel.sources]
+"src/workbench" = "workbench"
+projects = "workbench/examples"
 
 [tool.pytest.ini_options]
 pythonpath = ["tests"]

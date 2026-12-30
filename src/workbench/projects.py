@@ -1,0 +1,151 @@
+"""The projects of this machine: those that were opened here, and new ones, which start as a copy of an example.
+
+A project is a folder anywhere. All that is kept outside of it is a list of
+where the ones are that were opened, in the folder that this system has for
+what a program remembers.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import os
+import re
+import shutil
+import sys
+import threading
+from collections.abc import Callable
+from pathlib import Path
+
+import yaml
+
+from workbench import git
+from workbench.project import Project, ProjectError, whole
+
+#: The environment variable with the folder that the list of projects is in, in place of this system's own.
+HOME = 'WORKBENCH_HOME'
+#: How many projects are remembered.
+MOST = 30
+#: The examples as a package has them. In a checkout they are the projects of the repository.
+_PACKED = Path(__file__).parent / 'examples'
+_CHANGING = threading.Lock()
+
+
+def known() -> list[Path]:
+    """The project folders that were opened on this machine and are still there, the last one first."""
+    try:
+        written = json.loads(_list().read_text(encoding='utf-8'))
+    except (FileNotFoundError, json.JSONDecodeError):
+        return []
+    return [Path(one) for one in written if (Path(one) / 'project.yaml').is_file()]
+
+
+def opened(root: Path) -> None:
+    """Put *root* first among the projects that are known."""
+    _keep(lambda before: [root, *(one for one in before if one != root)][:MOST])
+
+
+def forget(root: Path) -> None:
+    """Take *root* off the list. The folder stays as it is."""
+    _keep(lambda before: [one for one in before if one != root])
+
+
+def key(root: Path) -> str:
+    """What the address of the page calls *root*: its name, and what tells it from another folder of that name."""
+    name = re.sub(r'[^\w-]+', '-', root.name).strip('-') or 'project'
+    return f'{name}-{hashlib.sha256(str(root).encode()).hexdigest()[:6]}'
+
+
+def find(named: str) -> Path:
+    """The folder of the known project whose :func:`key` is *named*.
+
+    Raises:
+        ProjectError: None of them is.
+    """
+    for root in known():
+        if key(root) == named:
+            return root
+    raise ProjectError(f"No project that was opened here is called '{named}'")
+
+
+def ours(root: Path) -> None:
+    """Hold on to a folder that somebody else on this machine has made.
+
+    To open a project is to run it: its bindings may be Python, and git does
+    what the settings of its repository say. Everybody on a shared machine can
+    ask a server on it to open a folder, and none may have it run their own.
+
+    Raises:
+        ProjectError: The folder belongs to another user.
+    """
+    if hasattr(os, 'getuid') and root.stat().st_uid != os.getuid():
+        raise ProjectError(
+            f'{root} belongs to another user of this machine, and to open a project is to run what is in it. '
+            f"If you trust it, start with it: workbench serve --project '{root}'"
+        )
+
+
+def examples() -> dict[str, str]:
+    """What a new project can start as: the name of each example, and what it is a model of."""
+    return {root.name: _about(root) for root in sorted(_examples().iterdir()) if (root / 'project.yaml').is_file()}
+
+
+def new(folder: Path, example: str) -> Project:
+    """Make a project at *folder*, as a copy of *example* to be changed.
+
+    Where git is installed and the folder is in no repository, it becomes one
+    with a first commit, so that a change can be reviewed and tried in a draft.
+
+    Raises:
+        ProjectError: No such example, a folder that has something in it, or what git refuses.
+    """
+    if example not in (there := examples()):
+        raise ProjectError(f"There is no example '{example}'. The examples are: {', '.join(there)}")
+    folder = folder.expanduser().absolute()
+    if folder.exists() and (not folder.is_dir() or any(folder.iterdir())):
+        raise ProjectError(f'{folder} has something in it already. Choose a new folder')
+    try:
+        shutil.copytree(
+            _examples() / example, folder, dirs_exist_ok=True, ignore=shutil.ignore_patterns('runs', '__pycache__')
+        )
+    except OSError as error:
+        raise ProjectError(f'{folder} cannot be written: {error.strerror}') from error
+    (folder / '.gitignore').write_text(
+        '# What `workbench run` writes.\nruns/\n__pycache__/\n', encoding='utf-8', newline='\n'
+    )
+    project = Project(folder)
+    if git.here() and git.asked(project.root, 'rev-parse', '--git-dir') is None:
+        git.told(project.root, 'init', '--quiet', '--initial-branch', 'main')
+        git.told(project.root, 'add', '--all')
+        git.told(project.root, *git.who(project.root), 'commit', '--quiet', '--message', f'Start from {example}')
+    return project
+
+
+def _examples() -> Path:
+    return _PACKED if _PACKED.is_dir() else Path(__file__).parents[2] / 'projects'
+
+
+def _about(root: Path) -> str:
+    """The first sentence of what the model of *root* says of itself."""
+    said = yaml.safe_load((root / 'model.yaml').read_text(encoding='utf-8')).get('description', '')
+    return re.split(r'(?<=\.)\s', ' '.join(said.split()), maxsplit=1)[0]
+
+
+def _list() -> Path:
+    if home := os.environ.get(HOME):
+        return Path(home) / 'projects.json'
+    if sys.platform == 'win32':
+        base = Path(os.environ['LOCALAPPDATA'])
+    elif sys.platform == 'darwin':
+        base = Path.home() / 'Library' / 'Application Support'
+    else:
+        base = Path(os.environ.get('XDG_STATE_HOME') or Path.home() / '.local' / 'state')
+    return base / 'workbench' / 'projects.json'
+
+
+def _keep(change: Callable[[list[Path]], list[Path]]) -> None:
+    with _CHANGING:
+        file, now = _list(), change(known())
+        file.parent.mkdir(parents=True, exist_ok=True)
+        with whole(file) as part:
+            part.write_text(json.dumps([str(one) for one in now], indent=1), encoding='utf-8')

@@ -366,7 +366,6 @@ def test_an_agent_finds_the_command_that_the_guide_is_about(server, monkeypatch:
 
 
 def test_an_agent_is_for_this_machine_alone(home, monkeypatch: pytest.MonkeyPatch):
-    monkeypatch.setattr('uvicorn.run', lambda *_, **__: None)
     command = shlex.join(['serve', '--project', str(home.root), '--host', '0.0.0.0', '--agent', 'true']).split()
     with pytest.raises(SystemExit, match='--agent goes with --host localhost alone'):
         main(command)
@@ -379,6 +378,8 @@ def test_the_guide_names_every_command_and_every_folder(capsys: pytest.CaptureFi
     main(['guide', '--project', str(home.root)])
     guide = capsys.readouterr().out
     (commands,) = (one.choices for one in _parser()._actions if one.choices)
-    assert {name for name in commands if f'workbench {name}' not in guide} == {'serve', 'guide'}, 'neither is for it'
+    assert {name for name in commands if f'workbench {name}' not in guide} == {'new', 'serve', 'guide'}, (
+        'none of them is for it'
+    )
     assert [name for name in DRAWING if f'`{name}' not in guide] == []
     assert Project(home.root).settings and '``duration`` makes the line' in guide, 'what a tile is, from its class'

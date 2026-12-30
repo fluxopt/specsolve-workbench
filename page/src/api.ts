@@ -3,7 +3,7 @@ import { QueryClient, useMutation, useQuery } from '@tanstack/react-query'
 import { useSyncExternalStore } from 'react'
 
 import { drafts, type Stepped, type Unsaved } from './drafts'
-import { DRAFT, HOME } from './place'
+import { DRAFT, HOME, TOP } from './place'
 import { BLANK } from './view'
 
 export type Cell = string | number | boolean | null
@@ -255,10 +255,30 @@ export interface Beside {
 export interface Besides {
   /** Whether the server has an agent to ask. */
   agent: boolean
+  /** Whether git is installed there, without which there are no drafts. */
+  git: boolean
+  /** Whether it opens other projects of its machine. */
+  others: boolean
   /** The branch the project is on, and what has changed there since its last commit. */
   base: string | null
   files: string[]
   drafts: Beside[]
+}
+
+/** A project that was opened on the machine of the server. */
+export interface Known {
+  name: string
+  path: string
+  /** The way to its page from where the server starts. */
+  at: string
+  key: string
+}
+export interface Projects {
+  projects: Known[]
+  /** What a new one can start as, and what each is a model of. */
+  examples: Record<string, string>
+  /** Where a new one goes, unless somebody says otherwise. */
+  folder: string
 }
 
 /** The problems a project folder or a query has, one per line, as the command line would print them. */
@@ -382,6 +402,12 @@ export const useDraftHere = () =>
     enabled: DRAFT !== null,
     refetchInterval: (query) => (query.state.data?.busy ? 1_000 : false),
   })
+
+export const useProjects = () => useQuery({ queryKey: ['projects'], queryFn: () => call<Projects>('projects', undefined, TOP) })
+const listed = <T, R>(send: (asked: T) => Promise<R>) => useMutation({ mutationFn: send, onSettled: after(() => client.invalidateQueries({ queryKey: ['projects'] })) })
+/** Open the project at a path, or make one there as a copy of an example. */
+export const useOpen = () => listed((asked: { path: string; example: string | null }) => call<Known>('projects', post(asked), TOP))
+export const useForget = () => listed((key: string) => call<void>(`projects/${key}`, { method: 'DELETE' }, TOP))
 
 const told = <T, R = void>(send: (asked: T) => Promise<R>) =>
   useMutation({ mutationFn: send, onSettled: after(() => Promise.all([client.invalidateQueries({ queryKey: ['draft'] }), client.invalidateQueries({ queryKey: ['drafts'] })])) })

@@ -10,6 +10,12 @@ nothing else.
     /api/drafts/...          its drafts: start, commit, propose and drop one, and ask an agent to work in it
     /drafts/<name>/          the same page over a draft, and
     /drafts/<name>/api/...   what the page asks of a project, asked of the draft
+
+One that opens other projects as well has them below an address of their own:
+
+    /projects/               the page to choose one on, to open a folder and to make a new one
+    /projects/<key>/...      all of the above, of the project that ``projects.key`` calls so
+    /api/projects            those that were opened on this machine: list, open, make and forget them
 """
 
 from __future__ import annotations
@@ -18,7 +24,7 @@ import math
 import threading
 from collections import defaultdict
 from collections.abc import AsyncIterator, Awaitable, Callable, Sequence
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, suppress
 from dataclasses import asdict
 from html import escape
 from pathlib import Path
@@ -29,14 +35,14 @@ import polars as pl
 import polars.selectors as cs
 from fastapi import FastAPI, Query, Request, Response
 from fastapi.concurrency import run_in_threadpool
-from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 from specsolve.errors import SpecsolveError
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 from starlette.types import Receive, Scope, Send
 
-from workbench import changes, dashboards, drafts, effects, entries, git, places, redrawn, runs, saving, sql
+from workbench import changes, dashboards, drafts, effects, entries, git, places, projects, redrawn, runs, saving, sql
 from workbench.agents import Agents
 from workbench.check import check
 from workbench.drafts import Draft
@@ -65,6 +71,13 @@ class Proposal(BaseModel):
 
     title: str
     text: str = ''
+
+
+class Folder(BaseModel):
+    """A folder on this machine: a project to open, or where to make one as a copy of *example*."""
+
+    path: str
+    example: str | None = None
 
 
 class Words(BaseModel):
@@ -99,16 +112,25 @@ class Select(BaseModel):
     tile: Tile | None = None
 
 
-def create_app(root: Path, folder: Path, hosts: list[str] | None = None, agent: Sequence[str] | None = None) -> FastAPI:
-    """The app over one project folder and its drafts.
+def create_app(
+    root: Path | None,
+    folder: Path | None,
+    hosts: list[str] | None = None,
+    agent: Sequence[str] | None = None,
+    *,
+    others: bool = False,
+) -> FastAPI:
+    """The app over one project folder and its drafts, and over the other projects of this machine.
 
     Args:
-        root: The project folder.
+        root: The project folder. Without one, the page starts on the list of the others.
         folder: The folder of runs.
         hosts: The names a browser may reach it by; any by default. Naming
             them keeps a web page elsewhere from reaching a server on this
             machine under a name of its own.
         agent: The command that a task in a draft is handed to, if any.
+        others: Whether whoever reaches it may open and make other projects,
+            which run as the user that started it.
     """
     queue, agents = Queue(), Agents(agent)
 
@@ -128,13 +150,101 @@ def create_app(root: Path, folder: Path, hosts: list[str] | None = None, agent: 
             return JSONResponse({'problems': ['A page of another site cannot change anything here']}, status_code=403)
         return await answer(request)
 
-    _project(app, root.name, root, folder, queue)
-    _drafts(app, Project(root), folder, queue, agents)
-    _page(app)
+    _refusals(app)
+    if others:
+        _projects(app, root, queue, agents)
+    if root:
+        _whole(app, root, folder, queue, agents, others=others)
+    else:
+        app.add_api_route('/', lambda: RedirectResponse('projects/'), include_in_schema=False)
     return app
 
 
-def _drafts(app: FastAPI, project: Project, folder: Path, queue: Queue, agents: Agents) -> None:
+def _whole(app: FastAPI, root: Path, folder: Path, queue: Queue, agents: Agents, *, others: bool) -> None:
+    """All of one project: itself, its drafts and the page."""
+    _project(app, root.name, root, folder, queue)
+    _drafts(app, Project(root), folder, queue, agents, others=others)
+    _page(app)
+
+
+def _refusals(app: FastAPI) -> None:
+    """Answer what the project or specsolve refuses with the problems, as the command line prints them."""
+
+    @app.exception_handler(ProjectError)
+    @app.exception_handler(SpecsolveError)
+    def refused(_: Request, error: Exception) -> JSONResponse:
+        problems = error.problems if isinstance(error, ProjectError) else [str(error)]
+        return JSONResponse({'problems': problems}, status_code=422)
+
+
+def _projects(app: FastAPI, first: Path | None, queue: Queue, agents: Agents) -> None:
+    """The projects of this machine, each at an address of its own, but for the *first*, which has that of the server."""
+    apps: dict[Path, FastAPI] = {}
+
+    def at(root: Path) -> str:
+        """The way to the page of *root* from where the server starts."""
+        return './' if root == first else f'projects/{projects.key(root)}/'
+
+    def shown(root: Path) -> dict[str, str]:
+        return {'name': root.name, 'path': str(root), 'at': at(root), 'key': projects.key(root)}
+
+    if first:
+        with suppress(OSError):  # a home that cannot be written to is no reason not to serve
+            projects.opened(first)
+
+    @app.get('/api/projects')
+    def every_project() -> dict[str, Any]:
+        return {
+            'projects': [shown(root) for root in projects.known()],
+            'examples': projects.examples(),
+            'folder': str(Path.home() / 'workbench'),
+        }
+
+    @app.post('/api/projects', status_code=201)
+    def open_one(asked: Folder) -> dict[str, str]:
+        folder = Path(asked.path.strip()).expanduser()
+        if not folder.is_absolute():
+            raise ProjectError(f"'{asked.path}' is no whole path. Write one that starts at the top, or at ~")
+        if asked.example is None:
+            root = Project(folder).root
+            projects.ours(root)
+        else:
+            root = projects.new(folder, asked.example).root
+        projects.opened(root)
+        return shown(root)
+
+    @app.delete('/api/projects/{key}', status_code=204)
+    def forget(key: str) -> None:
+        projects.forget(projects.find(key))
+
+    if (PAGE / 'index.html').is_file():
+        app.mount('/projects/assets', StaticFiles(directory=PAGE / 'assets'))
+        app.add_api_route('/projects/', lambda: FileResponse(PAGE / 'index.html'), include_in_schema=False)
+
+    async def over(scope: Scope, receive: Receive, send: Send) -> None:
+        """The app over one project, made when it is first asked for."""
+        try:
+            root = await run_in_threadpool(projects.find, scope['path_params']['key'])
+        except ProjectError as error:
+            return await _missing(error, scope, receive, send, '<a href="../">To the projects</a>')
+        if root not in apps:
+            made = FastAPI(title=f'workbench, {root.name}')
+            _refusals(made)
+            _whole(made, root, root / 'runs', queue, agents, others=True)
+            apps[root] = made
+        return await apps[root](scope, receive, send)
+
+    app.mount('/projects/{key}', over)
+
+
+async def _missing(error: ProjectError, scope: Scope, receive: Receive, send: Send, back: str) -> None:
+    """Say that nothing is at an address below a mount: as a problem to a script, and to a reader with a link *back*."""
+    if scope['path'].startswith(f'{scope["root_path"]}/api/'):
+        raise error
+    await HTMLResponse(f'<p>{escape(str(error))}. {back}', status_code=404)(scope, receive, send)
+
+
+def _drafts(app: FastAPI, project: Project, folder: Path, queue: Queue, agents: Agents, *, others: bool) -> None:
     """The drafts of *project*: the endpoints that are about them, and each as a project of its own."""
     apps: dict[Path, FastAPI] = {}
     whole = threading.RLock()
@@ -157,6 +267,8 @@ def _drafts(app: FastAPI, project: Project, folder: Path, queue: Queue, agents: 
         with whole:
             return {
                 'agent': bool(agents.command),
+                'git': git.here(),
+                'others': others,
                 'base': git.asked(project.root, 'symbolic-ref', '--short', 'HEAD'),
                 'files': changes.paths(project.root, 'HEAD'),
                 'drafts': [told(draft.name) for draft in drafts.every(project, folder)],
@@ -217,12 +329,10 @@ def _drafts(app: FastAPI, project: Project, folder: Path, queue: Queue, agents: 
         try:
             draft = await run_in_threadpool(find, name)
         except ProjectError as error:
-            if scope['path'].startswith(f'{scope["root_path"]}/api/'):
-                raise
-            said = f'<p>{escape(str(error))}. <a href="../../">To the project</a>'
-            return await HTMLResponse(said, status_code=404)(scope, receive, send)
+            return await _missing(error, scope, receive, send, '<a href="../../">To the project</a>')
         if draft.root not in apps:
             made = FastAPI(title=f'workbench, draft {name}')
+            _refusals(made)
             _project(made, project.root.name, draft.root, draft.runs, queue, draft)
             _page(made)
             apps[draft.root] = made
@@ -245,12 +355,6 @@ def _project(app: FastAPI, name: str, root: Path, folder: Path, queue: Queue, dr
         if draft:
             drafts.saved(draft, file)
         return found
-
-    @app.exception_handler(ProjectError)
-    @app.exception_handler(SpecsolveError)
-    def refused(_: Request, error: Exception) -> JSONResponse:
-        problems = error.problems if isinstance(error, ProjectError) else [str(error)]
-        return JSONResponse({'problems': problems}, status_code=422)
 
     @app.get('/api/project')
     def project() -> dict[str, Any]:
