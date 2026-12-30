@@ -1,9 +1,9 @@
 /** Drafts: a change beside the project, from the first file to the pull request, and the agent that may work in one. */
 import { useState } from 'react'
 
-import { useAsk, useChanges, useCommit, useDraftHere, useDrafts, useDropDraft, usePropose, useSolve, useStartDraft, useStop, type Beside, type Task } from './api'
+import { useAsk, useChanges, useCommit, useDraftHere, useDrafts, useDropDraft, usePropose, useSolve, useStartDraft, useHomeless, moveIn, useStop, useUpdate, type Beside, type Besides, type Task } from './api'
 import { took, when } from './format'
-import { Dialog, Menu, Problems, Words } from './parts'
+import { Dialog, Diff, Menu, Problems, Words } from './parts'
 import { DRAFT, HOME, link } from './place'
 import { useWorkspace } from './workspace'
 
@@ -17,6 +17,20 @@ export function Switcher() {
   const { data, error } = useDrafts()
   const { data: here } = useDraftHere()
   const [starting, setStarting] = useState(false)
+  const waits = useHomeless()
+  const mine = data?.drafts.filter((one) => !project.person || one.by === project.person) ?? []
+  const others = data?.drafts.filter((one) => !mine.includes(one)) ?? []
+  const listed = (title: string, some: Besides['drafts']) =>
+    some.length > 0 && (
+      <>
+        <p>{title}</p>
+        {some.map((one) => (
+          <a key={one.name} href={over(one.name)} aria-current={DRAFT === one.name ? 'page' : undefined}>
+            {one.name} <small>{[one.busy ? 'an agent is at work' : one.about, one.by !== project.person && one.by].filter(Boolean).join(', ')}</small>
+          </a>
+        ))}
+      </>
+    )
   return (
     <>
       <Menu
@@ -35,12 +49,8 @@ export function Switcher() {
             <a href={over(null)} aria-current={DRAFT ? undefined : 'page'}>
               {project.name} <small>the project{data?.base && `, on ${data.base}`}</small>
             </a>
-            {data && data.drafts.length > 0 && <p>Drafts</p>}
-            {data?.drafts.map((one) => (
-              <a key={one.name} href={over(one.name)} aria-current={DRAFT === one.name ? 'page' : undefined}>
-                {one.name} <small>{one.busy ? 'an agent is at work' : one.about || counted(one.commits.length, 'commit')}</small>
-              </a>
-            ))}
+            {listed(project.person ? 'Your drafts' : 'Drafts', mine)}
+            {listed('Drafts of others', others)}
             {error && <Problems error={error} />}
             <button onClick={() => (close(), setStarting(true))}>
               New draft… <small>change something beside the project</small>
@@ -48,12 +58,25 @@ export function Switcher() {
           </>
         )}
       </Menu>
-      {starting && <NewDraft close={() => setStarting(false)} />}
+      {starting && <NewDraft close={() => setStarting(false)} then={(name) => window.location.assign(over(name, link('review')))} />}
+      {waits && <NewDraft waits close={() => waits.drop(new Error('It is not saved, because here only a draft changes the project.'))} then={(name) => moveIn(name, waits)} />}
     </>
   )
 }
 
-function NewDraft({ close }: { close: () => void }) {
+/** Who is signed in, on the server of a team, and the way out, which is a page of the proxy that they signed in at. */
+export function Person() {
+  const { project: { person } } = useWorkspace()
+  if (!person) return null
+  return (
+    <Menu button={`${person} ▾`} className="person" name={`Signed in as ${person}`}>
+      {() => <a href="/oauth2/sign_out">Sign out</a>}
+    </Menu>
+  )
+}
+
+/** The name of a new draft and what it is for, and *then* the way into it. A change *waits* for it, or nothing does. */
+function NewDraft({ close, then, waits = false }: { close: () => void; then: (name: string) => void; waits?: boolean }) {
   const { data } = useDrafts()
   const [name, setName] = useState('')
   const [about, setAbout] = useState('')
@@ -63,12 +86,14 @@ function NewDraft({ close }: { close: () => void }) {
   const files = data?.files ?? []
   const submit = async () => {
     const made = await start.mutateAsync({ name, about, along: along && files.length > 0, task })
-    window.location.href = over(made.name, link('review'))
+    then(made.name)
   }
   return (
-    <Dialog title="New draft" close={close}>
+    <Dialog title={waits ? 'Save in a draft' : 'New draft'} close={close}>
       <p className="note">
-        A copy of the project as it was at the last commit{data?.base && ` of ${data.base}`}, on a branch of its own. What you change there leaves the project as it is, until somebody accepts it as a pull request.
+        {waits
+          ? 'Everybody here works on this project, so a change goes into a draft of it. The project has it once somebody accepts the draft as a pull request.'
+          : `A copy of the project as it was at the last commit${data?.base ? ` of ${data.base}` : ''}, on a branch of its own. What you change there leaves the project as it is, until somebody accepts it as a pull request.`}
       </p>
       <form className="fields" onSubmit={(event) => (event.preventDefault(), void submit().catch(() => undefined))}>
         <label>
@@ -87,7 +112,7 @@ function NewDraft({ close }: { close: () => void }) {
             </span>
           </label>
         )}
-        {data?.agent && (
+        {data?.agent && !waits && (
           <label>
             <span>What an agent should do in it, if anything</span>
             <textarea rows={3} value={task} onChange={(event) => setTask(event.target.value)} />
@@ -96,7 +121,7 @@ function NewDraft({ close }: { close: () => void }) {
         {start.error && <Problems error={start.error} />}
         <div className="act">
           <button className="btn go" disabled={name === '' || start.isPending}>
-            {start.isPending ? 'Starting…' : 'Start the draft'}
+            {start.isPending ? 'Starting…' : waits ? 'Start it and save' : 'Start the draft'}
           </button>
         </div>
       </form>
@@ -108,11 +133,13 @@ function NewDraft({ close }: { close: () => void }) {
 export function Panel() {
   const { data, error } = useDraftHere()
   const { data: home } = useDrafts()
+  const { project: { person } } = useWorkspace()
   const [open, setOpen] = useState<'propose' | 'drop' | null>(null)
   const commit = useCommit()
   if (error) return <Problems error={error} />
   if (!data) return null
-  const { name, path, about, base, commits, files, pull, unsent, busy } = data
+  const { name, path, about, by, base, landed, commits, files, pull, unsent, busy } = data
+  const isTheirs = person !== null && by !== null && by !== person
   const more = unsent + files.length > 0
   return (
     <>
@@ -121,11 +148,16 @@ export function Panel() {
           <div>
             <h2>{name}</h2>
             <p className="note">
-              {about && `${about.replace(/[.!?]?$/, (end) => end || '.')} `}A draft of {base}, in <code>{path}</code>
+              {about && `${about.replace(/[.!?]?$/, (end) => end || '.')} `}A draft of {base},{' '}
+              {person ? `started by ${by === person ? 'you' : (by ?? 'somebody at the server')}` : (
+                <>
+                  in <code>{path}</code>
+                </>
+              )}
             </p>
           </div>
           <div className="act">
-            <button className="btn" onClick={() => setOpen('drop')}>
+            <button className="btn" disabled={isTheirs} title={isTheirs ? `${by} started it, and alone can discard it` : undefined} onClick={() => setOpen('drop')}>
               Discard…
             </button>
             {pull && (
@@ -133,13 +165,22 @@ export function Panel() {
                 Pull request
               </a>
             )}
-            {(!pull || more) && (
+            {(!pull || more) && !landed && (
               <button className="btn go" disabled={busy || commits.length + files.length === 0} onClick={() => setOpen('propose')}>
                 {pull ? 'Push what is new…' : 'Propose…'}
               </button>
             )}
           </div>
         </div>
+        {landed ? (
+          <p className="notice">
+            <span className="grow">
+              <b>{base} has all of it.</b> Nothing is lost with this draft any more.
+            </span>
+          </p>
+        ) : (
+          <Behind of={data} />
+        )}
         {files.length > 0 && !busy && (
           <div className="notice">
             <span className="grow" title={files.join('\n')}>
@@ -158,6 +199,45 @@ export function Panel() {
       {open === 'propose' && <Propose of={data} close={() => setOpen(null)} />}
       {open === 'drop' && <Drop of={data} close={() => setOpen(null)} />}
     </>
+  )
+}
+
+/** That the project has moved on, and the way to take that in. Where both have changed the same lines, somebody says whose stay. */
+function Behind({ of: { base, behind, busy, files } }: { of: Beside }) {
+  const update = useUpdate()
+  const both = Object.entries(update.data?.both ?? {})
+  if (behind === 0) return null
+  return (
+    <div className="notice">
+      <span className="grow">
+        <b>
+          {base} has got {counted(behind, 'commit')}
+        </b>{' '}
+        since this draft was started or last brought up to date.
+        {both.length > 0 && ` Both have changed the same lines, which are below. What else they have changed is joined. Whose lines should stay?`}
+      </span>
+      {both.length > 0 ? (
+        <>
+          <button className="btn" disabled={update.isPending} onClick={() => update.mutate('draft')}>
+            Those of this draft (+)
+          </button>
+          <button className="btn" disabled={update.isPending} onClick={() => update.mutate('base')}>
+            Those of {base} (−)
+          </button>
+        </>
+      ) : (
+        <button className="btn" disabled={busy || files.length > 0 || update.isPending} title={files.length > 0 ? 'Commit what has changed first' : undefined} onClick={() => update.mutate(null)}>
+          {update.isPending ? 'Joining…' : 'Bring it up to date'}
+        </button>
+      )}
+      {both.map(([path, lines]) => (
+        <div key={path} className="clash">
+          <code>{path}</code>
+          {lines.length > 0 && <Diff lines={lines} />}
+        </div>
+      ))}
+      {update.error && <Problems error={update.error} />}
+    </div>
   )
 }
 

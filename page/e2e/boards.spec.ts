@@ -417,3 +417,22 @@ test('a phone has the tiles under each other in the order of the file, and nothi
   const panels = await region(page, 'Three').locator('figure').evaluateAll((some) => some.map((one) => one.getBoundingClientRect().x))
   expect(new Set(panels).size, 'the panels too are under each other').toBe(1)
 })
+
+test('a board cannot be changed while it is saved', async ({ page, request }) => {
+  await board(page, request, 'held')
+  const title = page.getByLabel('Title of the board')
+  await title.fill('First')
+  let written = () => {}
+  await page.route('**/api/dashboards/held', async (route) => {
+    if (route.request().method() === 'PUT') await new Promise<void>((resolve) => (written = resolve))
+    await route.continue()
+  })
+  await page.getByRole('button', { name: 'Save', exact: true }).click()
+  const isHeld = () => title.evaluate((field) => field.matches('[inert] *'))
+  await expect.poll(isHeld, 'what is typed now would be gone once it is saved').toBe(true)
+  expect(await region(page, 'One').evaluate((tile) => tile.matches('[inert] *'))).toBe(true)
+  written()
+  await expect(unsaved(page)).toHaveCount(0)
+  expect(await isHeld()).toBe(false)
+  await expect(title).toHaveValue('First')
+})

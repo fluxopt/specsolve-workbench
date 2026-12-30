@@ -30,6 +30,7 @@ export function Boards() {
   )
 }
 
+/** One board, which nobody can change while it is saved: what is typed then would be in neither the file nor the draft. */
 function Board({ name }: { name: string }) {
   const { place, cases } = useWorkspace()
   const chosen = new URLSearchParams([...place.asked].filter(([column]) => column !== 'case'))
@@ -57,7 +58,7 @@ function Board({ name }: { name: string }) {
   }
   return (
     <div className="board-page">
-      <div className="head">
+      <div className="head" inert={save.isPending}>
         <div className="grow">
           <h1>
             <input className="title" aria-label="Title of the board" value={now.title} onChange={(event) => edit({ title: event.target.value }, 'title')} />
@@ -89,7 +90,7 @@ function Board({ name }: { name: string }) {
         </Menu>
       </div>
       <Filters filters={data.filters} />
-      <div className={isPlaceholderData ? 'waiting' : undefined}>
+      <div className={isPlaceholderData ? 'waiting' : undefined} inert={save.isPending}>
         <Tiles tiles={now.tiles} board={data} name={name} added={added} edit={(tiles, of) => edit({ tiles }, of)} />
       </div>
       {draft && draft.past.length > 0 && <Kept file={boardFile(name)} fits={fits} save={save} keep={keep} discard={() => change(null)} />}

@@ -246,7 +246,20 @@ def saved(draft: Draft, file: str, by: str | None = None) -> None:
         commit(draft, f'{"Change" if known else "Add"} {file}', file, by=by)
 
 
-def update(draft: Draft, keep: Literal['draft', 'base'] | None = None, by: str | None = None) -> list[str]:
+#: A place where git could not join two files: the lines of the one, and those of the other.
+CLASH = re.compile(r'^<{7} [^\n]*\n(.*?)^={7}\n(.*?)^>{7} ', re.MULTILINE | re.DOTALL)
+
+
+def _clashes(file: Path) -> list[str]:
+    """Where *file* is not joined, as the lines of a diff from the project to the draft. A file that has gone has none, nor has one that is no text."""
+    text = file.read_text(errors='replace') if file.is_file() else ''
+    lines = []
+    for mine, theirs in CLASH.findall(text):
+        lines += ['@@', *(f'-{line}' for line in theirs.splitlines()), *(f'+{line}' for line in mine.splitlines())]
+    return lines[: changes.LINES]
+
+
+def update(draft: Draft, keep: Literal['draft', 'base'] | None = None, by: str | None = None) -> dict[str, list[str]]:
     """Bring in what the branch of the project has got since the draft was started, or was last brought up to date.
 
     What both have changed is joined line by line. What is solved already for
@@ -259,7 +272,8 @@ def update(draft: Draft, keep: Literal['draft', 'base'] | None = None, by: str |
 
     Returns:
         The files where both have changed the same lines, if *keep* does not
-        say which stay. The draft is as it was then.
+        say which stay, each with those of the project after a ``-`` and those
+        of the draft after a ``+``. The draft is as it was then.
 
     Raises:
         ProjectError: Changes that are not committed, or two that cannot be
@@ -275,7 +289,8 @@ def update(draft: Draft, keep: Literal['draft', 'base'] | None = None, by: str |
     try:
         git.told(root, *_signed(draft, by), *joining, base)
     except ProjectError:
-        both = git.names(root, 'diff', '--name-only', '--diff-filter=U', '--relative', '-z')
+        unjoined = git.names(root, 'diff', '--name-only', '--diff-filter=U', '--relative', '-z')
+        both = {name: _clashes(root / name) for name in unjoined}
         git.asked(root, 'merge', '--abort')
         if not both:
             raise
@@ -293,7 +308,7 @@ def update(draft: Draft, keep: Literal['draft', 'base'] | None = None, by: str |
         raise ProjectError(
             f'The two do not go together, so nothing is changed. Joined line by line they say: {error}'
         ) from error
-    return []
+    return {}
 
 
 def drop(project: Project, draft: Draft, *, lost: bool = False) -> None:

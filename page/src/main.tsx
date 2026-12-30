@@ -4,15 +4,15 @@ import { createRoot } from 'react-dom/client'
 
 import '@fontsource-variable/instrument-sans'
 
-import { client, useChanges, useCheck, useJobs, useSilent, waiting } from './api'
+import { client, useChanges, useCheck, useDrafts, useJobs, useSilent, waiting } from './api'
 import { Boards, Stale } from './Boards'
 import { Named } from './chart'
-import { Switcher } from './Beside'
+import { Person, Switcher } from './Beside'
 import { Details, Explore } from './Explore'
 import { took } from './format'
 import { Model } from './Model'
 import { Menu, Problems, Whole } from './parts'
-import { back, DRAFT, go, link, TABS, type Tab } from './place'
+import { back, DRAFT, go, HOME, link, TABS, type Tab } from './place'
 import { Review } from './Review'
 import { Sql } from './Sql'
 import { SolveAll, Tree } from './Tree'
@@ -103,6 +103,7 @@ function Top({ find, setFind, toggle, open, done }: TopProps) {
           {files} {files === 1 ? 'file' : 'files'} changed
         </a>
       )}
+      <Person />
     </header>
   )
 }
@@ -128,8 +129,9 @@ function Tabs() {
   )
 }
 
-/** The solve that is under way, on every tab. */
+/** The solve that is under way, on every tab. One that waits may do so for solves of other drafts, which this page does not list. */
 function Solving() {
+  const { project: { person } } = useWorkspace()
   const { data: jobs = [] } = useJobs()
   const open = jobs.filter(waiting)
   const first = open.find((job) => job.state === 'running') ?? open.at(-1)
@@ -137,15 +139,28 @@ function Solving() {
   return (
     <span className="note solving" role="status">
       <span className="busy" aria-hidden="true" />
-      {first.started ? `Solving ${first.label}, ${took(first.started, null)}` : `${first.label} waits for another solve`}
+      {first.started ? `Solving ${first.label}, ${took(first.started, null)}` : `${first.label} waits for ${first.ahead > 1 ? `${first.ahead} other solves` : 'another solve'}`}
+      {person && first.by && first.by !== person && `, asked by ${first.by}`}
       {open.length > 1 && `, ${open.length - 1} waiting`}
     </span>
   )
 }
 
-/** Says that the server has stopped answering, over whatever is on screen. */
+/** Says that the server has stopped answering, over whatever is on screen. Whoever signs in again goes on where they were. */
 function Away() {
-  if (!useSilent()) return null
+  const silent = useSilent()
+  if (!silent) return null
+  if (silent === 'out')
+    return (
+      <div className="away" role="status">
+        <span>
+          You are no longer signed in. What you see may be out of date, and changes are not saved. This page goes on once you have signed in in another tab.
+        </span>
+        <a className="btn" href={HOME} target="_blank" rel="noopener">
+          Sign in
+        </a>
+      </div>
+    )
   return (
     <div className="away" role="status">
       <span className="busy" aria-hidden="true" />
@@ -154,11 +169,13 @@ function Away() {
   )
 }
 
-/** What `workbench check` finds, on every tab, because a run of a broken project is about something else. */
+/** What `workbench check` finds, on every tab, because a run of a broken project is about something else, and why the project is not the one its repository has. */
 function Checked() {
   const { data } = useCheck()
-  if (!data?.length) return null
-  return <Problems error={data.map(({ problem, scenarios }) => problem + (scenarios.length ? ` (in ${scenarios.join(', ')})` : '')).join('\n')} />
+  const { data: home } = useDrafts()
+  const found = (data ?? []).map(({ problem, scenarios }) => problem + (scenarios.length ? ` (in ${scenarios.join(', ')})` : ''))
+  if (!DRAFT && home?.problem) found.unshift(`The project here does not follow its repository. ${home.problem}`)
+  return found.length > 0 ? <Problems error={found.join('\n')} /> : null
 }
 
 if (!window.location.hash) go(link('boards'), true)

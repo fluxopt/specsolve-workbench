@@ -176,8 +176,10 @@ def _drop(project: Project, folder: Path, args: argparse.Namespace) -> None:
 def _update(project: Project, folder: Path, args: argparse.Namespace) -> dict[str, Any]:
     draft = drafts.find(project, folder, args.name)
     if both := drafts.update(draft, args.keep):
+        lines = '\n'.join('\n'.join((name, *clash)) for name, clash in both.items())
         raise ProjectError(
-            f'Both have changed the same lines of {", ".join(both)}. Say whose stay: --keep draft or --keep base'
+            f'Both have changed the same lines of {", ".join(both)}. Say whose stay: --keep draft for those after a +, '
+            f'or --keep base for those after a -\n{lines}'
         )
     return drafts.state(draft)
 

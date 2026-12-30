@@ -8,9 +8,18 @@ export interface Place {
   name: string
   asked: URLSearchParams
 }
+const draftIn = (path = '') => decodeURIComponent(/\/drafts\/([^/]+)\/$/.exec(path)?.[1] ?? '') || null
 /** The draft that this page is over, or `null` where it is the project, and the way from here to the page of the project. A test reads this without a page. */
-export const DRAFT = /\/drafts\/([^/]+)\/$/.exec(globalThis.location?.pathname ?? '')?.[1] ?? null
-export const HOME = DRAFT ? '../../' : './'
+export let DRAFT = draftIn(globalThis.location?.pathname)
+export let HOME = DRAFT ? '../../' : './'
+
+/** Go on over the draft *name*, with all that is on screen and in no file yet. Back is the page of the project again, read anew. */
+export function enter(name: string): void {
+  window.history.pushState(null, '', `${HOME}drafts/${encodeURIComponent(name)}/${window.location.hash}`)
+  DRAFT = name
+  HOME = '../../'
+  window.addEventListener('popstate', () => draftIn(window.location.pathname) !== DRAFT && window.location.reload())
+}
 
 type Asked = URLSearchParams | Record<string, string | string[]>
 

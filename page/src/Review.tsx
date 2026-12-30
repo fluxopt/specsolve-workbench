@@ -5,7 +5,7 @@ import { Panel } from './Beside'
 import { useChanges, useCompare, useSolve, useTile, type Asking, type Changes, type Comparison, type Move, type Row, type Table } from './api'
 import { DataTable, Grid } from './DataTable'
 import { Drawing, FigureTable } from './Explore'
-import { Problems, Segment } from './parts'
+import { Diff, Problems, Segment } from './parts'
 import { DRAFT, go, link, said } from './place'
 import { Moves } from './Summary'
 import { arranged, held, nameOf, tileOf, type Scope, type View } from './view'
@@ -296,16 +296,4 @@ function sideBySide(table: Table, names: [string, string]): Table {
   const columns = [...Object.keys(table.columns).filter((name) => !values.has(name)), ...values.keys()]
   const renamed = (row: Row) => Object.fromEntries(columns.map((name) => [values.get(name) ?? name, row[name] ?? null]))
   return { columns: Object.fromEntries(columns.map((name) => [values.get(name) ?? name, table.columns[name]!])), rows: table.rows.map(renamed) }
-}
-
-function Diff({ lines }: { lines: string[] }) {
-  return (
-    <pre className="diff">
-      {lines.map((line, at) => (
-        <div key={at} className={line.startsWith('+') ? 'added' : line.startsWith('-') ? 'removed' : line.startsWith('@@') ? 'hunk' : undefined}>
-          {line || ' '}
-        </div>
-      ))}
-    </pre>
-  )
 }

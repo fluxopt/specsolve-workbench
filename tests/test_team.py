@@ -185,7 +185,7 @@ def test_a_draft_is_brought_up_to_date(shared, home, elsewhere):
     elsewhere({'scenarios/theirs.yaml': 'levers: {demand: 0.6}\n', 'scenarios/peak.yaml': None})
     until(lambda: ada.get('/api/drafts/one').json()['behind'] == 1)
     found = ada.post('/api/drafts/one/update', json={}).json()
-    assert (found['both'], found['behind'], found['landed']) == ([], 0, False)
+    assert (found['both'], found['behind'], found['landed']) == ({}, 0, False)
     assert list(ada.get('/drafts/one/api/project').json()['scenarios']) == ['base', 'mine', 'theirs']
     assert git(root, 'log', '-1', '--format=%s, %an') == 'Take in what main has got, ada'
     assert [one['path'] for one in ada.get('/drafts/one/api/changes?since=main').json()['files']] == [
@@ -231,9 +231,17 @@ def crossed(home, tmp_path: Path) -> drafts.Draft:
 @pytest.mark.parametrize(('keep', 'demand'), [('draft', 2.0), ('base', 3.0)])
 def test_somebody_says_whose_lines_stay_where_both_changed_them(crossed, keep: str, demand: float):
     before = git(crossed.root, 'rev-parse', 'HEAD')
-    assert drafts.update(crossed) == ['project.yaml']
+    assert drafts.update(crossed) == {
+        'project.yaml': [
+            '@@',
+            '-  demand: {default: 3.0}',
+            '-  # a lever of theirs',
+            '+  demand: {default: 2.0}',
+            '+  # a lever',
+        ]
+    }, 'the lines of the project, and then those of the draft'
     assert (git(crossed.root, 'rev-parse', 'HEAD'), git(crossed.root, 'status', '--porcelain', '.')) == (before, '')
-    assert drafts.update(crossed, keep) == []
+    assert drafts.update(crossed, keep) == {}
     settings = Project(crossed.root).settings
     assert (settings.levers['demand'].default, settings.units['p']) == (demand, 'GW'), (
         'what only one of the two has changed is there either way'
@@ -243,7 +251,7 @@ def test_somebody_says_whose_lines_stay_where_both_changed_them(crossed, keep: s
 
 def test_the_command_line_brings_a_draft_up_to_date(crossed, capsys: pytest.CaptureFixture[str]):
     command = ['draft', 'update', '--project', str(crossed.root)]
-    with pytest.raises(SystemExit, match=r'the same lines of project\.yaml'):
+    with pytest.raises(SystemExit, match=r'the same lines of project\.yaml(.|\n)*\n-  demand: {default: 3.0}\n'):
         main(command)
     main([*command, '--keep', 'draft', '--json'])
     assert json.loads(capsys.readouterr().out)['behind'] == 0
@@ -272,7 +280,7 @@ def test_what_one_removed_and_the_other_changed_is_joined_by_hand(home):
     drafts.commit(draft, 'mine')
     (home.root / 'scenarios' / 'peak.yaml').write_text('levers: {demand: 1.5}\n')
     git(home.root, 'commit', '-qam', 'theirs')
-    assert drafts.update(draft) == ['scenarios/peak.yaml']
+    assert drafts.update(draft) == {'scenarios/peak.yaml': []}
     with pytest.raises(
         ProjectError, match=r'One of the two has removed .* scenarios/peak.yaml. Join draft/one and main'
     ):

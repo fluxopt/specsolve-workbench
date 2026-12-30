@@ -1,6 +1,7 @@
 /** The small pieces every part of the page is made of. */
 import { Component, lazy, Suspense, useEffect, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from 'react'
 
+import { useProject } from './api'
 import type { Case } from './workspace'
 
 /** An element with its width and height, which are known before anything of it is on screen. */
@@ -31,6 +32,19 @@ export function Problems({ error }: { error: unknown }) {
   )
 }
 
+/** The lines of a diff, as git writes them. */
+export function Diff({ lines }: { lines: string[] }) {
+  return (
+    <pre className="diff">
+      {lines.map((line, at) => (
+        <div key={at} className={line.startsWith('+') ? 'added' : line.startsWith('-') ? 'removed' : line.startsWith('@@') ? 'hunk' : undefined}>
+          {line || ' '}
+        </div>
+      ))}
+    </pre>
+  )
+}
+
 interface Keeping {
   file: string
   /** Whether the file is still the one that was changed. */
@@ -41,6 +55,7 @@ interface Keeping {
 }
 /** That something was changed and is in no file yet, and the way to keep it. */
 export function Kept({ file, fits, save, keep, discard }: Keeping) {
+  const { data: project } = useProject()
   if (!fits && save.isPending) return null
   return (
     <div className="notice" role="status">
@@ -51,7 +66,7 @@ export function Kept({ file, fits, save, keep, discard }: Keeping) {
       </span>
       {fits && (
         <button className="btn go" disabled={save.isPending} onClick={keep}>
-          Save
+          {project?.fixed ? 'Save in a draft…' : 'Save'}
         </button>
       )}
       <button className="btn" disabled={save.isPending} onClick={() => (save.reset(), discard())}>

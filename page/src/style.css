@@ -123,6 +123,8 @@ input[type='range'] { accent-color: var(--fill); width: 200px; }
 :is(html, .middle):has(.board-page > .notice) { scroll-padding-bottom: 76px; }
 .board-page > .notice { position: sticky; z-index: 5; bottom: 10px; margin: 14px 0 0; box-shadow: 0 6px 20px #0002; }
 .notice .problems { flex-basis: 100%; margin: 0; }
+.clash { flex: 1 1 100%; min-width: 0; }
+.clash .diff { max-height: 260px; margin: 6px 0 0; background: var(--bg); }
 
 /* The frame */
 .top { display: flex; align-items: center; gap: 10px; padding: 0 14px; border-bottom: 1px solid var(--line); }

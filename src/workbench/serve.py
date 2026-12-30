@@ -255,7 +255,7 @@ def _drafts(
 
     @app.post('/api/drafts/{name}/update')
     def update(name: str, asked: Joining, person: Person) -> dict[str, Any]:
-        """Bring the draft up to date. ``both`` has the files where that takes a word on which lines to keep."""
+        """Bring the draft up to date. ``both`` has the files where that takes a word on which lines to keep, and those lines."""
         with still, saving.SAVING:
             draft = idle(name)
             both = drafts.update(draft, asked.keep, by=person)

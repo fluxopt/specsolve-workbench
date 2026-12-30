@@ -3,7 +3,7 @@ import { QueryClient, useMutation, useQuery } from '@tanstack/react-query'
 import { useSyncExternalStore } from 'react'
 
 import { drafts, type Stepped, type Unsaved } from './drafts'
-import { DRAFT, HOME } from './place'
+import { DRAFT, enter, HOME } from './place'
 import { BLANK } from './view'
 
 export type Cell = string | number | boolean | null
@@ -22,6 +22,9 @@ export interface Lever {
 }
 export interface Project {
   name: string
+  /** Who looks, on the server of a team, and whether only a draft changes what the page is over. */
+  person: string | null
+  fixed: boolean
   levers: Record<string, Lever>
   scenarios: Record<string, { description: string; levers: Record<string, Value>; patches: string[] }>
   views: string[]
@@ -48,6 +51,9 @@ export interface Job {
   scenario: string
   levers: Record<string, Value>
   label: string
+  /** Who asked for it, on the server of a team, and how many solves come before it. */
+  by: string | null
+  ahead: number
   state: 'queued' | 'running' | 'done' | 'failed' | 'cancelled'
   run: string | null
   error: string | null
@@ -216,8 +222,12 @@ export interface Beside {
   path: string
   branch: string
   about: string
-  /** The branch it is a change of. */
+  /** Who started it, where that is known. */
+  by: string | null
+  /** The branch it is a change of, how many commits that has got since, and whether it has all that the draft changes. */
   base: string
+  behind: number
+  landed: boolean
   commits: { commit: string; by: string; at: string; message: string }[]
   /** What has changed since the last commit. */
   files: string[]
@@ -231,10 +241,13 @@ export interface Beside {
 export interface Besides {
   /** Whether the server has an agent to ask. */
   agent: boolean
-  /** The branch the project is on, and what has changed there since its last commit. */
+  /** Why the project of a team is not what its repository has. */
+  problem: string | null
+  /** The branch the project is on, its last commit, and what has changed there since. */
   base: string | null
+  commit: string | null
   files: string[]
-  drafts: Beside[]
+  drafts: Pick<Beside, 'name' | 'about' | 'by' | 'busy'>[]
 }
 
 /** The problems a project folder or a query has, one per line, as the command line would print them. */
@@ -242,22 +255,24 @@ export class Refused extends Error {}
 
 /** Nothing came back. A change that was sent may not have been made, and a question is asked again. */
 export class Silent extends Error {
-  override message = 'The server does not answer. Try again once it is back.'
+  override message = silent === 'out' ? 'You are no longer signed in. Try again once you are.' : 'The server does not answer. Try again once it is back.'
 }
 
 /** How long to wait before the server is asked again, in milliseconds. */
 const AGAIN = 2_000
-let silent = false
+/** Why nothing comes back: the server is `away`, or whoever looks is signed `out`. */
+let silent: 'away' | 'out' | null = null
 const listeners = new Set<() => void>()
-const hear = (now: boolean) => {
+const hear = (now: typeof silent) => {
   if (now === silent) return
+  const before = silent
   silent = now
   for (const listener of listeners) listener()
-  if (silent) window.setTimeout(knock, AGAIN)
-  else void refresh()
+  if (now === null) void refresh()
+  else if (before === null) window.setTimeout(knock, AGAIN)
 }
 const knock = () => void call('jobs').catch(() => silent && window.setTimeout(knock, AGAIN))
-/** Whether the server has stopped answering. It is asked until it does, and then everything is read again. */
+/** Why the server has stopped answering, if it has. It is asked until it does again, and then everything is read again. */
 export const useSilent = () => useSyncExternalStore((listener) => (listeners.add(listener), () => listeners.delete(listener)), () => silent)
 
 /** What a server in front of this one answers while this one is away. */
@@ -265,7 +280,7 @@ const AWAY = [502, 503, 504]
 
 async function call<T>(path: string, init?: RequestInit, of = './'): Promise<T> {
   const response = await fetch(`${of}api/${path}`, init).catch(() => null)
-  hear(response === null || AWAY.includes(response.status))
+  hear(response === null || AWAY.includes(response.status) ? 'away' : response.status === 401 ? 'out' : null)
   if (response === null || silent) throw new Silent()
   if (response.ok) return (response.status === 204 ? undefined : await response.json()) as T
   const text = await response.text()
@@ -290,6 +305,32 @@ export const client = new QueryClient({
     mutations: { networkMode: 'always' },
   },
 })
+
+/** A change that waits for a draft to go into: what goes on once there is one, and what gives it up. */
+interface Homeless {
+  go: () => void
+  drop: (why: Error) => void
+}
+let homeless: Homeless | null = null
+const around = new Set<() => void>()
+const wait = (next: Homeless | null) => {
+  homeless = next
+  for (const tell of around) tell()
+}
+export const useHomeless = () => useSyncExternalStore((listener) => (around.add(listener), () => around.delete(listener)), () => homeless)
+
+/** Write a file. Where only a draft changes the project, one is started first, and the page goes on in it. */
+async function write<T>(path: string, body: unknown): Promise<T> {
+  if (client.getQueryData<Project>(['project'])?.fixed) await new Promise<void>((go, drop) => wait({ go, drop })).finally(() => wait(null))
+  return call<T>(path, post(body, 'PUT'))
+}
+/** Go on in the draft *name* with what waits for one. */
+export function moveIn(name: string, waits: Homeless): void {
+  enter(name)
+  client.setQueryData<Project>(['project'], (project) => project && { ...project, fixed: false })
+  void client.invalidateQueries()
+  waits.go()
+}
 
 export const useProject = () => useQuery({ queryKey: ['project'], queryFn: () => call<Project>('project') })
 export const useCheck = () =>
@@ -327,10 +368,24 @@ export const useTile = (tile: Tile | null, cases: Record<string, string> | null 
 export const useChanges = (since: 'HEAD' | 'main') =>
   useQuery({ queryKey: ['changes', since], queryFn: () => call<Changes | null>(`changes?since=${since}`), staleTime: 20_000 })
 
-/** The drafts of the project, wherever this page is. */
-export const useDrafts = () => useQuery({ queryKey: ['drafts'], queryFn: () => call<Besides>('drafts', undefined, HOME) })
+/** How often the page of somebody who is not alone looks for what the others have done, in milliseconds. */
+const OTHERS = 15_000
+const together = () => (client.getQueryData<Project>(['project'])?.person ? OTHERS : false)
 
-/** The draft that this page is over, followed while an agent works in it. What it writes meanwhile is read again. */
+/** The drafts of the project, wherever this page is. Once the project has another commit, everything is read again. */
+export const useDrafts = () =>
+  useQuery({
+    queryKey: ['drafts'],
+    queryFn: async () => {
+      const before = client.getQueryData<Besides>(['drafts'])
+      const now = await call<Besides>('drafts', undefined, HOME)
+      if (before && before.commit !== now.commit) void client.invalidateQueries({ predicate: ({ queryKey }) => queryKey[0] !== 'drafts' })
+      return now
+    },
+    refetchInterval: together,
+  })
+
+/** The draft that this page is over, followed while an agent or somebody else works in it. What they write meanwhile is read again. */
 export const useDraftHere = () =>
   useQuery({
     queryKey: ['draft'],
@@ -342,7 +397,7 @@ export const useDraftHere = () =>
       return now
     },
     enabled: DRAFT !== null,
-    refetchInterval: (query) => (query.state.data?.busy ? 1_000 : false),
+    refetchInterval: (query) => (query.state.data?.busy ? 1_000 : together()),
   })
 
 const told = <T, R = void>(send: (asked: T) => Promise<R>) =>
@@ -352,6 +407,8 @@ export const useStartDraft = () => told((asked: { name: string; about: string; a
 export const useDropDraft = () => useMutation({ mutationFn: () => inDraft<void>('?lost=true', undefined, 'DELETE') })
 export const useCommit = () => told((text: string) => inDraft<Beside>('/commit', { text }))
 export const usePropose = () => told((asked: { title: string; text: string }) => inDraft<{ pull: string | null; link: string | null; problem: string | null }>('/propose', asked))
+export const useUpdate = () =>
+  useMutation({ mutationFn: (keep: 'draft' | 'base' | null) => inDraft<Beside & { both: Record<string, string[]> }>('/update', { keep }), onSettled: after(() => refresh()) })
 export const useAsk = () => told((text: string) => inDraft<Beside>('/agent', { text }))
 export const useStop = () => told(() => inDraft<void>('/agent', undefined, 'DELETE'))
 
@@ -378,7 +435,7 @@ export const filed = ({ digest, filters }: Dashboard): Pick<Board, 'filters'> =>
 export const useSaveBoard = () =>
   useMutation({ mutationFn: ({ name, board }: { name: string; board: Board }) => save(name, board), onSettled: after(() => reread('dashboard')) })
 export const boardFile = (name: string) => `dashboards/${name}.yaml`
-const save = (name: string, board: Board) => call<{ digest: string }>(`dashboards/${name}`, post(board, 'PUT'))
+const save = (name: string, board: Board) => write<{ digest: string }>(`dashboards/${name}`, board)
 
 /** A tile of a board that is being changed. */
 export interface Placed {
@@ -431,7 +488,7 @@ export const usePin = () =>
 
 export const useSaveScenario = () =>
   useMutation({
-    mutationFn: ({ name, scenario }: { name: string; scenario: Project['scenarios'][string] }) => call<void>(`scenarios/${name}`, post(scenario, 'PUT')),
+    mutationFn: ({ name, scenario }: { name: string; scenario: Project['scenarios'][string] }) => write<void>(`scenarios/${name}`, scenario),
     onSuccess: () => reread('project'),
   })
 
@@ -472,7 +529,7 @@ export interface Text extends Unsaved {
 }
 export const useText = () => useQuery({ queryKey: ['text'], queryFn: () => call<Text>('model') })
 export const useSaveText = () =>
-  useMutation({ mutationFn: (typed: Text) => call<{ digest: string }>('model', post(typed, 'PUT')), onSettled: after(() => reread('text')) })
+  useMutation({ mutationFn: (typed: Text) => write<{ digest: string }>('model', typed), onSettled: after(() => reread('text')) })
 
 export type Answer = Table & Pick<Drawing, 'places'> & { more: boolean; problem: string | null; labels: Labels }
 export const useSelect = () =>
