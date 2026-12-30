@@ -1,16 +1,24 @@
 # specsolve-workbench
 
-Run a [specsolve](https://github.com/fluxopt/specsolve) model from a project
-folder: SQL turns raw tables into the model's data, a scenario is a few lines of
-YAML, every run is stored, and SQL queries all of them. A page in the browser
-draws any part of the model, compares scenarios, and keeps a chart as a few lines
-of a dashboard file in the same folder.
+Look at what [specsolve](https://github.com/fluxopt/specsolve) has solved. Put its
+archives into a folder, and a page in the browser draws any part of each model, compares
+the answers, and keeps a chart as a few lines of a dashboard file in the same folder.
+
+```bash
+uv sync
+mkdir -p mine/runs && cp -r path/to/archive mine/runs/base   # as solve(…, archive=…) writes it
+uv run workbench serve --project mine
+```
+
+The workbench solves too, if the folder has a model. SQL then turns raw tables into the
+data of the model, a scenario is a few lines of YAML, and every run is stored and can be
+queried. The rest of this page is about such a folder, and
+[Archives from elsewhere](#archives-from-elsewhere) about one that has none.
 
 Each command below prints JSON with `--json`, so a script or an agent uses the
 same ones as a person.
 
 ```bash
-uv sync
 cd projects/pathway
 
 uv run workbench check                              # hold everything to the spec, solve nothing
@@ -66,6 +74,8 @@ of are on the left. Tick two cases, and every chart compares them.
   alone leaves nothing else to ask, and what has a colour or a panel each is not
   aggregated. A line under the chart says what was done to the numbers. Beside it are
   the entry's maths, what it is made from, and for an input the binding that made it.
+  *Shown* takes an expression as well, such as `sum(weight * p, over=day)`, and draws it
+  from the answers there are, without another solve.
 - **Review** puts what a change writes beside what it does: the files that differ
   from the last commit or from `main`, and for each scenario they touch, the
   results before and after. Of a board it draws each chart that is written otherwise,
@@ -89,7 +99,7 @@ not saved yet it has what a save would write. The menu of the board prints all o
 sheet, which the browser also saves as a PDF.
 
 *Try levers* solves a scenario with its levers moved. The answer joins the cases,
-and can be kept as a scenario file. The address of the page has all that is on
+and can be kept in `scenarios.yaml`. The address of the page has all that is on
 screen, so a link shows somebody else the same view.
 
 A year of hours is drawn in steps that fit the screen, such as the average of each
@@ -123,9 +133,9 @@ What breaks stays small. A tile that cannot be drawn says so in its own place, a
 the others stay. While the server is away the page says that too, keeps what is on
 screen, and reads everything again once the server is back.
 
-The page writes `dashboards/<name>.yaml`, `model.yaml` and new files under
-`scenarios/`, and nothing else in the project. They are the files a person would
-write: a dashboard keeps its comments, and its difference to the last commit is
+The page writes `dashboards/<name>.yaml`, `model.yaml` and new scenarios in
+`scenarios.yaml`, and nothing else in the project. They are the files a person would
+write: each keeps its comments, and its difference to the last commit is
 the change that was made. If somebody else has changed the file in the meantime,
 the page does not write over it. Data, bindings and patches are edited as files.
 
@@ -215,17 +225,22 @@ year in steps of three hours, with invented numbers. It is made of files alone, 
 every chart on its boards.
 
 ```text
-project.yaml       the levers, the sweep, the solver, the weights and units, the key figures and colours
+runs/              what was solved, outside git
+
 model.yaml         the spec, in mathspec's language
 data/              raw tables, csv or parquet
 bindings/          one query per name the spec declares
-places/            where the labels of a dimension are, for a map
-scenarios/         levers and patches, by name
 patches/           changes to the spec
+scenarios.yaml     the levers, the sweep, the solver, and what each scenario sets
+
+dashboards/        entries of the spec, expressions and views, as tables and charts
+units.yaml         what each entry is in
+places/            where the labels of a dimension are, for a map
 views/             queries over the runs
-dashboards/        entries of the spec, and views, as tables and charts
-runs/              what was solved, outside git
 ```
+
+Only `runs/` is needed to look at results. The second group is what the workbench solves,
+and the third says how results are drawn. Leave out any file that you have no use for.
 
 ### Bindings
 
@@ -259,22 +274,30 @@ can do anything a program can, so run only functions you have read.
 
 ### Scenarios
 
-A scenario sets levers, lays patches over the spec, or both:
+`scenarios.yaml` has every case to solve. A scenario sets levers, lays patches over the
+spec, or both:
 
 ```yaml
-# scenarios/cheap_solar.yaml
-description: solar builds at 60% of the reference cost
-levers: {solar_cost: 0.6}
+levers:
+  solar_cost: {default: 1.0, description: a factor on the build cost of solar}
+sweep: {each: label, dim: year, carry: {existing: total}}
+solver: {name: highs}
+scenarios:
+  base:
+  cheap_solar:
+    description: solar builds at 60% of the reference cost
+    levers: {solar_cost: 0.6}
+  no_new_gas:
+    description: gas that stands today may run, and none is added
+    patches: [no_new_gas]
 ```
 
-```yaml
-# scenarios/no_new_gas.yaml
-description: gas that stands today may run, and none is added
-patches: [no_new_gas]
-```
-
-A lever may list its `choices` in `project.yaml`. A scenario that sets another
-value is refused, and the page offers them as a list.
+- The scenarios come in this order everywhere.
+- A lever is `$solar_cost` in a binding. It may list its `choices`. A scenario that sets
+  another value is then refused, and the page offers them as a list.
+- `sweep` cuts the model into several solves, as `specsolve.solve_over` takes it.
+- `solver` names one, with its `options`.
+- Without a `scenarios.yaml`, the model is solved as it stands, as `base`.
 
 ### Places
 
@@ -295,7 +318,7 @@ than as they are claimed.
 
 ### Dashboards
 
-A tile shows an entry of the spec, or a view:
+A tile shows an entry of the spec, an expression over the entries, or a view:
 
 ```yaml
 # dashboards/pathway.yaml, in part
@@ -303,6 +326,7 @@ title: Pathway
 filters: {scenario: many}
 tiles:
   - {title: Emissions, show: emissions, mark: line, x: year, color: scenario, unit: tonnes a year}
+  - {title: Energy, show: "sum(weight * p, over=[day, hour])", mark: area, x: year, color: generator, facet: scenario}
   - {title: Cost over the pathway, view: headline, mark: bar, x: cost, y: scenario}
 ```
 
@@ -310,6 +334,10 @@ tiles:
   number is what is drawn, so a tile does not name it. Every dimension it has is
   on a channel, held by `at: {day: winter}`, or put together by `over: {hour: sum}`,
   which may also be `mean`, `max` or `min`. One that is nowhere is refused, by name.
+- `show` also takes any expression that mathspec would take in the model, such as
+  `weight * p`, `dual(balance) / weight` or `sum(p) / sum(avail * total)`. specsolve works
+  it out from the answer of each run, so nothing is solved again. A quotient has no value
+  where its divisor is zero.
 - `show: terms.balance` takes the constraint `balance` apart. It has the dimensions of the
   constraint and `term`, which goes on a channel, as in `color: term`. All the terms come
   to nothing together, so putting them together is refused, and so are the terms of a limit.
@@ -326,6 +354,7 @@ tiles:
   `every: {snapshot: day}` and `y: snapshot.hour`, each hour of each day is a cell.
 - `duration: [snapshot]` in place of `x` makes a `line` a duration curve. It sorts every
   number of the dimensions it lists from the highest, over how long each lasts.
+  `lasts: weight` says how long that is, as an entry or an expression. So
   `duration: [hour, day]` sorts the hours of typical days into a year.
 - `view` is a query under `views/`, for what one entry cannot say. The tile names
   the columns to draw.
@@ -370,16 +399,16 @@ tiles:
 - Rows that no column tells apart are refused, because five scenarios stacked
   into one bar look like one that costs five times as much.
 - A label keeps its colour whatever a filter hides. A dimension's labels come in
-  the order of its binding, and `colors` in `project.yaml` gives a label a colour
-  of its own: `colors: {generator: {wind: blue}}`.
+  the order of its binding, and `colors` in `dashboards/overview.yaml` gives a label a
+  colour of its own: `colors: {generator: {wind: blue}}`.
 
 A project has a dashboard `overview` before anybody writes one, with both summaries on
 it. Change it in the page, or write `dashboards/overview.yaml`, and it is yours.
 
-`figures: headline` in `project.yaml` names the view with the key figures, one row
-per scenario. The page puts them beside each case. Without it, the figure is the
-objective. `reference: base` names the scenario that the others are held against. It
-comes first everywhere, and without it the first by name does.
+`dashboards/overview.yaml` also says what holds on every page. `figures: headline` names
+the view with the key figures, one row per scenario. The page puts them beside each case.
+Without it, the figure is the objective. `reference: base` names the case that the others
+are held against. It comes first everywhere, and without it the first scenario does.
 
 `check` finds a dashboard that names an entry, a view or a column there is none of. What a
 chart looks like is the page's affair, so another front end can draw the same
@@ -387,25 +416,29 @@ files from the same server. Its endpoints are listed at `/docs`.
 
 ### What is put together, and how
 
-A total is only as good as what it counts. Two entries of `project.yaml` say what the
-spec does not:
+A total is only as good as what it counts. A chart puts together the numbers of what it
+shows and nothing else, so what a number counts for is part of the expression. `units.yaml`
+says what mathspec has no place for yet:
 
 ```yaml
-weights: {day: weight}             # a typical day stands for as many days as the parameter 'weight' says
-units: {hour: h, p: MW, weight: 1} # what a quantity is in, and what one label of a scale counts
+p: MW
+weight: 1
+hour: h      # what one label of a scale counts
 ```
 
-- **Weights.** A sum or an average over `day` counts each day by its weight. An
-  expression that has the weight in its own maths is not counted by it again. A price
-  is divided by the weight, to be the price of one hour and not of 120.
+- **What the model counts.** A typical day that stands for 120 real ones counts once in the
+  sum of `p`, and 120 times in that of `weight * p`. The model says which it is: where its
+  objective or an expression multiplies `p` by `weight`, *Explore* says so beside a sum that
+  leaves it out, and one click draws the other. The price of an hour is
+  `dual(balance) / weight`.
 - **Order.** What is added up comes first, then averages, then the highest and the
   lowest. So the peak of a region's output is the peak of its plants together, and not
   the sum of peaks at different hours.
-- **Duration.** A curve is sorted after everything else is put together. A label lasts
-  as long as its weight, so 24 hours of three typical days come to 8,760. The page gets
+- **Duration.** A curve is sorted after everything else is put together. With
+  `lasts: weight`, 24 hours of three typical days come to 8,760. The page gets
   the points that a chart can tell apart, at most 800 a curve, and each of them is exact.
 - **Units.** Added up over hours, MW become MWh, and EUR/h become EUR. Regions beside
-  each other add up to more MW. Where `units` says too little, the number has no unit,
+  each other add up to more MW. Where `units.yaml` says too little, the number has no unit,
   and a line says what is missing. Nothing is converted.
 - **Gaps.** A row that a parameter's data leaves to `missing:` counts as the model
   counts it. A decision that does not exist somewhere is no zero: an average leaves it
@@ -414,6 +447,8 @@ units: {hour: h, p: MW, weight: 1} # what a quantity is in, and what one label o
   averages a price, a rate or a ratio, and the content of a battery over time. Another
   choice is drawn as well, with a line that says why it is doubtful. Where the maths
   says nothing, nothing is put together until you choose.
+- **Whole numbers.** A solver may leave a `binary` or `integer` variable at 0.9999999. A
+  value that is within a millionth of a whole number is drawn as that number.
 - **Never.** Scenarios are alternatives, and are not added up.
 
 ### What makes the difference
@@ -421,14 +456,15 @@ units: {hour: h, p: MW, weight: 1} # what a quantity is in, and what one label o
 The overview, the review and `workbench compare` name what moves between two scenarios,
 and rank it.
 
-- Each entry is put together as above, and the years of a sweep are averaged. So the
-  number is the one its own chart has.
+- Each entry is put together as its maths says, each label counted by what the model
+  multiplies it by, and the years of a sweep are averaged. So the number is the one its own
+  chart has.
 - An entry is named at one label, such as `opex` of gas, where that label has nine tenths
-  of the change, or where changes cancel out. Otherwise it is named whole. A typical day
-  has a weight, so an entry is never named at one.
+  of the change, or where changes cancel out. Otherwise it is named whole. An entry is
+  never named at a label that the model multiplies by a weight, such as a typical day.
 - What moves most comes first. How far something moves is measured against the largest
   entry in the same unit, so a trifle that doubles does not come before a large one that
-  gains a tenth. An entry without a unit in `project.yaml` is measured against itself.
+  gains a tenth. An entry without a unit in `units.yaml` is measured against itself.
 - A price of zero that becomes one is named too, and so is a constraint that only one of
   the two has.
 
@@ -437,6 +473,7 @@ and rank it.
 | The calculation | Where |
 |---|---|
 | is part of the optimisation, or several charts need it | a named expression in `model.yaml` |
+| follows from the entries, for one chart | the `show` of a tile |
 | joins, converts a unit, resamples, picks the top ten | a binding or a view |
 | downloads or cleans a source | a script of your own that writes to `data/` |
 
@@ -448,18 +485,46 @@ asked it. `base --set solar_cost=0.6` is the run of `cheap_solar`.
 
 ```text
 runs/afd3bce2b5e3/         the archive, as specsolve writes it
-runs/afd3bce2b5e3.json     a digest of each input, the bindings' text, how it ended, who asked and at which commit
+runs/afd3bce2b5e3.json     a digest of each input, the bindings' text, who asked and at which commit
+runs/theirs/               an archive from elsewhere, by the name you gave its folder
 runs/.terms-1/             the terms of its equations, once a chart has asked for them
+runs/.maths-1/             the expressions that a chart has shown
 runs/.drafts/<name>/       a draft, which is a git worktree with its own runs in it
 ```
 
 specsolve works out the terms of an equation from an archive. That takes about 1.5 seconds
 for a year of hours in 30 regions, once per run, and then they are read from the file.
-`runs/.terms-1/` can be deleted at any time. A draft goes with `workbench draft drop`. Its runs
-are links to the archives of the project, so they take no room twice.
+`runs/.terms-1/` and `runs/.maths-1/` can be deleted at any time. A draft goes with
+`workbench draft drop`. Its runs are links to the archives of the project, so they take no
+room twice.
 
 An infeasible scenario is a run too. It keeps the constraints and bounds that
-exclude each other, and `workbench run` prints them.
+exclude each other, and `workbench run` prints them. A solve that a limit stopped is
+drawn if it has a solution, and the page marks the case and says how it ended.
+
+### Archives from elsewhere
+
+An archive that specsolve wrote anywhere is a case as soon as its folder is in `runs/`:
+
+```python
+specsolve.solve(spec, sources, archive='mine/runs/base')
+specsolve.solve_over(spec, sources, sweep, archive='mine/runs/by_year')
+```
+
+- The case has the name of the folder. A link to a folder does as well as a copy.
+- The page draws, compares and queries it as any other, and a server that is running shows
+  it once you reload the page. The archive has its spec, its data and its answer, so there
+  is nothing to set up.
+- Archives of one solve, of a sweep and of a rolling horizon go beside each other, and so do
+  those of different models. A chart then has the cases that know what it shows.
+- A folder without `model.yaml` offers nothing that would need one: no levers, no solve, and
+  no file to edit. `check` holds its boards and views to the archives instead, and
+  names only what fits none of them.
+- Beside a model with scenarios, an archive is one more case. `status` calls it `given`,
+  as nobody knows whether it answers what the files ask now.
+- An archive in another layout than specsolve now reads is left out, and `status` and the
+  page say so. So is one of a model with a dimension named `run` or `scenario`, because
+  those columns tell the cases apart.
 
 ## Queries
 
@@ -467,10 +532,11 @@ Each table has a `run` column to join on.
 
 | Table | One row per |
 |---|---|
-| `scenarios` | scenario, for the run that answered it last: `run`, `status`, `levers`, `commit`, `asked_at` |
+| `scenarios` | case, for the run that answered it last: `run`, `status`, `answered` for whether it has a solution, `levers`, `commit`, `asked_at` |
 | `solves` | solve, so one per period here: `termination_condition`, `objective`, `solved_at` |
 | `primal.<variable>`, `dual.<constraint>`, `expression.<name>` | coordinate, with `value` |
 | `terms.<constraint>` | coordinate and term of an equation, by its name in the column `term`, with `value` |
+| `maths."<expression>"` | coordinate of an expression over the entries, with `value` |
 | `source.<name>` | row of an input, as it was solved |
 | a view, by its file's name | whatever it selects |
 
@@ -485,10 +551,14 @@ names a column the model no longer has is found before anything is solved.
 
 `uv run pytest`:
 
-- 125 mistakes in a project folder are each named by their file, before a solve;
+- 129 mistakes in a project folder are each named by their file, before a solve;
 - what a tile puts together is what a plain loop over the archive's rows makes of it,
   for 320 tiles drawn at random over eight entries, and for 100 duration curves; some of
   the tiles are the change from another scenario;
+- an expression has the numbers that specsolve itself works out, and what leaves out what
+  the model counts by says so;
+- a folder of archives is drawn, compared, queried and checked without another file, whichever
+  way each was solved, and one that cannot be read leaves the others alone;
 - a line over a chart has the numbers that a tile of its own would, and leaves the chart as it is;
 - the terms of an equation come to nothing together at every coordinate it has, and nowhere
   else is there a term;
@@ -515,6 +585,9 @@ project:
   third one, and what leaves the chart is put together where its maths says how;
 - a change of the model is saved as it was typed, and what mathspec refuses is marked on
   its line and not written;
+- an expression is typed, drawn, put on a board and changed there, and one that is refused
+  says why;
+- a folder of archives opens as cases, and nothing on the page asks for the model it lacks;
 - a line that a file has over a chart is on the axis of that chart, and no change of its tile
   in the page loses it;
 - a board is dragged, resized and written on, by pointer and by keyboard, and its file
