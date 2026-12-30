@@ -28,7 +28,7 @@ export function Review() {
   ]
   return (
     <>
-      {DRAFT && <Panel />}
+      <Panel />
       <div className="head">
         <div>
           <h1>Review</h1>

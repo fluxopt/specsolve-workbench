@@ -314,6 +314,7 @@ th.text { text-align: left; }
 .panel .history { margin: 8px 0 0; padding-left: 20px; }
 .panel .history li { margin-bottom: 6px; }
 .panel .history small { color: var(--dim); }
+.panel code { overflow-wrap: anywhere; }
 .panel .words { max-width: 90ch; max-height: 320px; overflow: auto; }
 .agent { border-top: 1px solid var(--line); margin: 12px 0; padding-top: 12px; }
 .agent .asked { font-weight: 600; white-space: pre-wrap; margin-bottom: 3px; max-width: 90ch; }

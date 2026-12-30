@@ -114,8 +114,6 @@ def start(project: Project, folder: Path, name: str, about: str = '', *, along: 
     below = git.asked(root, 'rev-parse', '--show-prefix') or ''
     place = folder.resolve() / runs.DRAFTS / name
     draft = Draft(name, place / below)
-    if place.exists() or git.asked(root, 'rev-parse', '--verify', f'refs/heads/{draft.branch}'):
-        raise ProjectError(f"There is a draft or a branch '{draft.branch}' already. Choose another name")
     git.told(root, 'worktree', 'add', '--track', '-b', draft.branch, str(place), base)
     if about:
         git.told(draft.root, 'config', f'branch.{draft.branch}.description', about)
@@ -192,8 +190,8 @@ def commit(draft: Draft, message: str, *files: str) -> bool:
     if not changed:
         return False
     who = () if git.asked(draft.root, 'var', 'GIT_COMMITTER_IDENT') else SOMEBODY
-    git.told(draft.root, '--literal-pathspecs', 'add', '--all', '--', *changed)
-    git.told(draft.root, '--literal-pathspecs', *who, 'commit', '--quiet', '--message', message, '--', *changed)
+    git.told(draft.root, 'add', '--all', '--', *changed)
+    git.told(draft.root, *who, 'commit', '--quiet', '--message', message, '--', *changed)
     return True
 
 

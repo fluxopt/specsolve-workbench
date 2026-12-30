@@ -179,10 +179,15 @@ def _end(process: subprocess.Popen[bytes], how: signal.Signals) -> None:
 
 
 def _message(task: Task) -> str:
-    """The commit of a task: its first line, the rest of it, and the last words of the agent."""
+    """The commit of a task: its first line, the rest of it, and the last words of the agent.
+
+    Each is cut to what a commit takes, as Linux has a limit for the arguments of a command.
+    """
     first, _, rest = task.asked.partition('\n')
     said = task.said.strip()[-LAST:]
-    return '\n\n'.join(part for part in (first.strip(), rest.strip(), said and f'The agent said:\n\n{said}') if part)
+    return '\n\n'.join(
+        part for part in (first.strip()[:LAST], rest.strip()[:LAST], said and f'The agent said:\n\n{said}') if part
+    )
 
 
 def _now() -> str:

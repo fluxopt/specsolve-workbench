@@ -1,4 +1,4 @@
-/** A change beside the project: a draft from its start to its end, and an agent that works in one. `agent.py` stands in for the agent. */
+/** A change beside the project: a draft from its start to its end, and an agent that works in one. `agent.py` stands in for the agent, and `gh` for GitHub. */
 import { writeFileSync } from 'node:fs'
 
 import { expect, test, type Page } from '@playwright/test'
@@ -27,7 +27,7 @@ async function start(page: Page, name: string, task = '') {
   await expect(panel(page)).toContainText(`What ${name} is for. A draft of main`)
 }
 
-test('a board is changed beside the project, and pushed', async ({ page }) => {
+test('a board is changed beside the project, and proposed', async ({ page, request }) => {
   await start(page, 'our-board')
   await expect(switcher(page)).toHaveText(/pathway\s*our-board/)
   await expect(page.getByText('This draft changes nothing yet')).toBeVisible()
@@ -42,8 +42,26 @@ test('a board is changed beside the project, and pushed', async ({ page }) => {
   await panel(page).getByRole('button', { name: 'Propose…' }).click()
   await expect(dialog(page)).toContainText('This pushes draft/our-board to origin')
   await expect(dialog(page).getByLabel('Title')).toHaveValue('What our-board is for')
+  await dialog(page).getByLabel('Title').fill('Refuse this')
   await dialog(page).getByRole('button', { name: 'Open the pull request' }).click()
-  await expect(dialog(page), 'nothing here can open one').toContainText('Open the pull request by hand')
+  await expect(dialog(page).getByRole('alert')).toContainText('Validation Failed')
+  await expect(dialog(page)).toContainText('Open the pull request by hand, from draft/our-board into main')
+  await dialog(page).getByRole('button', { name: 'Close' }).click()
+  await panel(page).getByRole('button', { name: 'Propose…' }).click()
+  await dialog(page).getByRole('button', { name: 'Open the pull request' }).click()
+  await expect(dialog(page).getByRole('link')).toHaveAttribute('href', 'https://github.com/o/r/pull/7')
+  await dialog(page).getByRole('button', { name: 'Close' }).click()
+  await expect(panel(page).getByRole('link', { name: 'Pull request' })).toHaveAttribute('href', 'https://github.com/o/r/pull/7')
+  await expect(panel(page).getByRole('button', { name: /Propose|Push/ }), 'all of it is there').toHaveCount(0)
+  expect((await request.put('/drafts/our-board/api/scenarios/more', { data: { levers: { solar_cost: 0.9 } } })).ok()).toBe(true)
+  await page.reload()
+  await panel(page).getByRole('button', { name: 'Push what is new…' }).click()
+  await dialog(page).getByLabel('What is new').fill('More of it')
+  await dialog(page).getByRole('button', { name: 'Push', exact: true }).click()
+  await expect(dialog(page)).toContainText('It is proposed')
+  await dialog(page).getByRole('button', { name: 'Close' }).click()
+  await panel(page).getByRole('button', { name: 'Discard…' }).click()
+  await expect(dialog(page), 'nothing is lost').toContainText('All it has is on origin or in the project')
   await dialog(page).getByRole('button', { name: 'Close' }).click()
   await switcher(page).click()
   await page.getByRole('link', { name: /^pathway/ }).click()
@@ -71,10 +89,13 @@ test('what an agent does is followed, solved and ends in the change', async ({ p
 test('an agent is stopped, or fails, and is asked again', async ({ page }) => {
   await start(page, 'slow', 'Wait for me')
   await expect(agent(page).locator('pre')).toHaveText('I look at the scenarios.')
-  await expect(panel(page).getByRole('button', { name: 'Propose…' })).toBeDisabled()
+  await expect(page.getByRole('region', { name: 'What it writes' })).toContainText('+not done yet')
+  await expect(panel(page).getByRole('button', { name: 'Propose…' }), 'it is not done').toBeDisabled()
+  await expect(panel(page), 'nor is it for anybody to commit').not.toContainText('not committed')
   await expect(switcher(page).getByRole('img', { name: 'An agent is at work' })).toBeVisible()
   await agent(page).getByRole('button', { name: 'Stop' }).click()
   await expect(agent(page).getByRole('status')).toContainText('Stopped after')
+  await expect(panel(page)).toContainText('1 commit')
   await agent(page).getByLabel('What the agent should do').fill('Fail at it')
   await agent(page).getByRole('button', { name: 'Ask the agent' }).click()
   await expect(agent(page).getByRole('status')).toContainText('Failed after')
@@ -88,6 +109,7 @@ test('a file that is changed by hand is committed, and a draft that is discarded
   writeFileSync(`${path}/scenarios/mine.yaml`, 'levers: {solar_cost: 0.9}\n')
   await page.reload()
   await expect(panel(page)).toContainText('scenarios/mine.yaml is changed and not committed')
+  await expect(page.getByRole('group', { name: 'What to review' }).getByRole('button')).toHaveText(['This draft', 'Not committed', 'Two cases'])
   await panel(page).getByRole('button', { name: 'Commit' }).click()
   await expect(panel(page)).toContainText('1 commit')
   await expect(panel(page)).not.toContainText('not committed')
@@ -109,4 +131,19 @@ test('a draft that cannot start says why', async ({ page, request }) => {
   await dialog(page).getByRole('button', { name: 'Start the draft' }).click()
   await expect(dialog(page).getByRole('alert')).toContainText("'draft/taken' already")
   await expect(dialog(page).getByLabel('Name'), 'what was typed stays').toHaveValue('taken')
+})
+
+test('what the server refuses is said where it was asked for', async ({ page, request }) => {
+  await start(page, 'refused')
+  const { path } = await (await request.get('/api/drafts/refused')).json()
+  writeFileSync(`${path}/scenarios/mine.yaml`, 'levers: {no_such_lever: 1}\n')
+  page.removeAllListeners('console')
+  await page.route('**/api/drafts/refused/agent', (route) => route.fulfill({ status: 422, json: { problems: ['The agent does not start'] } }))
+  await page.reload()
+  await agent(page).getByLabel('What the agent should do').fill('Anything')
+  await agent(page).getByRole('button', { name: 'Ask the agent' }).click()
+  await expect(agent(page).getByRole('alert')).toHaveText('The agent does not start')
+  await panel(page).getByRole('button', { name: 'Propose…' }).click()
+  await dialog(page).getByRole('button', { name: 'Open the pull request' }).click()
+  await expect(dialog(page).getByRole('alert')).toContainText('no_such_lever')
 })

@@ -104,7 +104,7 @@ function NewDraft({ close }: { close: () => void }) {
   )
 }
 
-/** How the draft stands, on top of its review: what was done, what is left, the agent, and the way out. */
+/** How the draft stands, on top of its review: what was done, what is left, the agent, and the way out. The project has none. */
 export function Panel() {
   const { data, error } = useDraftHere()
   const { data: home } = useDrafts()

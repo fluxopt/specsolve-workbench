@@ -2,11 +2,13 @@
 
 import json
 import os
+import shutil
 from pathlib import Path
 
 import pytest
 from conftest import git
 
+import workbench.git
 from workbench import Project, ProjectError, changes, drafts, run, runs
 from workbench.cli import main
 
@@ -46,6 +48,8 @@ def test_what_a_draft_has_solved_the_project_does_not_solve_again(home, monkeypa
     for project, into in ((home, folder(home)), (Project(other.root), other.runs)):
         found, solved = run(project, 'peak', runs=into)
         assert (found.run, solved, list(found.asked)) == (first.run, False, ['peak'])
+        for file in (one for one in (draft.runs / first.run).rglob('*') if one.is_file()):
+            assert file.samefile(into / first.run / file.relative_to(draft.runs / first.run)), 'no room taken twice'
     drafts.drop(home, draft, lost=True)
     assert runs.compare(folder(home), 'peak', first.run)['objective'].height == 1, 'the archive outlives the draft'
 
@@ -152,6 +156,24 @@ def test_what_is_not_worth_a_pull_request_is_not_pushed(home, gh: Path, files, t
     assert git(home.root, 'ls-remote', 'origin').count('\n') == 1, 'HEAD and main, and no draft'
 
 
+def test_a_draft_of_a_repository_without_a_remote_is_no_pull_request(home):
+    git(home.root, 'remote', 'remove', 'origin')
+    draft = drafts.start(home, folder(home), 'one')
+    (draft.root / 'scenarios' / 'new.yaml').write_text('levers: {demand: 0.6}')
+    with pytest.raises(ProjectError, match="has no remote 'origin'"):
+        drafts.propose(draft, 'New')
+
+
+def test_a_branch_is_pushed_where_gh_is_not_installed(home, tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    (tmp_path / 'bin').mkdir()
+    (tmp_path / 'bin' / 'git').symlink_to(shutil.which('git'))
+    monkeypatch.setenv('PATH', str(tmp_path / 'bin'))
+    draft = drafts.start(home, folder(home), 'one')
+    (draft.root / 'scenarios' / 'new.yaml').write_text('levers: {demand: 0.6}')
+    assert drafts.propose(draft, 'New')['problem'].endswith("GitHub's gh is not installed here")
+    assert git(home.root, 'log', '-1', '--format=%s', 'origin/draft/one') == 'New'
+
+
 @pytest.mark.parametrize(
     ('before', 'name', 'message'),
     [
@@ -197,10 +219,11 @@ def test_work_that_is_nowhere_else_is_not_dropped_unasked(home):
 
 def test_a_commit_has_the_files_it_names_alone(home):
     draft = drafts.start(home, folder(home), 'one')
-    for name in ('new', 'other'):
+    for name in ('n?w', 'new'):
         (draft.root / 'scenarios' / f'{name}.yaml').write_text('levers: {demand: 0.6}')
-    assert drafts.commit(draft, 'new', 'scenarios/new.yaml')
-    assert drafts.state(draft)['files'] == ['scenarios/other.yaml']
+    assert drafts.commit(draft, 'new', 'scenarios/n?w.yaml')
+    assert drafts.state(draft)['files'] == ['scenarios/new.yaml'], 'a name is no pattern'
+    assert git(draft.root, 'diff', '--cached', '--name-only') == '', 'and nothing else is on its way'
 
 
 def test_runs_are_no_change_where_git_does_not_ignore_them(home):
@@ -223,6 +246,15 @@ def test_a_commit_is_made_where_git_does_not_know_who_works_here(home, monkeypat
     (draft.root / 'scenarios' / 'new.yaml').write_text('levers: {demand: 0.6}')
     drafts.commit(draft, 'new')
     assert git(draft.root, 'log', '-1', '--format=%an <%ae>') == 'workbench <workbench@localhost>'
+
+
+def test_git_has_nobody_to_ask(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    """A password that git asked for on the terminal of the server held up a page that never saw the question."""
+    monkeypatch.setenv('GIT_TERMINAL_PROMPT', '1')
+    asking = 'alias.asking=!echo $GIT_TERMINAL_PROMPT $(ps -o sid= $$)'
+    prompt, session = workbench.git.told(tmp_path, '-c', asking, 'asking').split()
+    assert prompt == '0'
+    assert int(session) != os.getsid(0)
 
 
 def test_the_command_line_does_all_of_it(home, gh: Path, capsys: pytest.CaptureFixture[str]):

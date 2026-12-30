@@ -15,6 +15,7 @@ nothing else.
 from __future__ import annotations
 
 import math
+import threading
 from collections import defaultdict
 from collections.abc import AsyncIterator, Awaitable, Callable, Sequence
 from contextlib import asynccontextmanager
@@ -136,34 +137,42 @@ def create_app(root: Path, folder: Path, hosts: list[str] | None = None, agent: 
 def _drafts(app: FastAPI, project: Project, folder: Path, queue: Queue, agents: Agents) -> None:
     """The drafts of *project*: the endpoints that are about them, and each as a project of its own."""
     apps: dict[Path, FastAPI] = {}
+    whole = threading.RLock()
 
     def find(name: str) -> Draft:
         return drafts.find(project, folder, name)
 
-    def told(draft: Draft) -> dict[str, Any]:
-        """How *draft* stands. The agent is asked first, so that one that is done has its commit in what follows."""
-        at_work = {'busy': agents.busy(draft), 'tasks': [asdict(one) for one in agents.tasks(draft)]}
-        return at_work | drafts.state(draft)
+    def told(name: str) -> dict[str, Any]:
+        """How the draft *name* stands, which nobody can say while git makes or removes its folder file by file.
+
+        The agent is asked first, so that one that is done has its commit in what follows.
+        """
+        with whole:
+            draft = find(name)
+            at_work = {'busy': agents.busy(draft), 'tasks': [asdict(one) for one in agents.tasks(draft)]}
+            return at_work | drafts.state(draft)
 
     @app.get('/api/drafts')
     def every_draft() -> dict[str, Any]:
-        return {
-            'agent': bool(agents.command),
-            'base': git.asked(project.root, 'symbolic-ref', '--short', 'HEAD'),
-            'files': changes.paths(project.root, 'HEAD'),
-            'drafts': [told(draft) for draft in drafts.every(project, folder)],
-        }
+        with whole:
+            return {
+                'agent': bool(agents.command),
+                'base': git.asked(project.root, 'symbolic-ref', '--short', 'HEAD'),
+                'files': changes.paths(project.root, 'HEAD'),
+                'drafts': [told(draft.name) for draft in drafts.every(project, folder)],
+            }
 
     @app.post('/api/drafts', status_code=201)
     def start(asked: Start) -> dict[str, Any]:
-        draft = drafts.start(project, folder, asked.name, asked.about, along=asked.along)
+        with whole:
+            draft = drafts.start(project, folder, asked.name, asked.about, along=asked.along)
         if asked.task:
             agents.ask(draft, asked.task)
-        return told(draft)
+        return told(asked.name)
 
     @app.get('/api/drafts/{name}')
     def one_draft(name: str) -> dict[str, Any]:
-        return told(find(name))
+        return told(name)
 
     @app.delete('/api/drafts/{name}', status_code=204)
     def drop(name: str, lost: bool = False) -> None:
@@ -174,12 +183,13 @@ def _drafts(app: FastAPI, project: Project, folder: Path, queue: Queue, agents: 
         for job in queue.of(draft.root):
             queue.cancel(job.id)
         apps.pop(draft.root, None)
-        drafts.drop(project, draft, lost=lost)
+        with whole:
+            drafts.drop(project, draft, lost=lost)
 
     @app.post('/api/drafts/{name}/commit')
     def commit(name: str, message: Words) -> dict[str, Any]:
         drafts.commit(find(name), message.text)
-        return told(find(name))
+        return told(name)
 
     @app.post('/api/drafts/{name}/propose')
     def propose(name: str, asked: Proposal) -> dict[str, Any]:
@@ -191,7 +201,7 @@ def _drafts(app: FastAPI, project: Project, folder: Path, queue: Queue, agents: 
     @app.post('/api/drafts/{name}/agent', status_code=202)
     def ask(name: str, task: Words) -> dict[str, Any]:
         agents.ask(find(name), task.text)
-        return told(find(name))
+        return told(name)
 
     @app.delete('/api/drafts/{name}/agent', status_code=204)
     def stop(name: str) -> None:

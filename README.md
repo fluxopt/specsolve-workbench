@@ -19,6 +19,8 @@ uv run workbench run base --set solar_cost=0.7      # one, with a lever moved
 uv run workbench query headline                     # a view over the runs
 uv run workbench compare base cheap_solar           # what two runs ask differently, and what comes of it
 uv run workbench status                             # which scenarios a changed file has outdated
+uv run workbench review                             # what has changed since the last commit, and what it does
+uv run workbench draft new cheaper_wind             # change something beside the project, see Drafts
 ```
 
 `headline` prints one row per scenario:
@@ -127,8 +129,67 @@ is answered at once. A restart loses nothing but the queue of solves. A solve is
 run `npm run dev` in `page/` beside the server.
 
 There are no users and no passwords. `serve` answers this machine alone unless
-`--host` says otherwise, and then everyone who can reach it can solve, query, and
-save dashboards, scenarios and the model.
+`--host` says otherwise, and then everyone who can reach it can solve, query,
+save dashboards, scenarios and the model, and push a draft to `origin` as you. A page
+of another site that is open in the same browser can change nothing.
+
+## Drafts
+
+A draft is a change beside the project. It has a copy of every file on a git branch of its
+own, so the project stays as it is until somebody accepts the change.
+
+1. *New draft* in the menu at the top left starts one from the last commit. It may take
+   along what you have changed since then.
+2. The page over a draft is the page of the project, with a blue line on top. Every save
+   there is a commit, so people who do not use git still get the whole history.
+3. *Review* has all that the draft changes, and what that does to the results of each
+   scenario it touches.
+4. *Propose* pushes the branch to `origin` and opens a pull request. Below your text it
+   says what the change does to the cost and to the quantities that move most.
+   *Discard* removes the draft, and first says what is nowhere else.
+
+What is solved already is not solved again. A draft starts with the runs of the project,
+and finds the runs of the other drafts when it asks the same question. All of them share
+one queue, so one solve runs at a time.
+
+The command line does the same. A draft is a folder like any other project folder, so
+every command works in it without a flag:
+
+```bash
+uv run workbench draft new cheaper_wind --about 'what if wind costs a third less'
+cd runs/.drafts/cheaper_wind/projects/pathway       # new prints this folder
+uv run workbench run
+uv run workbench review --branch                    # what this draft does to the results
+uv run workbench draft propose --title 'Wind costs a third less'
+```
+
+`propose` opens the pull request with GitHub's [`gh`](https://cli.github.com), as whoever
+is signed in there. Without it the branch is pushed all the same, and you get the address
+to open the pull request at. Files under `data/` that git ignores are copied into a draft,
+but no pull request has them.
+
+## Agents
+
+An agent changes the same files as you do, checks them with the same commands, and works
+in a draft, where a person looks at the result. `workbench guide` tells it all it has to
+know, and [`projects/AGENTS.md`](projects/AGENTS.md) points it there. So any agent that
+has a shell can work here: start it in the folder of a draft, which *Review* names.
+
+Or give it its task in the page. `serve` takes the command to start, and *Review* then has
+a box to write the task in:
+
+```bash
+uv run workbench serve --project projects/pathway \
+  --agent 'claude -p --permission-mode acceptEdits --allowedTools "Bash(workbench *)"'
+```
+
+- The command reads the task from its input, works in the folder of the draft, and prints
+  what it has to say. The page follows it while it works, and *Stop* ends it with all that
+  it has started.
+- When it ends, what it changed is a commit with the task and its last words. It proposes
+  nothing on its own. The next task gets the one before it and its answer.
+- What an agent may do on your machine is up to its command alone. The draft is no fence.
+  So `--agent` goes with `--host localhost` only, because there are no users to tell who asks.
 
 ## The project folder
 
@@ -355,11 +416,13 @@ asked it. `base --set solar_cost=0.6` is the run of `cheap_solar`.
 runs/afd3bce2b5e3/         the archive, as specsolve writes it
 runs/afd3bce2b5e3.json     a digest of each input, the bindings' text, how it ended, who asked and at which commit
 runs/.terms-1/             the terms of its equations, once a chart has asked for them
+runs/.drafts/<name>/       a draft, which is a git worktree with its own runs in it
 ```
 
 specsolve works out the terms of an equation from an archive. That takes about 1.5 seconds
 for a year of hours in 30 regions, once per run, and then they are read from the file.
-`runs/.terms-1/` can be deleted at any time.
+`runs/.terms-1/` can be deleted at any time. A draft goes with `workbench draft drop`. Its runs
+are links to the archives of the project, so they take no room twice.
 
 An infeasible scenario is a run too. It keeps the constraints and bounds that
 exclude each other, and `workbench run` prints them.
@@ -398,6 +461,10 @@ names a column the model no longer has is found before anything is solved.
 - the same question is one run, and another question is another;
 - a query cannot write, read outside `runs/`, or reach the network;
 - the server remembers no answer beyond a change of the files or the runs behind it;
+- a draft leaves every file of the project as it is, its runs are found and not solved again,
+  and it is not dropped with work that is nowhere else unless you say so;
+- an agent that fails, is stopped, or leaves something running ends with all it has started,
+  and what it did is a commit;
 - requests at the same time do not read each other's answers, a cancelled solve
   leaves nothing behind, and a query that takes too long is stopped.
 
@@ -421,12 +488,14 @@ project:
   elsewhere, and a change is on its own side of zero in every hour;
 - a circle on a map is as large as its number and stands where its place is, anywhere on the
   globe, and the page asks no other server for the borders;
+- a draft is started, changed, pushed and discarded, and an agent in it is followed, stopped
+  and asked again;
 - a broken answer takes its own tile alone, and the page gets over a server that is away;
 - no page logs an error, or is wider than a phone.
 
 ## Not here yet
 
-Drafts of a change beside the project and agents that write them, users, and an
-index for thousands of runs. Two processes
-that solve at once are safe for different questions, and the last one to finish
-wins where they ask the same.
+Users, an index for thousands of runs, an MCP server for agents that have no shell, and a
+way to bring a draft up to date once its branch has moved on. Merge that branch into the
+draft with git until then. Two processes that solve at once are safe for different questions,
+and the last one to finish wins where they ask the same.

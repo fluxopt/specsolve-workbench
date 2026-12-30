@@ -1,5 +1,5 @@
-# A copy of the project for `draft.spec.ts`, whose repository has an origin to push to, and an agent that is a script.
-# There is no `gh` that would answer for it, so a pull request is for the person to open.
+# A copy of the project for `draft.spec.ts`, whose repository has an origin to push to, and a script each that
+# stands in for an agent and for GitHub.
 set -e
 here=$(cd "$(dirname "$0")" && pwd)
 cd "$here/../.."
@@ -16,4 +16,4 @@ git -C "$work/pathway" commit -q -m "the project"
 git -C "$work/pathway" remote add origin "$work/origin.git"
 git -C "$work/pathway" push -q origin main
 uv run workbench run --project "$work/pathway" base cheap_solar
-exec uv run workbench serve --project "$work/pathway" --port 8768 --agent "python3 '$here/agent.py'"
+PATH="$here:$PATH" exec uv run workbench serve --project "$work/pathway" --port 8768 --agent "python3 '$here/agent.py'"

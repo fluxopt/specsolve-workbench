@@ -1,0 +1,7 @@
+#!/bin/sh
+# What stands in for GitHub's gh in `draft.spec.ts`: it has no pull request until it opens one, and refuses a title that says so.
+case "$*" in
+  *state=open*) echo '[]' ;;
+  *title=Refuse*) echo 'gh: Validation Failed (HTTP 422)' >&2; exit 1 ;;
+  *) echo '{"html_url": "https://github.com/o/r/pull/7"}' ;;
+esac

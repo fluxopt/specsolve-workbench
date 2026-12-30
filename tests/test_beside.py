@@ -1,9 +1,12 @@
 """The server has each draft beside the project, and an agent that works in one."""
 
+import os
 import shlex
 import sys
+import threading
 import time
 from collections.abc import Callable, Iterator
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 import pytest
@@ -25,7 +28,7 @@ if told.startswith('Add'):
 if told.startswith('Leave'):
     subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(60)'])
 if told.startswith('Fail'):
-    sys.exit(3)
+    sys.exit('I cannot')
 if told.startswith('Wait'):
     time.sleep(60)
 print('Done: ä')
@@ -65,6 +68,7 @@ def rested(client: TestClient, name: str = 'one') -> dict:
 def test_a_draft_is_served_like_the_project(server, home):
     run(home, 'base', runs=home.root / 'runs')
     client = server()
+    assert client.get('/api/project').json()['name'] == home.root.name
     made = client.post('/api/drafts', json={'name': 'one', 'about': 'a try'})
     assert (made.status_code, made.json()['about'], made.json()['commits']) == (201, 'a try', [])
     draft = '/drafts/one/api'
@@ -141,6 +145,13 @@ def test_a_draft_ends_in_a_pull_request_or_nowhere(server, home, gh: Path):
     assert client.get('/api/drafts').json()['drafts'] == []
 
 
+def test_a_draft_and_the_project_solve_the_same_name_each(server):
+    client = server()
+    client.post('/api/drafts', json={'name': 'one'})
+    jobs = [client.post(f'{at}/api/jobs', json={'scenario': 'peak'}).json()['id'] for at in ('', '/drafts/one', '')]
+    assert jobs == [1, 2, 1], 'the project waits for the solve that it has asked for, and not for that of a draft'
+
+
 def test_a_draft_that_is_dropped_takes_its_solves_along(server, home):
     client = server()
     client.post('/api/drafts', json={'name': 'one'})
@@ -149,7 +160,32 @@ def test_a_draft_that_is_dropped_takes_its_solves_along(server, home):
     client.delete('/api/drafts/one')
     job = client.post('/api/jobs', json={'scenario': 'base'}).json()['id']
     until(lambda: next(one for one in client.get('/api/jobs').json() if one['id'] == job)['state'] == 'done')
-    assert client.get('/api/drafts').json()['drafts'] == []
+    client.post('/api/drafts', json={'name': 'one'})
+    assert {one['state'] for one in client.get('/drafts/one/api/jobs').json()} == {'cancelled'}
+
+
+def test_the_drafts_are_listed_while_one_comes_and_goes(server):
+    """git makes and removes a folder file by file, and a list that was asked for meanwhile was an error."""
+    client = server()
+    client.post('/api/drafts', json={'name': 'other'})
+    over = threading.Event()
+
+    def look() -> set[tuple]:
+        found = set()
+        while not over.is_set():
+            listed = client.get('/api/drafts').json()['drafts']
+            found.add(tuple((one['name'], one['branch']) for one in listed))
+        return found
+
+    with ThreadPoolExecutor() as pool:
+        looking = [pool.submit(look) for _ in range(3)]
+        for _ in range(8):
+            client.post('/api/drafts', json={'name': 'one'})
+            client.delete('/api/drafts/one')
+        over.set()
+    found = set.union(*(one.result() for one in looking))
+    other = ('other', 'draft/other')
+    assert found == {(other,), (('one', 'draft/one'), other)}, 'a draft is there whole or not at all'
 
 
 def test_a_draft_there_is_none_of(server):
@@ -225,8 +261,10 @@ def test_an_agent_that_does_not_end_when_told_is_ended(server, monkeypatch: pyte
     )
     client.post('/api/drafts', json={'name': 'one', 'task': 'x'})
     until(lambda: client.get('/api/drafts/one').json()['tasks'][0]['said'])
+    since = time.monotonic()
     client.delete('/api/drafts/one/agent')
     assert client.get('/api/drafts/one').json()['tasks'][0]['state'] == 'stopped'
+    assert time.monotonic() - since < 30, 'it would have slept for a minute'
 
 
 @pytest.mark.parametrize(('task', 'state'), [('Fail', 'failed'), ('Leave something running', 'done')])
@@ -235,6 +273,44 @@ def test_an_agent_ends_with_all_it_has_started(server, task: str, state: str):
     client = server()
     client.post('/api/drafts', json={'name': 'one', 'task': task})
     assert rested(client)['tasks'][0]['state'] == state
+
+
+def test_what_goes_wrong_for_an_agent_is_among_what_it_says(server, home):
+    hook = home.root.parent / '.git' / 'hooks' / 'pre-commit'
+    hook.write_text('#!/bin/sh\necho "the hook says no" >&2\nexit 1\n')
+    hook.chmod(0o755)
+    client = server()
+    client.post('/api/drafts', json={'name': 'one', 'task': 'Fail'})
+    now = rested(client)
+    assert now['tasks'][0]['said'].splitlines()[1:] == ['I cannot', '', 'git says: the hook says no']
+    assert now['files'] == ['told.txt'], 'what it did is there to commit'
+
+
+@pytest.mark.parametrize('task', ['long ' * 40_000, 'In short\n' + 'long ' * 40_000], ids=['a line', 'a page'])
+def test_an_agent_that_does_not_read_a_long_task_is_done_with_it(server, task: str):
+    """No commit takes a message of any length, and the agent then seemed to be at work for good."""
+    client = server('open("done.txt", "w").close()')
+    client.post('/api/drafts', json={'name': 'one', 'task': task})
+    now = rested(client)
+    assert (now['tasks'][0]['state'], now['files'], len(now['commits'])) == ('done', [], 1)
+
+
+def test_an_agent_ends_with_the_server(server):
+    client = server('import os, time; print(os.getpid(), flush=True); time.sleep(60)')
+    client.post('/api/drafts', json={'name': 'one', 'task': 'x'})
+    process = until(lambda: client.get('/api/drafts/one').json()['tasks'][0]['said'])
+    client.__exit__(None, None, None)
+    with pytest.raises(ProcessLookupError):
+        os.kill(int(process), 0)
+    client.__enter__()
+
+
+def test_a_draft_that_is_kept_keeps_what_was_asked_in_it(server):
+    client = server()
+    client.post('/api/drafts', json={'name': 'one', 'task': 'Wait'})
+    until(lambda: client.get('/api/drafts/one').json()['files'])
+    assert client.delete('/api/drafts/one').status_code == 422
+    assert client.get('/api/drafts/one').json()['busy'], 'it was not dropped, so nobody stops its agent'
 
 
 def test_a_draft_is_dropped_while_an_agent_works_in_it(server):
@@ -261,7 +337,33 @@ def test_an_agent_that_is_not_asked(server, agent: str | None, task: str, messag
     assert refused.status_code == 422 and message in refused.json()['problems'][0]
 
 
-def test_an_agent_is_for_this_machine_alone(home):
+def test_what_an_agent_says_is_kept_from_the_end(server, monkeypatch: pytest.MonkeyPatch):
+    monkeypatch.setattr('workbench.agents.SAID', 10)
+    client = server('print("x" * 200_000 + "the last")')
+    client.post('/api/drafts', json={'name': 'one', 'task': 'x'})
+    assert rested(client)['tasks'][0]['said'] == 'xthe last\n'
+
+
+def test_an_agent_that_does_not_start_says_so(home):
+    with TestClient(create_app(home.root, home.root / 'runs', ['localhost'], ['no-such-agent'])) as client:
+        client.base_url = 'http://localhost'
+        client.post('/api/drafts', json={'name': 'one'})
+        refused = client.post('/api/drafts/one/agent', json={'text': 'Add'})
+        assert refused.status_code == 422 and "'no-such-agent'" in refused.json()['problems'][0]
+        assert client.get('/api/drafts/one').json()['tasks'] == [], 'nobody was asked'
+
+
+def test_an_agent_finds_the_command_that_the_guide_is_about(server, monkeypatch: pytest.MonkeyPatch):
+    """The page was started by its full path, so the agent had no workbench to run."""
+    paths = [one for one in os.environ['PATH'].split(os.pathsep) if not (Path(one) / 'workbench').exists()]
+    monkeypatch.setenv('PATH', os.pathsep.join(paths))
+    client = server('import shutil; print(shutil.which("workbench"))')
+    client.post('/api/drafts', json={'name': 'one', 'task': 'x'})
+    assert rested(client)['tasks'][0]['said'].strip() == str(Path(sys.executable).parent / 'workbench')
+
+
+def test_an_agent_is_for_this_machine_alone(home, monkeypatch: pytest.MonkeyPatch):
+    monkeypatch.setattr('uvicorn.run', lambda *_, **__: None)
     command = shlex.join(['serve', '--project', str(home.root), '--host', '0.0.0.0', '--agent', 'true']).split()
     with pytest.raises(SystemExit, match='--agent goes with --host localhost alone'):
         main(command)
