@@ -75,8 +75,8 @@ test('the menu says what is usual and why, and the page what makes a sum doubtfu
   await draw(page, 'Sum')
   await expect(page.locator('.mind').first()).toHaveText('level is a stock along snapshot, so its average over snapshot is usually what is meant, and not a sum.')
   await open(page, 'snapshot')
-  await expect(row(page, 'All in one').getByRole('button', { name: 'Average usual' })).toBeVisible()
-  await expect(row(page, 'All in one')).toContainText('Average is usual: a stock along snapshot.')
+  await expect(row(page, 'Aggregate').getByRole('button', { name: 'Average usual' })).toBeVisible()
+  await expect(row(page, 'Aggregate')).toContainText('Average is usual: a stock along snapshot.')
 })
 
 test('steps too fine to draw are named, and cannot be taken before a closer look', async ({ page }) => {

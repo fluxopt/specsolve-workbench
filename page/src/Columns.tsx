@@ -272,7 +272,7 @@ function Ways({ dim, scope, view, moves, close }: { dim: string; scope: Scope; v
   const heir = isAlone(view, dim) ? held(view, dim, one, scope, left).x : dim
   return (
     <div className="ways">
-      <Way title="Show as">
+      <Way title="As" name={`${dim} as`}>
         {CHANNELS.map((one) => {
           const next = channel === one ? view : moved(view, dim, one, scope, left)
           return <Option key={one} words={feature(view, one)} on={channel === one} pick={to(next)} small={channel === one ? '' : other(next)} icon />
@@ -303,7 +303,7 @@ function Ways({ dim, scope, view, moves, close }: { dim: string; scope: Scope; v
         ))}
       </Way>
       {isJoined(scope, dim) && (
-        <Way title="All in one" note={maths?.why && `${HOW[maths.how]} is usual: ${maths.why}.`}>
+        <Way title="Aggregate" note={maths?.why && `${HOW[maths.how]} is usual: ${maths.why}.`}>
           {HOWS.map(([how, words]) => (
             <Option key={how} words={words} on={!channel && view.over[dim] === how} pick={to(moved(view, dim, how, scope, left))} usual={maths?.how === how} />
           ))}
