@@ -124,6 +124,21 @@ test('a draft that nothing is heard of says so, and the rest of the page is ther
   expect(await page.evaluate(() => (window as unknown as { seen: { gone: number } }).seen.gone), 'it never goes back to loading').toBe(0)
 })
 
+test('what changed in a draft before it was first heard of is in the list', async ({ page, request }) => {
+  await request.post('/api/drafts', { data: { name: 'heard' } })
+  page.removeAllListeners('console')
+  let isHeard = false
+  await page.route('**/api/drafts/heard', (route) => (isHeard ? route.continue() : route.fulfill({ status: 500, body: 'git is not there' })))
+  await page.goto('/drafts/heard/#/review')
+  await expect(page.getByRole('button', { name: 'Compare base' })).toBeVisible()
+  expect((await request.put('/drafts/heard/api/scenarios/more', { data: { levers: { solar_cost: 0.9 } } })).ok()).toBe(true)
+  isHeard = true
+  await page.getByRole('link', { name: 'Boards' }).click()
+  await page.getByRole('link', { name: 'Review' }).click()
+  await expect(panel(page)).toContainText('1 commit')
+  await expect(page.getByRole('button', { name: 'Compare more' })).toBeVisible()
+})
+
 test('an agent is stopped, or fails, and is asked again', async ({ page }) => {
   await start(page, 'slow', 'Wait for me')
   await expect(agent(page).locator('pre')).toHaveText('I look at the scenarios.')
