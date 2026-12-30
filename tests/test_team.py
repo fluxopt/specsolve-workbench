@@ -93,6 +93,10 @@ def test_who_did_what_is_kept(shared, home, gh: Path):
         'Add scenarios/ours.yaml, ben <ben@users.noreply.github.com>, somebody',
         'Add scenarios/mine.yaml, ada <7+ada@users.noreply.github.com>, somebody',
     ], 'each with the address that GitHub knows them by, if it does'
+    assert shared('cy').put('/drafts/one/api/scenarios/late', json={}).status_code == 204
+    assert git(root, 'log', '-1', '--format=%an <%ae>') == 'cy <cy@users.noreply.github.com>', (
+        'a save does not wait for a GitHub that is away'
+    )
     assert ben.get('/api/drafts').json()['drafts'] == [{'name': 'one', 'about': 'a try', 'by': 'ada', 'busy': False}]
     assert ben.post('/drafts/one/api/jobs', json={'scenario': 'mine'}).json()['by'] == 'ben'
     ben.post('/api/drafts/one/propose', json={'title': 'New', 'text': 'It is.'})

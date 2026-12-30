@@ -58,8 +58,8 @@ export function Switcher() {
           </>
         )}
       </Menu>
-      {starting && <NewDraft close={() => setStarting(false)} then={(name) => window.location.assign(over(name, link('review')))} />}
-      {waits && <NewDraft waits close={() => waits.drop(new Error('It is not saved, because here only a draft changes the project.'))} then={(name) => moveIn(name, waits)} />}
+      {starting && <NewDraft close={() => setStarting(false)} then={({ name }) => window.location.assign(over(name, link('review')))} />}
+      {waits && <NewDraft waits close={() => waits.drop(new Error('It is not saved, because here only a draft changes the project.'))} then={(made) => moveIn(made, waits)} />}
     </>
   )
 }
@@ -75,8 +75,8 @@ export function Person() {
   )
 }
 
-/** The name of a new draft and what it is for, and *then* the way into it. A change *waits* for it, or nothing does. */
-function NewDraft({ close, then, waits = false }: { close: () => void; then: (name: string) => void; waits?: boolean }) {
+/** The name of a new draft and what it is for, and *then* the way into what is made. A change *waits* for it, or nothing does. */
+function NewDraft({ close, then, waits = false }: { close: () => void; then: (made: Beside) => void; waits?: boolean }) {
   const { data } = useDrafts()
   const [name, setName] = useState('')
   const [about, setAbout] = useState('')
@@ -86,7 +86,7 @@ function NewDraft({ close, then, waits = false }: { close: () => void; then: (na
   const files = data?.files ?? []
   const submit = async () => {
     const made = await start.mutateAsync({ name, about, along: along && files.length > 0, task })
-    then(made.name)
+    then(made)
   }
   return (
     <Dialog title={waits ? 'Save in a draft' : 'New draft'} close={close}>

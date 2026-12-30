@@ -334,9 +334,10 @@ async function write<T>(path: string, body: unknown): Promise<T> {
   if (client.getQueryData<Project>(['project'])?.fixed) await new Promise<void>((go, drop) => wait({ go, drop })).finally(() => wait(null))
   return call<T>(path, post(body, 'PUT'))
 }
-/** Go on in the draft *name* with what waits for one. */
-export function moveIn(name: string, waits: Homeless): void {
-  enter(name)
+/** Go on in the draft that was just *made* with what waits for one. The page knows it at once, because without it there is no page. */
+export function moveIn(made: Beside, waits: Homeless): void {
+  enter(made.name)
+  client.setQueryData<Beside>(['draft'], made)
   client.setQueryData<Project>(['project'], (project) => project && { ...project, fixed: false })
   void anew(() => true)
   waits.go()
