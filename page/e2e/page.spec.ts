@@ -93,6 +93,23 @@ test('a pull that is given up, or ends beside the columns, does nothing', async 
   await expect(page.locator('.pop'), 'nor does it open a menu').toHaveCount(0)
 })
 
+test('a press that ended elsewhere pulls nothing when the pointer is back', async ({ page }) => {
+  await page.goto(COLOURED)
+  await expect(page.locator('main figure')).toHaveCount(2)
+  const [url, before] = [page.url(), await cards(page)]
+  const { x, y, height } = (await column(page, 'year').boundingBox())!
+  await page.mouse.move(x + 2, y + height / 2)
+  await page.mouse.down()
+  await page.mouse.move(x - 30, y + height / 2)
+  await page.mouse.up()
+  const over = (await column(page, 'generator').boundingBox())!
+  await page.mouse.move(over.x + over.width / 2, over.y + 8, { steps: 4 })
+  expect(await cards(page)).toEqual(before)
+  await page.mouse.down()
+  await page.mouse.up()
+  expect([page.url(), await cards(page)]).toEqual([url, before])
+})
+
 test('a column gives up its feature, and another one takes it', async ({ page }) => {
   await page.goto(COLOURED)
   await page.getByRole('button', { name: 'Take scenario off the chart' }).click()

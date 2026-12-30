@@ -191,7 +191,12 @@ export function misfit(mark: Drawn, view: View, scope: Scope): string {
 }
 
 /** *view* drawn as *mark*, which was asked for before, as soon as that says something true of it again. */
-export const again = (view: View, mark: Drawn, scope: Scope): View => (view.mark !== mark && marks(view, scope).includes(mark) ? settled({ ...view, mark }, scope) : view)
+export function again(view: View, mark: Drawn, scope: Scope): View {
+  if (view.mark === mark) return view
+  // Steps that were given up leave a highest value behind, which only settling takes away.
+  const made = settled(view, scope)
+  return marks(made, scope).includes(mark) ? settled({ ...made, mark }, scope) : view
+}
 
 /** The marks that a click can draw *view* as: those that say something true of it as it is, or once colour is free. */
 export const choices = (view: View, scope: Scope): Drawn[] => {
@@ -223,9 +228,12 @@ const NOTHING: Left = { at: {}, over: {} }
  * Take *dim* off the chart of *next*, where it shows what it did when it was last off it, or else all of it in one number.
  *
  * So a technology that gives its colour away is added up, and the chart still has all of the output. A sweep is held at
- * one label, because each is a solve of its own, and so is what no maths says how to put together.
+ * one label, because each is a solve of its own, and so is what no maths says how to put together. What was drawn of
+ * each of its steps goes with them.
  */
 function leave(next: View, dim: string, scope: Scope, left: Left): void {
+  delete next.at[dim]
+  delete next.over[dim]
   const usually = dim in left.at || scope.dims[dim]?.swept ? undefined : scope.entry.usual[dim]?.how
   const how = left.over[dim] ?? usually
   if (how && isJoined(scope, dim)) next.over[dim] = how
@@ -241,10 +249,7 @@ function landed(view: View, next: View, scope: Scope, left: Left, just: string |
   const made = settled(next, scope, just)
   const gone = Object.keys(made.at).filter((dim) => isDrawn(view, dim) && !(dim in next.at))
   if (gone.length === 0) return made
-  for (const dim of gone) {
-    delete made.at[dim]
-    leave(made, dim, scope, left)
-  }
+  for (const dim of gone) leave(made, dim, scope, left)
   return settled(made, scope, just)
 }
 
@@ -355,7 +360,6 @@ export function moved(view: View, dim: string, to: Channel | 'at' | How, scope: 
 export function without(view: View, dim: string, scope: Scope, left: Left = NOTHING): View {
   const next: View = { ...view, sorted: view.sorted.filter((one) => one !== dim), at: { ...view.at }, over: { ...view.over } }
   for (const channel of CHANNELS) if (view[channel] === dim) next[channel] = null
-  delete next.over[dim]
   leave(next, dim, scope, left)
   return landed(view, next, scope, left, dim)
 }

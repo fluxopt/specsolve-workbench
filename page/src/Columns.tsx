@@ -142,6 +142,8 @@ export function Columns({ scope, view: now, moves }: { scope: Scope; view: View;
   }
   const move = (event: PointerEvent<HTMLDivElement>) => {
     if (!start.current) return
+    // It was let go where the columns do not hear of it.
+    if (!event.buttons) return stop()
     const { from, channel, x, y, boxes } = start.current
     const at: Pull['at'] = [event.clientX, event.clientY]
     if (!pull && Math.hypot(at[0] - x, at[1] - y) < 5) return

@@ -2,7 +2,7 @@ import { expect, test, type APIRequestContext } from '@playwright/test'
 
 import type { Dimension, Entry, How } from '../src/api'
 import { moment, stepOf } from '../src/steps'
-import { arranged, asked, CHANNELS, choices, closer, drawnAs, isJoined, labels, lasting, marks, moved, onBoard, ranged, settled, stacks, stepping, tileOf, traded, viewIn, viewOf, withTerms, without, type Scope, type View } from '../src/view'
+import { again, arranged, asked, CHANNELS, choices, closer, drawnAs, isJoined, labels, lasting, marks, moved, onBoard, ranged, settled, stacks, stepping, tileOf, traded, viewIn, viewOf, withTerms, without, type Scope, type View } from '../src/view'
 import { params } from '../src/place'
 
 /** The same numbers on every run, so that a failure can be repeated. */
@@ -142,6 +142,19 @@ test('what leaves the chart shows all of it, or what it did before', () => {
   expect(moved(arranged(P), 'year', 'color', P, left).at).toEqual({ generator: 'gas' })
   expect(without(coloured, 'year', P).at, 'a sweep is a solve each, the last one first').toEqual({ year: '2045' })
   expect(without(arranged(P), 'generator', { ...P, entry: entryOf('source.avail', P.entry.dims, null) }).at, 'no maths says how').toMatchObject({ generator: 'solar' })
+})
+
+test('what leaves the chart takes nothing with it of the steps it was drawn in', () => {
+  const steps = settled({ ...arranged(P), x: 'year', color: 'hour', at: { generator: 'gas' }, over: { hour: 'max' }, every: { hour: '6' } }, P)
+  expect([steps.over, steps.every], 'the highest of every six hours').toEqual([{ hour: 'max' }, { hour: '6' }])
+  const next = moved(steps, 'generator', 'color', P, { at: { hour: '6' }, over: {} })
+  expect([next.at, next.over]).toEqual([{ hour: '6' }, {}])
+})
+
+test('the chart that was asked for is back once the steps that did not suit it are gone', () => {
+  const peaks = settled({ ...arranged(P), over: { hour: 'max' }, every: { hour: '6' } }, P)
+  expect([peaks.mark, again(peaks, 'area', P).mark], 'peaks do not stack').toEqual(['line', 'line'])
+  expect(again({ ...peaks, every: { hour: '1' } }, 'area', P)).toMatchObject({ mark: 'area', over: {} })
 })
 
 test('two dimensions trade places, on the chart and off it', () => {
