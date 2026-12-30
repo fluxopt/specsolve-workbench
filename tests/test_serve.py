@@ -101,6 +101,10 @@ def test_a_tile_is_drawn_and_kept_on_a_board(fresh):
     assert saved == {'digest': kept['digest']}, 'what the next change of the file is saved over'
     assert client.put('/api/dashboards/mine', json=board | saved | {'title': 'My own'}).is_success
     assert client.get('/api/project').json()['dashboards']['mine'] == 'My own'
+    now = {'digest': client.get('/api/dashboards/mine').json()['digest']}
+    text = client.post('/api/dashboards/mine/text', json=board | now).json()
+    assert (text['tiles'][0]['line'], text['there'], text['saved']) == (3, True, False), 'the title is another one'
+    assert text['tiles'][0]['text'].startswith('  - title: CO2\n    show: emissions\n')
 
 
 def test_the_model_is_read_changed_and_saved(fresh):

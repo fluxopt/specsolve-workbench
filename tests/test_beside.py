@@ -12,7 +12,7 @@ import pytest
 from conftest import git, unix
 from fastapi.testclient import TestClient
 
-from workbench import Project, run
+from workbench import run
 from workbench.cli import main
 from workbench.serve import create_app
 
@@ -372,6 +372,7 @@ def test_an_agent_is_for_this_machine_alone(home, monkeypatch: pytest.MonkeyPatc
 def test_the_guide_names_every_command_and_every_folder(capsys: pytest.CaptureFixture[str], home):
     from workbench.cli import _parser
     from workbench.memory import DRAWING
+    from workbench.project import Tile
 
     main(['guide', '--project', str(home.root)])
     guide = capsys.readouterr().out
@@ -380,4 +381,4 @@ def test_the_guide_names_every_command_and_every_folder(capsys: pytest.CaptureFi
         'none of them is for it'
     )
     assert [name for name in DRAWING if f'`{name}' not in guide] == []
-    assert Project(home.root).settings and '``duration`` makes the line' in guide, 'what a tile is, from its class'
+    assert [key for key in Tile.model_fields if f'``{key}' not in guide] == [], 'what a tile is, from its class'

@@ -241,10 +241,12 @@ type Lined = Annotated[
 class Tile(_File):
     """One view, or one entry of the spec, as a table or a chart, a summary of what tells the scenarios apart, or a text.
 
-    A chart names columns. ``bar`` stacks what ``color`` tells apart and lies on
-    its side where ``y`` is text, ``grouped`` puts it side by side, and
-    ``cells`` gives each x and y a colour by the number in ``color``. ``facet``
-    repeats the chart per label.
+    ``mark`` is what is drawn: a ``table`` where it is left out, or a ``bar``,
+    ``grouped`` bars, a ``line``, an ``area``, ``cells``, a ``map`` or a
+    ``sankey``. A chart names columns. ``bar`` stacks what ``color`` tells apart
+    and lies on its side where ``y`` is text, ``grouped`` puts it side by side,
+    and ``cells`` gives each x and y a colour by the number in ``color``.
+    ``facet`` repeats the chart per label.
 
     With ``view``, the columns are the view's. With ``show``, an entry such as
     ``p`` or ``dual.balance``, they are its dimensions and ``scenario``, and its
@@ -294,6 +296,8 @@ class Tile(_File):
     ``axis`` sets the first and the last number of the axis, or of the colours
     of ``cells``, with null for an end that the rows decide. ``order: size``
     puts the names of bars and of cells from the largest to the smallest.
+    ``unit`` names what the numbers are in, where that is not what project.yaml
+    says, and changes none of them. ``description`` is a line below the title.
 
     With ``text``, it is what somebody wrote, in Markdown, and needs no title.
     ``place`` says where a tile of any kind is, and how large.

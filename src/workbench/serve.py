@@ -417,6 +417,11 @@ def _project(app: FastAPI, name: str, root: Path, folder: Path, queue: Queue, dr
             saving.dashboard(project, name, board)
             return saved(f'dashboards/{name}.yaml')
 
+    @app.post('/api/dashboards/{name}/text')
+    def text_of_dashboard(name: str, board: saving.Board) -> dict[str, Any]:
+        """The text of each tile of *board*, which nothing writes."""
+        return saving.shown(Project(root), name, board)
+
     @app.put('/api/scenarios/{name}', status_code=204)
     def save_scenario(name: str, scenario: Scenario) -> None:
         with saving.SAVING:
