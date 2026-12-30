@@ -536,20 +536,6 @@ def test_what_a_solver_leaves_instead_of_a_zero_is_no_step_of_a_curve(dispatch, 
     assert curve == [(2.0, scale * (50.0 - 1e-12)), (5.0, scale * -2e-14)], 'each step at the lowest of its numbers'
 
 
-def test_what_has_no_number_is_no_part_of_a_curve(dispatch, tmp_path):
-    """An unbounded size is an infinity in the data, and no point that a chart can have."""
-    model = DISPATCH['model.yaml'].replace(
-        'load: {dims: [time]}', 'load: {dims: [time]}\n          most: {dims: [time]}'
-    )
-    most = "select time, if(mw > 50, 'infinity'::double, mw) as value from raw.demand"
-    project = dispatch({'model.yaml': model, 'bindings/most.sql': most})
-    run(project, 'base', runs=tmp_path)
-    tile = Tile(title='t', show='most', mark='line', duration=['time'], at={'scenario': 'base'})
-    found = dashboards.draw(Warehouse(project, tmp_path), tile)
-    assert found['rows'].rows() == [(1.0, 40.0)]
-    assert found['mind'][0] == '1 number is not finite, and no part of the curve.'
-
-
 HOURS = {
     'project.yaml': 'levers: {demand: {default: 1.0}}\nweights: {time: hours}',
     'patches/timed.yaml': 'parameters: {hours: {dims: [time], missing: %s}}\nconstraints: {least: {dims: [time], expression: "sum(p, over=unit) >= hours"}}',

@@ -145,7 +145,7 @@ class _Entry:
             text, columns = self._level(text, columns, how, now)
         drawn, lasts = [*self.shown, 'value'], ''
         if self.lasting:
-            mind += [*self._left_out(text, columns), *self._infinite(text)]
+            mind += self._left_out(text, columns)
             text, drawn = self._sorted(text, columns), [*self.shown, 'duration', 'value']
             lasts, uncounted = self._lasts()
             mind += uncounted
@@ -183,7 +183,7 @@ class _Entry:
         named = ''.join(f'{sql.name(dim)}, ' for dim in self.shown)
         return (
             f'with numbers as (select {named}value::double as value, {by} as lasts '
-            f'from ({self._weighed(text, counted, columns)}) where isfinite(value::double)), '
+            f'from ({self._weighed(text, counted, columns)})), '
             f'lasts as (select {named}min(value) as value, sum(lasts)::double as lasts from numbers group by {named}'
             f'round(value / (select nullif(max(abs(value)), 0) from numbers) / {SAME})), '
             f'curve as (select *, sum(lasts) over ({apart} order by value desc) as duration from lasts), '
@@ -392,12 +392,6 @@ class _Entry:
         if self.lasting:
             return [f'{self._name} has no row at some labels. Those are left out, and the curve is shorter by them.']
         return [f'{self._name} has no row at some labels. Those are left out of the average, and do not count as zero.']
-
-    def _infinite(self, text: str) -> list[str]:
-        endless = f'select count(*) as n from ({text}) where not isfinite(value::double)'
-        if found := self.warehouse.query(endless, seconds=SECONDS)['n'][0]:
-            return [f'{found} {"number is" if found == 1 else "numbers are"} not finite, and no part of the curve.']
-        return []
 
     @property
     def _name(self) -> str:
