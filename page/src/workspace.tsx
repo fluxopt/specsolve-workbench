@@ -4,7 +4,7 @@ import { createContext, use, useEffect, useMemo, useRef, type ReactNode } from '
 import { refresh, useDraftHere, useEntries, useFigures, useJobs, useProject, useRuns, useStatus, waiting } from './api'
 import type { Cell, Dimension, Entry, Job, Project, Run, Status, Table } from './api'
 import { Problems } from './parts'
-import { go, link, said, usePlace, type Place } from './place'
+import { DRAFT, go, link, said, usePlace, type Place } from './place'
 import { arranged, asked, kindOf, named, settled, viewIn, withTerms, type Kept, type Scope, type View } from './view'
 
 /** A scenario of the project, or one that was tried with other levers. */
@@ -56,7 +56,9 @@ const reading = <main className="alone note">Reading the project…</main>
 
 /** The draft that the page is over is asked for before all else. So what an agent changes in it while the rest loads is seen to be a change. */
 export function WorkspaceProvider({ children }: { children: ReactNode }) {
-  return useDraftHere().isLoading ? reading : <Read>{children}</Read>
+  // `isLoading` would be true again where a part of the page asks once more after a failure, and take that part away for it to ask again.
+  const { isFetched } = useDraftHere()
+  return DRAFT && !isFetched ? reading : <Read>{children}</Read>
 }
 
 function Read({ children }: { children: ReactNode }) {
