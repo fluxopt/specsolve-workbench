@@ -14,7 +14,7 @@ from conftest import git
 from fastapi.testclient import TestClient
 from test_beside import until
 
-from workbench import Project, ProjectError, drafts, run, runs, team
+from workbench import Project, ProjectError, changes, drafts, run, runs, team
 from workbench.cli import main
 from workbench.jobs import Queue
 from workbench.serve import create_app
@@ -147,6 +147,30 @@ def test_a_draft_is_discarded_by_who_started_it(shared, home):
     assert ada.delete('/api/drafts/one').status_code == 204
     drafts.start(home, home.root / 'runs', 'nobodys')
     assert ben.delete('/api/drafts/nobodys').status_code == 204, 'one that was started on the machine is for anybody'
+
+
+@pytest.mark.parametrize('is_gone', [True, False])
+def test_a_draft_that_is_discarded_while_somebody_looks_at_it_is_not_there(
+    shared, home, monkeypatch: pytest.MonkeyPatch, is_gone: bool
+):
+    """git found its folder gone, and the server said nothing but *Internal Server Error*."""
+    ben = shared('ben')
+    ben.post('/api/drafts', json={'name': 'one'})
+    look = changes._files
+
+    def meanwhile(root: Path, commit: str) -> list[dict[str, object]]:
+        if not is_gone:
+            raise FileNotFoundError('something else')
+        drafts.drop(home, drafts.find(home, home.root / 'runs', 'one'), lost=True)
+        return look(root, commit)
+
+    monkeypatch.setattr(changes, '_files', meanwhile)
+    if not is_gone:
+        with pytest.raises(FileNotFoundError, match='something else'):
+            ben.get('/drafts/one/api/changes')
+        return
+    found = ben.get('/drafts/one/api/changes')
+    assert (found.status_code, found.json()) == (422, {'problems': ["The draft 'one' is not there any more"]})
 
 
 def test_the_project_follows_what_is_merged(shared, home, elsewhere, monkeypatch: pytest.MonkeyPatch):

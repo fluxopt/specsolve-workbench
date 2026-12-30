@@ -1,5 +1,5 @@
 /** What the server answers, and the hooks that ask it. `serve.py` is the other half of every type here. */
-import { QueryClient, useMutation, useQuery } from '@tanstack/react-query'
+import { QueryClient, useMutation, useQuery, type Query } from '@tanstack/react-query'
 import { useSyncExternalStore } from 'react'
 
 import { drafts, type Stepped, type Unsaved } from './drafts'
@@ -306,14 +306,23 @@ export const client = new QueryClient({
   },
 })
 
+/** What is asked for the first time just now and is asked once more after that, however often something changes meanwhile. */
+const again = new Map<Query, Promise<void>>()
+async function repeat(query: Query): Promise<void> {
+  await query.fetch().catch(() => undefined)
+  again.delete(query)
+  await client.invalidateQueries({ predicate: (one) => one === query })
+}
 /**
- * Ask again for what *match* takes, by the first part of its key. What is asked for the first time just now is asked again
- * as well: its answer may be from before the change, and TanStack Query alone would wait for that one and leave it at that.
- * What has an answer already is left to it, so that whoever waits for this has the last answer, also where it is asked for again meanwhile.
+ * Ask again for what *match* takes, by the first part of its key. TanStack Query does that for all that has an answer already.
+ * What is still asked for the first time it leaves at that, though the answer may be from before the change. So that one is
+ * shown, and asked for once more.
  */
 async function anew(match: (key: unknown) => boolean): Promise<void> {
-  await client.cancelQueries({ predicate: ({ queryKey, state }) => match(queryKey[0]) && state.data === undefined })
-  await client.invalidateQueries({ predicate: ({ queryKey }) => match(queryKey[0]) })
+  const some = { predicate: ({ queryKey }: Query) => match(queryKey[0]) }
+  const first = client.getQueryCache().findAll(some).filter(({ state }) => state.data === undefined && state.fetchStatus !== 'idle')
+  for (const query of first) if (!again.has(query)) again.set(query, repeat(query))
+  await Promise.all([client.invalidateQueries(some), ...first.map((query) => again.get(query))])
 }
 
 /** A change that waits for a draft to go into: what goes on once there is one, and what gives it up. */

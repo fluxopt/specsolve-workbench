@@ -333,6 +333,15 @@ def _project(
         problems = error.problems if isinstance(error, ProjectError) else [str(error)]
         return JSONResponse({'problems': problems}, status_code=422)
 
+    def gone(request: Request, error: Exception) -> JSONResponse:
+        """A draft may be discarded while somebody else looks at it."""
+        if root.is_dir():
+            raise error
+        return refused(request, ProjectError(f"The draft '{draft.name}' is not there any more"))
+
+    if draft:
+        app.add_exception_handler(FileNotFoundError, gone)
+
     @app.get('/api/project')
     def project(person: Person) -> dict[str, Any]:
         found = Project(root)

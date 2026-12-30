@@ -135,6 +135,7 @@ test('a file that is changed by hand is committed, and a draft that is discarded
   await panel(page).getByRole('button', { name: 'Commit' }).click()
   await expect(panel(page)).toContainText('1 commit')
   await expect(panel(page)).not.toContainText('not committed')
+  await page.waitForLoadState('networkidle')
   await panel(page).getByRole('button', { name: 'Discard…' }).click()
   await expect(dialog(page)).toContainText('Nothing else has its 1 commit.')
   await dialog(page).getByRole('button', { name: 'Discard it all the same' }).click()

@@ -43,6 +43,7 @@ services:
 
   workbench:
     image: workbench
+    pull_policy: never
     build:
       context: ..
       dockerfile: deploy/Dockerfile

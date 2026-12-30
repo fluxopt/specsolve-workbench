@@ -468,3 +468,24 @@ test('a phone has the model behind a button', async ({ page }) => {
   await expect(page.getByRole('heading', { name: 'emissions', level: 1 })).toBeVisible()
   await expect(region(page, 'Results')).toBeHidden()
 })
+
+test('a board that takes a while to load is there, however often a solve is done meanwhile', async ({ page }) => {
+  let left = 30
+  await page.route('**/api/jobs', async (route) => {
+    left -= 1
+    const job = { scenario: 'base', levers: {}, label: 'base', by: null, ahead: 0, run: null, error: null, submitted: '2026-01-01T00:00:00+00:00', started: null, ended: null }
+    await route.fulfill({ json: Array.from({ length: 30 }, (_, at) => ({ ...job, id: at + 1, state: at < left ? 'queued' : 'done' })) })
+  })
+  let asked = 0
+  await page.route('**/api/dashboards/pathway?**', async (route) => {
+    asked += 1
+    await new Promise((resolve) => setTimeout(resolve, 2_500))
+    await route.continue().catch(() => undefined)
+  })
+  await page.goto('/#/boards/pathway?case=base')
+  await expect(region(page, 'Emissions')).toBeVisible({ timeout: 7_000 })
+  expect(left, 'solves were done meanwhile').toBeLessThan(29)
+  const before = asked
+  await expect.poll(() => asked, 'and what was done meanwhile is asked for').toBeGreaterThan(before)
+  await page.unrouteAll({ behavior: 'ignoreErrors' })
+})

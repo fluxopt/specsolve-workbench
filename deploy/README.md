@@ -53,6 +53,12 @@ It takes about half an hour, most of it on GitHub's pages.
   docker compose exec -T workbench tar -cz -C /data project > "workbench-$(date +%F).tar.gz"
   ```
 
+  Keep it on another machine. To put it back on a new one, do this between steps 3 and 4, while there is nothing there yet:
+
+  ```bash
+  docker compose run --rm --no-deps -T workbench tar -xz -C /data < workbench-2027-01-31.tar.gz
+  ```
+
 - **Update** the workbench:
 
   ```bash
