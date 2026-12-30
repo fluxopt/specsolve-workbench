@@ -378,7 +378,8 @@ Each table has a `run` column to join on.
 | a view, by its file's name | whatever it selects |
 
 `total` alone finds `primal.total`; a dual and the terms of an equation need their schema. A query is one
-`SELECT`. It reads `runs/`, writes nothing, and has no network.
+`SELECT`. It reads `runs/`, writes nothing, and has no network. A query of a table that
+does not exist is answered with the names of those that do.
 
 `check` holds each view to the spec as well, over empty tables, so a view that
 names a column the model no longer has is found before anything is solved.

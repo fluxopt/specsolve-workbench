@@ -19,7 +19,7 @@ from workbench.cli import main
         pytest.param("from glob('/etc/*')", 'Cannot access file', id='a folder outside the runs'),
         pytest.param("from read_parquet('https://example.com/x.parquet')", 'disabled', id='the network'),
         pytest.param('select nope from total', 'Referenced column "nope" not found', id='no such column'),
-        pytest.param('from totl', 'totl does not exist', id='no such table'),
+        pytest.param('from totl', "There is no table 'totl'", id='no such table'),
     ],
 )
 def test_a_query_that_is_not_a_read_of_the_runs_is_refused(solved, sql: str, message: str):
@@ -28,6 +28,35 @@ def test_a_query_that_is_not_a_read_of_the_runs_is_refused(solved, sql: str, mes
     with pytest.raises(ProjectError, match=message):
         query(project, sql.format(runs=runs), runs=runs)
     assert sorted(runs.rglob('*')) == before, 'no file appears'
+
+
+@pytest.mark.parametrize(
+    ('text', 'name'),
+    [
+        pytest.param('from specsolve_run', 'specsolve_run', id='from'),
+        pytest.param('from solves join specsolve_run using (run)', 'specsolve_run', id='joined'),
+        pytest.param('from primal.totl', 'primal.totl', id='with its schema'),
+        pytest.param('mine', 'totl', id='in a view'),
+    ],
+)
+def test_a_query_of_no_such_table_says_which_there_are(pathway, solved, text: str, name: str):
+    """DuckDB's own guess was a table of its own catalogue, or one with ``memory.`` before it."""
+    _, runs = solved
+    project = pathway({'views/mine.sql': 'from totl'})
+    with pytest.raises(ProjectError) as refused:
+        query(project, text, runs=runs)
+    said = str(refused.value)
+    assert said.startswith(f"There is no table '{name}'. The tables are: scenarios, solves, ")
+    assert {
+        'headline',
+        'primal.total',
+        'dual.balance',
+        'expression.capex',
+        'source.load',
+        'source.day',
+        'terms.balance',
+    } <= {*said.partition('are: ')[2].split(', ')}, 'a view, and an entry of each kind'
+    assert 'terms.carbon' not in said, 'a limit has no terms'
 
 
 def test_every_kind_of_table_joins_on_the_run(solved):
