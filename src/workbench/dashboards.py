@@ -327,19 +327,19 @@ def read(project: Project, name: str, chosen: Mapping[str, Sequence[str]], *, ru
     if name not in project.dashboards:
         raise ProjectError(f'dashboards/{name}.yaml does not exist. There are: {", ".join(project.dashboards)}')
     dashboard = project.dashboards[name]
-    page = _Page(Warehouse(project, runs), dashboard)
-    filters = [page.filter(column, pick, chosen.get(column, [])) for column, pick in dashboard.filters.items()]
+    page = Page(Warehouse(project, runs), dashboard)
+    filters = page.filters(chosen)
     tiles = [tile.model_dump() | page.draw(tile, filters) for tile in dashboard.tiles]
     return dashboard.model_dump() | {'filters': filters, 'tiles': tiles, 'labels': page.colours()}
 
 
 def draw(warehouse: Warehouse, tile: Tile) -> dict[str, Any]:
     """One tile on its own, as :func:`read` returns it, with the ``labels`` it is drawn by."""
-    page = _Page(warehouse, Dashboard(title=tile.title, tiles=[tile]))
+    page = Page(warehouse, Dashboard(title=tile.title, tiles=[tile]))
     return tile.model_dump() | page.draw(tile, []) | {'labels': page.colours()}
 
 
-class _Page:
+class Page:
     """A dashboard over the runs as they are now."""
 
     def __init__(self, warehouse: Warehouse, dashboard: Dashboard) -> None:
@@ -362,6 +362,10 @@ class _Page:
     def colours(self) -> dict[str, list[Any]]:
         """Every label of each column a chart reads as labels, in order."""
         return {column: self.labels[column] for column in self.drawn}
+
+    def columns(self, tile: Tile) -> pl.Schema | str:
+        """The columns that *tile*, which is no text, may name, or why there are none."""
+        return self.schemas[_named(tile)]
 
     def _balances(self) -> list[str]:
         """Every equation that a tile or a line takes apart, but for one that cannot be."""
@@ -413,12 +417,16 @@ class _Page:
         """Every column a chart reads as labels: all but the number it draws, and a scale such as a time."""
         found = {}
         for tile in self.tiles:
-            schema = self.schemas[_named(tile)]
+            schema = self.columns(tile)
             if not (isinstance(schema, str) or _mismatch(tile.drawn, _made(tile, schema))):
                 found |= dict.fromkeys(_labelled(tile.drawn, _made(tile, schema)))
         return found
 
-    def filter(self, column: str, pick: str, chosen: Sequence[str]) -> dict[str, Any]:
+    def filters(self, chosen: Mapping[str, Sequence[str]]) -> list[dict[str, Any]]:
+        """Each filter of the dashboard with the labels there are, and those that are kept of the ones *chosen*."""
+        return [self._filter(column, pick, chosen.get(column, [])) for column, pick in self.dashboard.filters.items()]
+
+    def _filter(self, column: str, pick: str, chosen: Sequence[str]) -> dict[str, Any]:
         options = [label for label in self.labels[column] if label in self.present[column]]
         kept = [option for option in options if str(option) in chosen]
         if pick == 'one':
@@ -429,7 +437,7 @@ class _Page:
         """The rows of *tile*, or the problem that keeps it from having any."""
         if tile.summary or tile.text is not None:
             return {}
-        schema = self.schemas[_named(tile)]
+        schema = self.columns(tile)
         if isinstance(schema, str):
             return {'problem': schema}
         kept = {one['column']: one['chosen'] for one in filters if one['column'] in schema}

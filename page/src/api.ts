@@ -202,6 +202,25 @@ export interface Changes {
   branch: boolean
   files: { path: string; state: 'added' | 'changed' | 'removed'; diff: string[]; left: number }[]
   scenarios: { scenario: string; state: 'added' | 'changed' | 'removed'; before: Asking | null; now: Asking | null }[]
+  /** The boards that are written otherwise or draw a view that is, by the names of their files. */
+  boards: string[]
+}
+/** A tile that is written otherwise, as it was and as it is, with the keys and the files that make it so. */
+export interface Redrawn {
+  by: string[]
+  was: Shown | null
+  now: Shown | null
+}
+/** A board beside what it was, as `redrawn.py` has it. */
+export interface ChangedBoard {
+  title: string
+  by: string[]
+  tiles: Redrawn[]
+  same: number
+  moved: number
+  labels: Labels
+  apart: boolean
+  unread: string | null
 }
 /** The run that would answer a scenario, and whether it is there, or why there can be none. */
 export type Asking = { run: string; solved: boolean } | { problems: string[] }
@@ -331,6 +350,13 @@ export const useTile = (tile: Tile | null, cases: Record<string, string> | null 
 
 export const useChanges = (since: 'HEAD' | 'main') =>
   useQuery({ queryKey: ['changes', since], queryFn: () => call<Changes | null>(`changes?since=${since}`), staleTime: 20_000 })
+
+/** A board that has changed, there or removed, as it was beside what it is, of some *cases*. */
+export const useChangedBoard = (since: 'HEAD' | 'main', name: string, cases: string[]) =>
+  useQuery({
+    queryKey: ['changes', since, name, cases],
+    queryFn: () => call<ChangedBoard>(`changes/${since}/${encodeURIComponent(name)}?${new URLSearchParams(cases.map((one) => ['scenario', one]))}`),
+  })
 
 /** The drafts of the project, wherever this page is. */
 export const useDrafts = () => useQuery({ queryKey: ['drafts'], queryFn: () => call<Besides>('drafts', undefined, HOME) })
