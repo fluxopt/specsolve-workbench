@@ -2,7 +2,7 @@ title: The year
 description: What runs, what it costs, and what the batteries do, in all ten regions.
 filters: {scenario: many}
 tiles:
-  - title: Output, the average of each week
+  - title: Output and load, the average of each week
     show: p
     mark: area
     x: snapshot
@@ -10,6 +10,7 @@ tiles:
     facet: scenario
     every: {snapshot: week}
     over: {bus: sum}
+    lines: [load]
   - title: What meets the load, the first week of June
     description: Above zero is what supplies a region, and below it what takes from it. They are the terms of the balance.
     show: terms.balance

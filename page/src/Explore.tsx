@@ -2,7 +2,7 @@
 import { lazy, Suspense, useMemo } from 'react'
 
 import { useDashboard, usePin, useProject, useSaveBoard, useTile, type Cell, type Row, type Shown, type Table, type Tile } from './api'
-import { TileChart } from './chart'
+import { listing, TileChart } from './chart'
 import { Columns, MARKS, useMoves } from './Columns'
 import { Grid, Pivot } from './DataTable'
 import { change, short } from './format'
@@ -42,6 +42,7 @@ function Explorer({ scope, view }: { scope: Scope; view: View }) {
   const { setView, first } = useWorkspace()
   const moves = useMoves(scope, view)
   const { data, error, isPlaceholderData } = useTile(tileOf(view, scope))
+  const origin = useOrigin(scope, view)
   const { entry } = scope
   const kind = kindOf(entry)
   const only = (dim: string, one: string) => moves.turn(view, keeping(scope, dim, scope.keep[dim]?.length === 1 && scope.keep[dim][0] === one ? scope.dims[dim]!.labels.map(String) : [one]))
@@ -61,7 +62,7 @@ function Explorer({ scope, view }: { scope: Scope; view: View }) {
             {kind === 'terms' && (view.against ? '. Above zero, more goes in or less goes out. Below it, less goes in or more goes out.' : '. What goes in is above zero, and what goes out is below it.')}
           </p>
         </div>
-        <Pinning scope={scope} view={view} />
+        <Pinning scope={scope} view={view} origin={origin} />
       </div>
       <div className="drawn-as">
         <Segment of={choices(view, scope).map((mark) => [mark, MARKS[mark]] as const)} on={view.mark!} pick={moves.draw} name="Draw as" />
@@ -83,6 +84,13 @@ function Explorer({ scope, view }: { scope: Scope; view: View }) {
         <Whole of={data} what="This chart" className={isPlaceholderData ? 'waiting' : undefined}>
           <Drawing shown={data} labels={data.labels} pick={alone ? (one) => only(view.color!, one) : undefined} zoom={isPart(stepping(view, scope, view.x!).on) ? undefined : zoom} height={320} />
           <Alike shown={data} cases={scope.cases} />
+          {origin.lines.length > 0 && (
+            <p className="note">
+              {origin.fit
+                ? `The board also has ${origin.lines.length === 1 ? 'a line' : 'lines'} for ${listing(origin.lines)} over this, which an update keeps.`
+                : `The board has ${origin.lines.length === 1 ? 'a line' : 'lines'} for ${listing(origin.lines)}, which cannot go over this chart as it is now. An update leaves that out.`}
+            </p>
+          )}
         </Whole>
       ) : (
         <p className="note">Reading the runs…</p>
@@ -106,15 +114,19 @@ interface Drawable {
 export function Drawing({ shown, labels, pick, zoom, height, fills, as = shown.mark }: Drawable) {
   const tile = useMemo(() => ('problem' in shown ? shown : { ...shown, unit: shown.unit || (shown.measured ?? '') }), [shown])
   if ('problem' in tile) return <Problems error={tile.problem} />
+  const { crossed = [] } = tile
+  const said = [tile.said, ...crossed.map((line) => 'said' in line && line.said && `The line ${line.name}: ${line.said}`)].filter(Boolean).join(' ')
+  const mind = [...(tile.mind ?? []), ...crossed.flatMap((line) => ('mind' in line ? line.mind.map((one) => `The line ${line.name}: ${one}`) : []))]
   return (
     <>
       {as === 'table' ? <Pivot tile={tile} table={tile} labels={labels} /> : <TileChart tile={tile} table={tile} labels={labels} pick={pick} zoom={zoom} height={height} fills={fills} />}
-      {tile.said && <p className="note said">{tile.said}</p>}
-      {tile.mind?.map((one) => (
+      {said && <p className="note said">{said}</p>}
+      {mind.map((one) => (
         <p key={one} className="note mind">
           {one}
         </p>
       ))}
+      {crossed.map((line) => 'problem' in line && <Problems key={line.name} error={line.problem} />)}
     </>
   )
 }
@@ -128,18 +140,28 @@ function Alike({ shown, cases }: { shown: Shown; cases: string[] }) {
   return new Set(said).size === 1 ? <p className="note">{cases.join(' and ')} have the same numbers here.</p> : null
 }
 
+/** The tile of a board that the chart was opened from, if any, and whether the lines it has go over the chart as it is now. */
+function useOrigin(scope: Scope, view: View) {
+  const { place } = useWorkspace()
+  const [board = '', at] = (place.asked.get('from') ?? '').split(':')
+  const { data } = useDashboard(at ? board : '', new URLSearchParams())
+  const tile = data?.tiles[Number(at)]
+  const lines = tile?.lines ?? []
+  const { data: drawn, error } = useTile(lines.length > 0 ? { ...tileOf(view, scope), lines } : null)
+  return { board, at: Number(at), tile, lines: lines.map(nameOfLine), fit: !error && !(drawn && 'rows' in drawn && drawn.crossed?.some((line) => 'problem' in line)) }
+}
+const nameOfLine = (line: Tile['lines'][number]) => (typeof line === 'string' ? nameOf(line) : line.title || nameOf(line.show))
+
 /** Keep the chart: in place of the tile it was opened from, on a board that is there, or on a new one. */
-function Pinning({ scope, view }: { scope: Scope; view: View }) {
-  const { place, project } = useWorkspace()
-  const [board, at] = (place.asked.get('from') ?? '').split(':')
-  const { data: origin } = useDashboard(board && at ? board : '', new URLSearchParams())
-  const from = origin?.tiles[Number(at)]
+function Pinning({ scope, view, origin: { board, at, tile: from, fit } }: { scope: Scope; view: View; origin: ReturnType<typeof useOrigin> }) {
+  const { project } = useWorkspace()
   const pin = usePin()
   const save = useSaveBoard()
   const title = (scope.entry.description || nameOf(view.show)) + (view.against ? `, change from ${view.against}` : '')
   /** Where the tile was that it takes the place of, and how it looked, if it is still the same kind of chart. */
   const looks = (like: Tile = BLANK) => ({
     place: like.place,
+    lines: fit ? like.lines : [],
     ...(like.mark === tileOf(view, scope, '').mark && { axis: like.axis, order: like.order }),
   })
   const tile = (filters: Parameters<typeof onBoard>[1], like?: Tile) =>
@@ -158,7 +180,7 @@ function Pinning({ scope, view }: { scope: Scope; view: View }) {
   return (
     <div className="act">
       {from?.show && (
-        <button className="btn go" disabled={pin.isPending} onClick={() => add(board!, Number(at))}>
+        <button className="btn go" disabled={pin.isPending} onClick={() => add(board, at)}>
           Update “{from.title}”
         </button>
       )}

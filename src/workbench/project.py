@@ -15,7 +15,7 @@ Everything here is a text file or a table, so the folder is what a team versions
 
 from __future__ import annotations
 
-from collections.abc import Callable, Iterator, Mapping
+from collections.abc import Callable, Collection, Iterator, Mapping
 from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import date
@@ -32,11 +32,13 @@ from pydantic import (
     BaseModel,
     BeforeValidator,
     ConfigDict,
+    Discriminator,
     Field,
     StrictBool,
     StrictFloat,
     StrictInt,
     StrictStr,
+    Tag,
     ValidationError,
     model_validator,
 )
@@ -91,6 +93,11 @@ def parsed(named: str, read: Callable[[], Spec]) -> Spec:
         raise ProjectError(f'{named}: this is not YAML: {error}') from error
     except (MathSpecError, FileNotFoundError) as error:
         raise ProjectError(f'{named}: {error}') from error
+
+
+def _key(loc: tuple[str | int, ...]) -> tuple[str | int, ...]:
+    """The key of a file that pydantic has a problem with at *loc*, without the types it tried there."""
+    return (*loc[:4], *loc[5:6]) if loc[2:3] == ('lines',) else loc[:4]
 
 
 class _File(BaseModel):
@@ -187,6 +194,33 @@ class Place(_File):
         return self
 
 
+class Line(_File):
+    """An entry as a line over the chart of another, and what to do with a dimension where that is not what the chart does.
+
+    Attributes:
+        show: The entry.
+        title: What the line is called, by default as the entry is.
+        at: The labels it is of.
+        over: How it puts a dimension together.
+    """
+
+    show: str
+    title: str = ''
+    at: dict[str, Label | Annotated[list[Label], Field(min_length=1)]] = {}
+    over: dict[str, Literal['sum', 'mean', 'max', 'min']] = {}
+
+    @property
+    def name(self) -> str:
+        return self.title or self.show.rpartition('.')[2]
+
+
+#: A line as a file has it: the name of an entry, or more than that.
+type Lined = Annotated[
+    Annotated[str, Tag('entry')] | Annotated[Line, Tag('line')],
+    Discriminator(lambda one: 'entry' if isinstance(one, str) else 'line'),
+]
+
+
 class Tile(_File):
     """One view, or one entry of the spec, as a table or a chart, a summary of what tells the scenarios apart, or a text.
 
@@ -232,6 +266,14 @@ class Tile(_File):
     ``against`` names the scenario that the others are held against: what is
     drawn is the change from it, and it is not drawn itself.
 
+    ``lines`` draws up to three other entries as lines over a bar, a line or an
+    area, as ``[load]``. Each is in the unit of the chart, because there is one
+    axis. It has one number at each ``x`` of a panel, and is made as the chart
+    is: of the same labels, in the same steps, put together the same way. Where
+    it needs something else it says so, as ``{show: capacity, over: {tech: sum}}``
+    does over output by technology, with ``at`` and with a ``title`` if it likes.
+    A line that has no ``x``, or that puts it together itself, is level.
+
     ``axis`` sets the first and the last number of the axis, or of the colours
     of ``cells``, with null for an end that the rows decide. ``order: size``
     puts the names of bars and of cells from the largest to the smallest.
@@ -257,6 +299,7 @@ class Tile(_File):
     over: dict[str, Literal['sum', 'mean', 'max', 'min']] = {}
     duration: Annotated[list[str], Field(min_length=1)] | None = None
     against: str | None = None
+    lines: Annotated[list[Lined], Field(max_length=3)] = []
     axis: Annotated[list[StrictInt | Finite | None], Field(min_length=2, max_length=2)] | None = None
     order: Literal['size'] | None = None
     unit: str = ''
@@ -310,6 +353,20 @@ class Tile(_File):
                 "a sankey has the parts of a whole, and a change can be below zero. Draw 'against' on a map"
             )
 
+    def _crossing(self) -> None:
+        """Refuse a line over a chart that has no axis to share with it, and two that a legend would not tell apart."""
+        if not self.lines:
+            return
+        if self.show is None:
+            raise ValueError("'lines' go over the chart of an entry, so they go with 'show'")
+        if self.mark not in ('bar', 'grouped', 'line', 'area'):
+            raise ValueError(f"a {self.mark} has no 'lines': only a bar, a line and an area can have some over them")
+        if self.duration is not None:
+            raise ValueError('a duration curve is sorted, so nothing runs along it. Leave lines out')
+        names = [line.name for line in self.crossing]
+        if twice := [name for at, name in enumerate(names) if name in names[:at]]:
+            raise ValueError(f"lines: two are called '{twice[0]}'. Give one of them a title")
+
     @model_validator(mode='after')
     def _reaching(self) -> Self:
         if self.axis is None:
@@ -329,6 +386,40 @@ class Tile(_File):
         """The time that each channel of an entry is of, where it names a part of one, as ``snapshot.hour``."""
         named = self.channels if self.show else []
         return {column: column.partition('.')[0] for column in named if '.' in column}
+
+    @property
+    def crossing(self) -> list[Line]:
+        """The lines over the chart, each in full."""
+        return [Line(show=one) if isinstance(one, str) else one for one in self.lines]
+
+    def under(self, line: Line, dims: Collection[str]) -> Tile:
+        """The numbers of *line*, which has *dims*, as a tile that does what this one does unless the line says otherwise.
+
+        Raises:
+            ValueError: What the two say together makes no tile.
+        """
+        own = line.at.keys() | line.over.keys()
+
+        def left(said: Mapping[str, Any]) -> dict[str, Any]:
+            return {dim: one for dim, one in said.items() if dim in dims and dim not in own}
+
+        def runs(column: str | None) -> bool:
+            dim = self.parts.get(column, column)
+            stepped = column != dim or dim in self.every
+            return dim in dims and dim not in line.at and (stepped or dim not in line.over)
+
+        x, facet = (column if runs(column) else None for column in (self.x, self.facet))
+        return Tile(
+            title=line.name or line.show or 'A line',
+            show=line.show,
+            x=x,
+            facet=facet,
+            at=left(self.at) | line.at,
+            range={dim: ends for dim, ends in self.range.items() if dim in dims and dim not in line.at},
+            every={dim: step for dim, step in self.every.items() if dim in (x, facet)},
+            over=left(self.over) | line.over,
+            against=self.against,
+        )
 
     @property
     def channels(self) -> list[str]:
@@ -369,6 +460,7 @@ class Tile(_File):
         self._lasting()
         self._changing()
         self._flowing()
+        self._crossing()
         needed = {'table': [], 'cells': ['x', 'y', 'color'], 'sankey': ['x', 'to', 'y']}.get(self.mark, ['x', 'y'])
         if missing := [channel for channel in needed if getattr(self.drawn, channel) is None]:
             raise ValueError(f"a tile with mark '{self.mark}' names a column as {' and '.join(missing)}")
@@ -513,8 +605,5 @@ class Project:
         except yaml.YAMLError as error:
             raise ProjectError(f'{where} is not YAML: {error}') from error
         except ValidationError as error:
-            at = {
-                '.'.join(str(part) for part in e['loc'][:4]): e['msg'].removeprefix('Value error, ')
-                for e in error.errors()
-            }
+            at = {'.'.join(map(str, _key(e['loc']))): e['msg'].removeprefix('Value error, ') for e in error.errors()}
             raise ProjectError(*(f'{where}: {key}: {message}' for key, message in at.items())) from error

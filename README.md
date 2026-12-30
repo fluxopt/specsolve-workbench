@@ -349,6 +349,14 @@ tiles:
   for a change. A view can chain steps, from fuel to region to use, with a row per ribbon.
   Rows that run in a circle are refused, with the names on it. Of more than 40 names the
   page draws the largest and says so.
+- `lines: [load]` draws up to three other entries as lines over a bar, a line or an area,
+  on the same axis. A line in another unit is refused, because two axes can be made to say
+  anything, and the chart stays without it. A line is made as the chart is: of the same labels, in the same steps, put
+  together the same way. Where it needs something else it says so, with `over`, `at` and
+  a `title`: over output by technology, `{show: capacity, over: {tech: sum}}` is a level
+  line at all there is. Over bars that each have a name, a line is a piece at each of them.
+  The page has nothing to make a line with. It draws them, keeps them when the tile
+  changes, and can take them away.
 - `axis: [0, 40000]` sets where the axis of the number starts and ends, or the colours of
   `cells`, and `axis: [null, 40000]` one end alone. The page says how many numbers are
   beyond it. Bars and areas start at 0, so an axis that cuts them off there is refused.
@@ -474,10 +482,11 @@ names a column the model no longer has is found before anything is solved.
 
 `uv run pytest`:
 
-- 111 mistakes in a project folder are each named by their file, before a solve;
+- 125 mistakes in a project folder are each named by their file, before a solve;
 - what a tile puts together is what a plain loop over the archive's rows makes of it,
   for 320 tiles drawn at random over eight entries, and for 100 duration curves; some of
   the tiles are the change from another scenario;
+- a line over a chart has the numbers that a tile of its own would, and leaves the chart as it is;
 - the terms of an equation come to nothing together at every coordinate it has, and nowhere
   else is there a term;
 - what moves between two scenarios is the number that its own chart draws;
@@ -502,6 +511,8 @@ project:
   third one, and what leaves the chart is put together where its maths says how;
 - a change of the model is saved as it was typed, and what mathspec refuses is marked on
   its line and not written;
+- a line that a file has over a chart is on the axis of that chart, and no change of its tile
+  in the page loses it;
 - a board is dragged, resized and written on, by pointer and by keyboard, and its file
   puts every tile where it was dropped, on 3,000 boards drawn at random; every step is
   taken back; every tile of every board is as high as its content on three screens;

@@ -118,6 +118,8 @@ export interface Tile {
   duration: string[] | null
   /** The scenario that the others are held against: what is drawn is the change from it. */
   against: string | null
+  /** Other entries as lines over the chart, by name or with what they do otherwise. A file has them, and the page keeps them. */
+  lines: (string | { show: string; title: string; at: Record<string, Cell | Cell[]>; over: Record<string, How> })[]
   /** Where the axis of the number starts and ends, or the colours of cells, with `null` for an end that the rows decide. */
   axis: [number | null, number | null] | null
   /** `size` puts the names of bars and cells from the largest to the smallest. */
@@ -127,6 +129,8 @@ export interface Tile {
   place: Place
 }
 export type Labels = Record<string, Cell[]>
+/** A line over a chart: its numbers, what was done to them where that is not what the chart says of its own, and what to mind in them. */
+export type Crossed = { name: string } & ({ problem: string } | (Table & { said: string; mind: string[] }))
 /** What the server says of the rows of a tile: of an entry all but the last, and of a map the last two. */
 export interface Drawing {
   /** What was done to the numbers, and what there is to mind in them. */
@@ -140,6 +144,7 @@ export interface Drawing {
   /** The longitude and the latitude of each label, by the column that has it, and the file that says so. */
   places?: Record<string, { file: string; at: Record<string, [number, number]> }>
   terms?: Terms
+  crossed?: Crossed[]
 }
 export type Shown = Tile & ({ problem: string } | (Table & Drawing))
 export interface Filter {

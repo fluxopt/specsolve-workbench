@@ -7,6 +7,7 @@ import 'react-grid-layout/css/styles.css'
 import { another, type Dashboard, type Placed, type Shown, type Tile } from './api'
 import { Drawing } from './Explore'
 import { COLUMNS, GAP, laid, nudged, pixelsOf, ROW, ROWS, rowsFor, settled, spoken } from './grid'
+import { withLines } from './lines'
 import { Menu, Problems, Segment, useSize, Whole, Words } from './parts'
 import { go, link } from './place'
 import { saveNumbers, savePicture } from './save'
@@ -124,7 +125,8 @@ function TileCard({ placed: { id, was, of, tile }, board, name, need, fresh, cha
   const [writing, write] = useState(fresh && tile.text !== null)
   const [described, describe] = useState(false)
   const [failure, failed] = useState<unknown>(null)
-  const shown = useMemo(() => ({ ...(of === null ? null : board.tiles[of]), ...tile }) as Shown, [board, of, tile])
+  /** As the server drew it, with all that has changed since, which may be that its lines are gone. */
+  const shown = useMemo(() => ({ ...(of === null ? null : board.tiles[of]), ...tile, ...(tile.lines.length === 0 && { crossed: [] }) }) as Shown, [board, of, tile])
   const words = called(tile)
   const own = tile.place.height !== null
   const fits = !own && as === 'chart'
@@ -168,8 +170,9 @@ function TileCard({ placed: { id, was, of, tile }, board, name, need, fresh, cha
               <button onClick={() => (close(), copy())}>Duplicate</button>
               {tile.text === null && tile.description === '' && <button onClick={() => (close(), describe(true))}>Describe</button>}
               {own && <button onClick={() => (close(), change({ place: { ...tile.place, height: null } }))}>As high as its content</button>}
-              {'rows' in shown && <button onClick={() => (close(), saveNumbers(words, shown))}>Numbers as CSV</button>}
+              {'rows' in shown && <button onClick={() => (close(), saveNumbers(words, withLines(shown)))}>Numbers as CSV</button>}
               <button onClick={() => (close(), failed(null), void savePicture(words, card.current!).catch(failed))}>Picture as PNG</button>
+              {tile.lines.length > 0 && <button onClick={() => (close(), change({ lines: [] }))}>Without {tile.lines.length === 1 ? 'its line' : 'its lines'}</button>}
               <button disabled={!remove} title={remove ? undefined : 'A board keeps its last tile'} onClick={() => (close(), remove!())}>
                 Remove
               </button>

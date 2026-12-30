@@ -430,7 +430,10 @@ def _compared(project: Project, folder: Path, one: str, other: str) -> dict[str,
 
 
 def _drawn(tile: dict[str, Any]) -> dict[str, Any]:
-    return tile | table(tile['rows']) if 'rows' in tile else tile
+    if 'rows' not in tile:
+        return tile
+    crossed = {'crossed': [_drawn(line) for line in tile['crossed']]} if 'crossed' in tile else {}
+    return tile | table(tile['rows']) | crossed
 
 
 def table(rows: pl.DataFrame) -> dict[str, Any]:
