@@ -25,6 +25,9 @@
   --ramp-low: light-dark(#cce3fd, #10294a);
   --ramp-high: light-dark(#338ced, #257de0);
   --ramp-top: light-dark(#0e3d7e, #cce3fd);
+  --ramp-zero: light-dark(#ececea, #2a2a29);
+  --below-high: light-dark(#f08a50, #d8641f);
+  --below-top: light-dark(#8a3206, #ffd9c2);
   --land: light-dark(#f1f1ee, #1e1e1e);
   --shore: light-dark(#cbcbc6, #3d3d3c);
   --mathspec-ink: var(--ink);
@@ -196,6 +199,7 @@ button.item:hover, a.item:hover { background: color-mix(in srgb, var(--ink) 6%, 
 .legend button:hover { background: var(--side); }
 .scale { display: flex; align-items: center; gap: 8px; color: var(--dim); font-size: 13px; margin: 0 0 6px; }
 .scale i { width: 120px; height: 10px; border-radius: 3px; background: linear-gradient(90deg in oklab, var(--ramp-low), var(--ramp-high), var(--ramp-top)); }
+.scale i.around { background: linear-gradient(90deg in oklab, var(--below-top), var(--below-high), var(--ramp-zero), var(--ramp-high), var(--ramp-top)); }
 .sizes { gap: 14px; }
 .sizes > span { display: flex; align-items: center; gap: 6px; }
 .sizes b { border: 1.5px solid var(--field); border-radius: 50%; box-sizing: border-box; }

@@ -12,7 +12,7 @@ const FIRST = 'select * from scenarios'
 const MARKS: Mark[] = ['table', 'bar', 'grouped', 'line', 'area', 'cells', 'map']
 const CHANNELS = ['x', 'y', 'color', 'facet'] as const
 const NONE: Tile = { ...BLANK, title: 'Your chart', view: 'your_view' }
-const SCHEMAS = { source: 'inputs', primal: 'decisions', expression: 'results', dual: 'prices' }
+const SCHEMAS = { source: 'inputs', primal: 'decisions', expression: 'results', terms: 'balances', dual: 'prices' }
 
 /** What was typed outlives a visit to another tab, and a board's tile can be opened here. */
 let kept = { sql: FIRST, tile: NONE }

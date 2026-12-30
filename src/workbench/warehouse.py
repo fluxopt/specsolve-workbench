@@ -6,29 +6,34 @@ A query sees these tables, each with a ``run`` column:
     solves                     one row per solve, so per slice of a sweep: termination_condition, objective, solved_at
     primal.<variable>          the dimensions and value
     dual.<constraint>          the same, for a shadow price
+    terms.<constraint>         the same, for each term of an equation, by its name in the column term
     expression.<name>          the same, for a named expression
     source.<name>              an input, as it was solved
     <view>                     a query under views/, by name
 
 A name without its schema is looked up in that order, duals apart: ``p`` is
 ``primal.p``. In a sweep by label every answer also has the sweep's own column.
+Terms are worked out when they are first asked for, and only for the runs in
+``scenarios``.
 """
 
 from __future__ import annotations
 
 import threading
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Collection, Mapping
 from functools import cached_property
 from pathlib import Path
 
 import duckdb
 import polars as pl
 
-from workbench import bindings, nature, sql
+from workbench import bindings, nature, sql, terms
 from workbench.project import Case, Project, ProjectError
 from workbench.runs import Run, every, last
 
 SCHEMAS = {'primal': 'answer/primal', 'dual': 'answer/dual', 'expression': 'answer/expression', 'source': 'sources'}
+#: The schema of what is worked out from an answer, and is in none.
+TERMS = 'terms'
 #: Where a name without its schema is looked up, in order.
 SEARCHED = ['primal', 'expression', 'source']
 #: How long a query that the page asks for may take.
@@ -66,6 +71,7 @@ class Warehouse:
         ProjectError: No run to query.
 
     Attributes:
+        cases: The runs that ``scenarios`` has, by the name each goes by there.
         order: The scenarios as the project's files name them, or the *cases* as they were given.
         slices: The dimension a sweep solves label by label, if there is a sweep.
     """
@@ -75,9 +81,11 @@ class Warehouse:
         if not self.known:
             raise ProjectError(f'{runs} has no run yet. Solve one first: workbench run')
         self._con, self._defined, self._columns, self._told = _connection(runs), set(), {}, {}
+        self._apart: dict[str, dict[str, Path | None]] = {}
         self.slices = bindings.sliced(project)
         self.order = list(project.scenarios if cases is None else cases)
-        _create(self._con, 'scenarios', _scenarios(project, _latest(self.known) if cases is None else cases))
+        self.cases = _latest(self.known) if cases is None else cases
+        _create(self._con, 'scenarios', _scenarios(project, self.cases))
         _solves(self._con, runs, self.known, self.slices)
 
     def query(self, text: str, *, limit: int | None = None, seconds: float | None = None) -> pl.DataFrame:
@@ -119,15 +127,20 @@ class Warehouse:
             ProjectError: No run has it.
         """
         if table not in self._columns:
-            self._columns[table] = self.query(f'from {sql.table(table)}', limit=0).schema
+            schema, _, name = table.partition('.')
+            asked = f'from {sql.table(table)}' if schema != TERMS else self._unsolved(name)
+            self._columns[table] = self.query(asked, limit=0).schema
         return self._columns[table]
 
     def named(self, show: str) -> str:
         """The table that *show* names, as ``primal.p`` for ``p``, looked up as a query looks it up.
 
         Raises:
-            ProjectError: No run has it.
+            ProjectError: No run has it, or it is no balance.
         """
+        if show.startswith(f'{TERMS}.'):
+            self.columns(show)
+            return show
         for table in [show] if '.' in show else [f'{schema}.{show}' for schema in SEARCHED]:
             try:
                 self.columns(table)
@@ -140,6 +153,63 @@ class Warehouse:
         """What the spec that *run* was solved with says of its entries."""
         return nature.written((self.runs / run / 'spec.yaml').read_text())
 
+    def parts(self, name: str) -> list[terms.Part]:
+        """The terms of the constraint *name* in the runs of ``scenarios``, each once, in the order a chart has them.
+
+        Raises:
+            ProjectError: No run has it, or it is no balance.
+        """
+        found = {}
+        for run in self._balanced(name):
+            for one in terms.parts(self.runs / run, name, self.project.settings.sweep):
+                found.setdefault(one.name, one)
+        return sorted(found.values(), key=lambda one: one.rank)
+
+    def apart(self, name: str, runs: Collection[str]) -> None:
+        """Have the terms of the constraint *name* in *runs*, which takes a second or so for each that never had them.
+
+        Raises:
+            ProjectError: None of them has it, or it is no balance there.
+        """
+        have = self._apart.setdefault(name, {})
+        lacking = [run for run in self._balanced(name, runs) if run not in have]
+        for run in lacking:
+            have[run] = terms.kept(self.runs, run, name, self.project.settings.sweep)
+        if not (files := [file.as_posix() for file in have.values() if file]):
+            raise ProjectError(f"No run has a solution to take '{name}' apart at")
+        if lacking:
+            rows = self._read(files, self.runs / terms.KEPT)
+            self._con.execute(f'create or replace view {TERMS}.{sql.name(name)} as {rows}')
+            self._defined.add((TERMS, name))
+
+    def _unsolved(self, name: str) -> str:
+        """The columns that the terms of *name* have, as SQL, before any is worked out."""
+        spec = nature.loaded((self.runs / self._balanced(name)[0] / 'spec.yaml').read_text())
+        tables = {dim: f'source.{sql.name(dim)}' for dim in bindings.labels(spec, spec.program.constraints[name].dims)}
+        if self.slices:
+            tables = {self.slices: 'solves'} | tables
+        dims = ''.join(f'(select {sql.name(dim)} from {of} limit 0) as {sql.name(dim)}, ' for dim, of in tables.items())
+        return f"select ''::varchar as run, {dims}''::varchar as {terms.TERM}, 0::double as value"
+
+    def _balanced(self, name: str, among: Collection[str] | None = None) -> list[str]:
+        """The runs of ``scenarios``, or those *among* them, that have *name* as an equation, or why the last is none."""
+        found, why = [], ProjectError(f"No run has a balance '{name}' yet. Solve a scenario whose spec declares it")
+        for run in dict.fromkeys(one.run for one in self.cases.values()):
+            if among is not None and run not in among:
+                continue
+            spec = nature.loaded((self.runs / run / 'spec.yaml').read_text())
+            if name not in spec.constraints:
+                continue
+            try:
+                terms.of(spec, name, self.project.settings.sweep)
+            except ProjectError as error:
+                why = error
+            else:
+                found.append(run)
+        if not found:
+            raise why
+        return found
+
     @cached_property
     def _aliases(self) -> dict[str, str]:
         """The dimensions without a table of their own in any run, each with the one whose labels it takes."""
@@ -147,7 +217,9 @@ class Warehouse:
 
     def _stored(self, schema: str, name: str) -> None:
         """``<schema>.<name>`` over every run that has it, an alias being the labels of its dimension."""
-        if rows := self._rows(schema, name):
+        if schema == TERMS:
+            self.apart(name, [one.run for one in self.cases.values()])
+        elif rows := self._rows(schema, name):
             self._con.execute(f'create view {schema}.{sql.name(name)} as {rows}')
         elif schema == 'source' and (dim := self._aliases.get(name)):
             self._con.execute(
@@ -164,18 +236,21 @@ class Warehouse:
             for file in [folder / f'{under}.parquet', *sorted((folder / under).glob('*.parquet'))]
             if file.is_file()
         ]
-        if not files:
-            return None
-        return _unpacked(self._con, f'select * exclude ({FILE}), {_run(self.runs)} as run from {_parquet(files)}')
+        return self._read(files, self.runs) if files else None
+
+    def _read(self, files: list[str], folder: Path) -> str:
+        """The rows of *files*, each with the run it is of, which is the folder below *folder* that its file is in."""
+        return _unpacked(self._con, f'select * exclude ({FILE}), {_run(folder)} as run from {_parquet(files)}')
 
 
 def check(
-    project: Project, case: Case, sources: dict[str, pl.Schema]
+    project: Project, case: Case, sources: dict[str, pl.Schema], limits: Mapping[str, str]
 ) -> tuple[list[str], dict[str, pl.Schema], dict[str, pl.Schema]]:
     """Every view that names a table or a column that *case* does not have, and the columns of the others.
 
     Each view is bound over empty tables in the shapes the spec declares, so
-    nothing is solved and no row is read.
+    nothing is solved and no row is read. *limits* names the constraints that
+    are no balance, and so have no terms.
 
     Returns:
         The problems, the columns of each view without one, and the columns of
@@ -192,6 +267,10 @@ def check(
         for schema, entries in declared.items()
         for name, entry in entries.items()
     } | {('source', name): dict(found) for name, found in sources.items()}
+    shapes |= {
+        (TERMS, name): {**shapes['dual', name], terms.TERM: pl.String}
+        for name in program.constraints.keys() - limits.keys()
+    }
     shapes |= {
         ('source', name): {
             name if column == one.alias else column: dtype for column, dtype in sources[one.alias].items()
@@ -219,7 +298,7 @@ def check(
 def _connection(folder: Path) -> duckdb.DuckDBPyConnection:
     """A database with the schemas a query may name, that reads *folder* and nothing else."""
     con = duckdb.connect()
-    for schema in SCHEMAS:
+    for schema in (*SCHEMAS, TERMS):
         con.execute(f'create schema {schema}')
     con.execute(f"set search_path = 'main,{','.join(SEARCHED)}'")
     sql.lock(con, folder)
@@ -250,7 +329,7 @@ def _define(
                 defined.add(('', name))
             continue
         for candidate in [schema] if schema else SEARCHED:
-            if candidate in SCHEMAS and (candidate, name) not in defined:
+            if candidate in (*SCHEMAS, TERMS) and (candidate, name) not in defined:
                 stored(candidate, name)
                 defined.add((candidate, name))
 
@@ -292,9 +371,9 @@ def _unpacked(con: duckdb.DuckDBPyConnection, rows: str) -> str:
     return f'select {", ".join(taken)} from ({rows})'
 
 
-def _run(runs: Path) -> str:
-    """The run a row of :func:`_parquet` is from, which is the folder below *runs* that its file is in."""
-    return f"split_part({FILE}, '/', {len(runs.as_posix().split('/')) + 1})"
+def _run(folder: Path) -> str:
+    """The run a row of :func:`_parquet` is from, which is the folder below *folder* that its file is in."""
+    return f"split_part({FILE}, '/', {len(folder.as_posix().split('/')) + 1})"
 
 
 def _latest(known: list[Run]) -> dict[str, Run]:

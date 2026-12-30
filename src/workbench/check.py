@@ -5,7 +5,7 @@ from __future__ import annotations
 import polars as pl
 from mathspec.spec import Spec
 
-from workbench import bindings, dashboards, places, warehouse
+from workbench import bindings, dashboards, places, terms, warehouse
 from workbench.project import Project, ProjectError
 
 
@@ -28,8 +28,9 @@ def check(project: Project) -> dict[str, list[str]]:
             unread -= bindings.columns(case.spec).keys()
             problems = bound.check() + _weights(project, case.spec)
             if not problems:
-                problems, views, tables = warehouse.check(project, case, bound.schemas)
-                problems += _figures(project, views) + dashboards.check(project, views, tables)
+                limits = terms.refused(case.spec, project.settings.sweep)
+                problems, views, tables = warehouse.check(project, case, bound.schemas, limits)
+                problems += _figures(project, views) + dashboards.check(project, views, tables, limits)
         except ProjectError as error:
             problems = error.problems
         for problem in problems:
@@ -49,7 +50,11 @@ def _measured(project: Project, spec: Spec) -> set[str]:
     """What ``units`` can name: the dimensions, and the entries as a tile's ``show`` names them."""
     sliced = bindings.sliced(project)
     named = [*spec.dimensions, *spec.parameters, *spec.variables, *spec.expressions]
-    return {*named, *(f'dual.{name}' for name in spec.constraints), *([sliced] if sliced else [])}
+    return {
+        *named,
+        *(f'{schema}.{name}' for schema in ('dual', 'terms') for name in spec.constraints),
+        *([sliced] if sliced else []),
+    }
 
 
 def _weights(project: Project, spec: Spec) -> list[str]:

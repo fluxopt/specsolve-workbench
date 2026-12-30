@@ -91,6 +91,15 @@ the pointer says for how many hours a price is at least so high. *Hour by day* h
 hours of a day down and the days across, so a noon in summer and an evening in winter are
 each in one corner. A line over the *Hour of the day* is the average day.
 
+*Balances* on the left are the equations of the model. Each opens as a chart of its
+terms: what supplies a region is above zero, and what takes from it is below. The chart
+comes from the constraint, so there is nothing to set up, and both sides are equal at
+every hour. A technology has the colour that it has everywhere else.
+
+*Change from base* draws how far each number is from that of the first case you ticked.
+It works on every kind of chart, and what is alike in both cases disappears. So the hours
+in which dear gas moves the price are seen without comparing two pictures by eye.
+
 Regions with [places](#places) go on a *Map*. A circle is as large as its number, and has
 the technologies as slices. Prices do not add up, so they have a shade and all one size.
 The borders come with the page, so a map asks no other server for anything.
@@ -222,6 +231,13 @@ tiles:
   number is what is drawn, so a tile does not name it. Every dimension it has is
   on a channel, held by `at: {day: winter}`, or put together by `over: {hour: sum}`,
   which may also be `mean`, `max` or `min`. One that is nowhere is refused, by name.
+- `show: terms.balance` takes the constraint `balance` apart. It has the dimensions of the
+  constraint and `term`, which goes on a channel, as in `color: term`. All the terms come
+  to nothing together, so putting them together is refused, and so are the terms of a limit.
+- `against: base` draws the change from the scenario `base`, which is not drawn itself. It
+  is the change of what the tile makes of the numbers, so with `over: {hour: max}` it is
+  how far the peak moves. An amount that only one scenario has counts as zero in the other.
+  A price that only one has is left out.
 - `range: {snapshot: [2030-06-01, 2030-06-30]}` keeps a stretch of a scale, both ends
   and all of the last day included. `every: {snapshot: day}` draws a scale in steps,
   or `every: {hour: 6}` where its labels are numbers. A step is the average of what is
@@ -338,7 +354,12 @@ asked it. `base --set solar_cost=0.6` is the run of `cheap_solar`.
 ```text
 runs/afd3bce2b5e3/         the archive, as specsolve writes it
 runs/afd3bce2b5e3.json     a digest of each input, the bindings' text, how it ended, who asked and at which commit
+runs/.terms-1/             the terms of its equations, once a chart has asked for them
 ```
+
+specsolve works out the terms of an equation from an archive. That takes about 1.5 seconds
+for a year of hours in 30 regions, once per run, and then they are read from the file.
+`runs/.terms-1/` can be deleted at any time.
 
 An infeasible scenario is a run too. It keeps the constraints and bounds that
 exclude each other, and `workbench run` prints them.
@@ -352,10 +373,11 @@ Each table has a `run` column to join on.
 | `scenarios` | scenario, for the run that answered it last: `run`, `status`, `levers`, `commit`, `asked_at` |
 | `solves` | solve, so one per period here: `termination_condition`, `objective`, `solved_at` |
 | `primal.<variable>`, `dual.<constraint>`, `expression.<name>` | coordinate, with `value` |
+| `terms.<constraint>` | coordinate and term of an equation, by its name in the column `term`, with `value` |
 | `source.<name>` | row of an input, as it was solved |
 | a view, by its file's name | whatever it selects |
 
-`total` alone finds `primal.total`; a dual needs its schema. A query is one
+`total` alone finds `primal.total`; a dual and the terms of an equation need their schema. A query is one
 `SELECT`. It reads `runs/`, writes nothing, and has no network.
 
 `check` holds each view to the spec as well, over empty tables, so a view that
@@ -365,9 +387,12 @@ names a column the model no longer has is found before anything is solved.
 
 `uv run pytest`:
 
-- 105 mistakes in a project folder are each named by their file, before a solve;
+- 111 mistakes in a project folder are each named by their file, before a solve;
 - what a tile puts together is what a plain loop over the archive's rows makes of it,
-  for 240 tiles drawn at random over six kinds of entry, and for 100 duration curves;
+  for 320 tiles drawn at random over eight entries, and for 100 duration curves; some of
+  the tiles are the change from another scenario;
+- the terms of an equation come to nothing together at every coordinate it has, and nowhere
+  else is there a term;
 - what moves between two scenarios is the number that its own chart draws;
 - the same question is one run, and another question is another;
 - a query cannot write, read outside `runs/`, or reach the network;
@@ -391,6 +416,8 @@ project:
 - a year of hours opens in steps, a drag looks closer, and what is on screen goes on a
   board; what the pointer says of a duration curve, and of an hour of a day, is true of
   the prices behind it;
+- a balance has its supply above zero and its use below, in the colours that both have
+  elsewhere, and a change is on its own side of zero in every hour;
 - a circle on a map is as large as its number and stands where its place is, anywhere on the
   globe, and the page asks no other server for the borders;
 - a broken answer takes its own tile alone, and the page gets over a server that is away;

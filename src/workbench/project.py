@@ -136,7 +136,7 @@ class Settings(_File):
 
     def unit(self, table: str) -> str | None:
         """The unit of an entry by its *table*, as ``primal.p``."""
-        return self.units.get(table if table.startswith('dual.') else table.partition('.')[2])
+        return self.units.get(table if table.startswith(('dual.', 'terms.')) else table.partition('.')[2])
 
 
 Finite = Annotated[StrictFloat, Field(allow_inf_nan=False)]
@@ -201,6 +201,13 @@ class Tile(_File):
     it lists, sorted from the highest, over how long each lasts, which is the
     weight of its label.
 
+    ``terms.balance`` is the constraint ``balance`` taken apart: its dimensions
+    and ``term``, which goes on a channel. What goes in is above zero, and what
+    goes out below it.
+
+    ``against`` names the scenario that the others are held against: what is
+    drawn is the change from it, and it is not drawn itself.
+
     ``axis`` sets the first and the last number of the axis, or of the colours
     of ``cells``, with null for an end that the rows decide. ``order: size``
     puts the names of bars and of cells from the largest to the smallest.
@@ -224,6 +231,7 @@ class Tile(_File):
     every: dict[str, Period | Annotated[StrictInt, Field(gt=1)]] = {}
     over: dict[str, Literal['sum', 'mean', 'max', 'min']] = {}
     duration: Annotated[list[str], Field(min_length=1)] | None = None
+    against: str | None = None
     axis: Annotated[list[StrictInt | Finite | None], Field(min_length=2, max_length=2)] | None = None
     order: Literal['size'] | None = None
     unit: str = ''
@@ -246,6 +254,17 @@ class Tile(_File):
             )
         if twice := {self.color, self.facet, *self.over, *self.parts.values()} & set(self.duration):
             raise ValueError(f"'{min(twice)}' is sorted along 'duration', so it is on no channel and not in 'over'")
+
+    def _changing(self) -> None:
+        """Refuse a change that has no two scenarios, or that is drawn as the parts of a whole."""
+        if self.against is None:
+            return
+        if 'scenario' in self.over:
+            raise ValueError("'against' holds each scenario against another, so 'over' cannot put them together first")
+        if self.at.get('scenario') in (self.against, [self.against]):
+            raise ValueError(f"'{self.against}' is held 'against' itself. Name another one with 'at'")
+        if self.mark == 'map' and self.color is not None:
+            raise ValueError('a pie has the parts of a whole, and a change can be below zero, so leave color out')
 
     @model_validator(mode='after')
     def _reaching(self) -> Self:
@@ -292,11 +311,14 @@ class Tile(_File):
                 raise ValueError(f"a {made} is laid out by the page, so leave '{min(more)}' out")
         if self.order and self.mark not in ('bar', 'grouped', 'cells'):
             raise ValueError(f"a {self.mark} has no 'order': only bars and cells can stand by their size")
-        if self.show is None and (self.at or self.over or self.range or self.every or self.duration):
-            raise ValueError("'at', 'range', 'every', 'over' and 'duration' go with 'show'. Narrow a view in its query")
+        if self.show is None and (self.at or self.over or self.range or self.every or self.duration or self.against):
+            raise ValueError(
+                "'at', 'range', 'every', 'over', 'duration' and 'against' go with 'show'. Narrow a view in its query"
+            )
         if self.show is not None and getattr(self, self._implied) is not None:
             raise ValueError(f"the value of '{self.show}' is drawn as {self._implied}, so leave {self._implied} out")
         self._lasting()
+        self._changing()
         needed = {'table': [], 'cells': ['x', 'y', 'color']}.get(self.mark, ['x', 'y'])
         if missing := [channel for channel in needed if getattr(self.drawn, channel) is None]:
             raise ValueError(f"a tile with mark '{self.mark}' names a column as {' and '.join(missing)}")

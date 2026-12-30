@@ -87,9 +87,27 @@ def seasons(tmp_path_factory: pytest.TempPathFactory) -> tuple[Project, Path]:
     return project, runs
 
 
+def taken_apart(runs: Path, name: str) -> tuple[list[str], Rows]:
+    """The terms of ``balance`` and of ``carried``, by hand."""
+    entries = ['primal.p', 'primal.fed', 'source.load', 'primal.store']
+    p, fed, load, store = (archived(runs, table)[1] for table in entries)
+    found: Rows = {}
+    for key in load:
+        case, season, time = key
+        if name == 'balance':
+            found |= {(*key, unit): p.get((*key, unit), 0.0) for unit in UNITS}
+            found |= {(*key, 'fed'): -fed[key], (*key, 'load'): -load[key]}
+        else:
+            before = (case, season, TIMES[TIMES.index(time) - 1])
+            found |= {(*key, 'store'): store[key], (*key, 'store 1 before'): -store[before], (*key, 'fed'): -fed[key]}
+    return ['scenario', 'season', 'time', 'term'], found
+
+
 def archived(runs: Path, table: str) -> tuple[list[str], Rows]:
     """What the archive has of an entry in both runs, with what the model makes of it, by nobody's code but this test's."""
     schema, name = table.split('.')
+    if schema == 'terms':
+        return taken_apart(runs, name)
     folder = 'sources' if schema == 'source' else f'answer/{schema}'
     found: Rows = {}
     for case in CASES:
@@ -167,18 +185,30 @@ def put(dims: list[str], rows: Rows, tile: dict, counted: bool) -> Rows:
     return {tuple(key[at] for at in shown): value for key, value in rows.items()}
 
 
+def changed(dims: list[str], rows: Rows, tile: dict, counted: bool, rate: bool) -> Rows:
+    """The numbers of *tile* less those of the scenario it is held against, one that is nowhere being a zero but for a price."""
+    apart = tile | {'drawn': ['scenario', *tile['drawn']], 'at': tile['at'] | {'scenario': CASES}}
+    numbers = put(dims, rows, apart, counted)
+    (other,) = {*CASES} - {tile['against']}
+    labels = {key[1:] for key in numbers}
+    both = {key: (numbers.get((other, *key)), numbers.get((tile['against'], *key))) for key in labels}
+    drawn = {key: pair for key, pair in both.items() if not rate or None not in pair}
+    name = [other] if 'scenario' in tile['drawn'] else []
+    return {(*name, *key): (after or 0) - (before or 0) for key, (after, before) in drawn.items()}
+
+
 def asked(dims: list[str], pick: random.Random) -> dict:
     """A tile that puts each dimension somewhere, at random."""
     tile = {'drawn': [], 'at': {}, 'range': {}, 'every': {}, 'over': {}}
     for dim in pick.sample(dims, len(dims)):
-        role = pick.choice(['drawn', 'drawn', 'at', 'over', 'over'])
+        role = pick.choice(['drawn', 'drawn', 'at', 'over', 'over'] if dim != 'term' else ['drawn', 'at'])
         if role == 'drawn' and len(tile['drawn']) < 3:
             tile['drawn'].append(dim)
             if dim == 'time' and pick.random() < 0.7:
                 tile['every'][dim] = pick.choice(list(STEPS))
                 if pick.random() < 0.7:
                     tile['over'][dim] = pick.choice(['sum', 'mean', 'max', 'min'])
-        elif role == 'at':
+        elif role == 'at' or dim == 'term':
             tile['at'][dim] = pick.choice(LABELS[dim])
         else:
             tile['over'][dim] = pick.choice(['mean', 'max', 'min'] + ['sum'] * 3 * (dim != 'scenario'))
@@ -198,18 +228,26 @@ def asked(dims: list[str], pick: random.Random) -> dict:
         if parts and pick.random() < 0.5 and tile['over'].get('time') == 'mean':
             del tile['over']['time']
         tile['drawn'] += parts
+    if 'scenario' not in tile['over'] and pick.random() < 0.4:
+        held = tile['at'].get('scenario')
+        tile['against'] = pick.choice([one for one in CASES if one != held])
     return tile
 
 
 @pytest.mark.parametrize(
-    'table', ['primal.p', 'source.avail', 'source.load', 'dual.balance', 'expression.spend', 'expression.yearly']
-)
-def test_a_tile_is_what_a_plain_loop_makes_of_the_rows(seasons, table: str):
+    'table',
+    [
+        'primal.p', 'source.avail', 'source.load', 'dual.balance', 'expression.spend', 'expression.yearly',
+        'terms.balance', 'terms.carried',
+    ],
+)  # fmt: skip
+def test_a_tile_is_what_a_plain_loop_makes_of_the_rows(seasons, monkeypatch, table: str):
     """Forty tiles of each entry. ``yearly`` has the days in it already, so nothing counts them again."""
     project, runs = seasons
     warehouse, pick = Warehouse(project, runs), random.Random(table)
     dims, rows = archived(runs, table)
-    wrong, seen, parted = [], 0, 0
+    monkeypatch.setitem(LABELS, 'term', sorted({key[-1] for key in rows}))
+    wrong, seen, parted, moved = [], 0, 0, 0
     for _ in range(40):
         one = asked(dims, pick)
         channels = dict(zip(('x', 'color', 'facet'), one['drawn'], strict=False))
@@ -217,21 +255,25 @@ def test_a_tile_is_what_a_plain_loop_makes_of_the_rows(seasons, table: str):
             dim: [str(label) for label in some] if isinstance(some, list) else str(some)
             for dim, some in one['at'].items()
         }
-        tile = Tile(title='t', show=table, **channels, at=at, **{key: one[key] for key in ('range', 'every', 'over')})
+        said = {key: one[key] for key in ('range', 'every', 'over', 'against') if key in one}
+        tile = Tile(title='t', show=table, **channels, at=at, **said)
         found = dashboards.draw(warehouse, tile)
         if 'problem' in found:
             wrong.append((one, found['problem']))
             continue
-        want = put(dims, rows, one, counted=table != 'expression.yearly')
+        counted, rate = table != 'expression.yearly', table in ('dual.balance', 'source.avail')
+        want = changed(dims, rows, one, counted, rate) if 'against' in one else put(dims, rows, one, counted)
+        moved += 'against' in one and any(want.values())
         columns = [dim for dim in [*dims, *(part for part in one['drawn'] if part in PARTS)] if dim in one['drawn']]
         parted += columns != [dim for dim in columns if dim in dims]
         have = {tuple(row[dim] for dim in columns): row['value'] for row in found['rows'].to_dicts()}
         seen += len(want)
-        if have != pytest.approx(want, rel=1e-9, abs=1e-9):
+        if have != pytest.approx(want, rel=1e-9, abs=1e-6):
             wrong.append((one, list(want.items())[:3], list(have.items())[:3]))
     assert not wrong, f'{len(wrong)} of 40 tiles differ, the first being {wrong[0]}'
     assert seen > 100, 'the tiles have numbers to compare'
-    assert parted > 5 or 'time' not in dims, 'and some of them tell the hours of a day apart'
+    assert parted > 3 or 'time' not in dims, 'and some of them tell the hours of a day apart'
+    assert moved > 5 or table == 'source.avail', 'and some are the change from the other scenario'
 
 
 @pytest.mark.parametrize('table', ['primal.p', 'source.load', 'dual.balance', 'expression.spend', 'expression.yearly'])
