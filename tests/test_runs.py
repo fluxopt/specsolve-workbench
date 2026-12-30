@@ -1,6 +1,7 @@
 """A run is named by its question, so the same question is one run however it was asked."""
 
 import shutil
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 import polars as pl
@@ -27,6 +28,16 @@ def test_two_scenarios_with_one_question_are_one_run(solved, tmp_path: Path):
     by_hand, solved_now = run(project, 'base', {'solar_cost': 0.6}, runs=folder)
     assert (by_hand.run, solved_now) == (scenario.run, False)
     assert {'cheap_solar', 'base solar_cost=0.6'} <= by_hand.asked.keys(), 'the run lists everyone who asked'
+
+
+def test_a_run_is_noted_by_many_threads_at_once(solved, tmp_path: Path):
+    project, shared = solved
+    folder = shutil.copytree(shared, tmp_path / 'runs')
+    one, _ = run(project, 'base', runs=folder)
+    with ThreadPoolExecutor(8) as threads:
+        noted = list(threads.map(lambda _: runs.note(folder, one, 'base', one.asked['base']), range(400)))
+    assert len(noted) == 400
+    assert not [file.name for file in folder.iterdir() if file.name.startswith(f'.{one.run}')], 'no part is left behind'
 
 
 @pytest.mark.parametrize(

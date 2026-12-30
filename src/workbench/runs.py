@@ -21,6 +21,7 @@ import json
 import os
 import shutil
 import tempfile
+import threading
 from collections.abc import Mapping
 from dataclasses import asdict, dataclass, field, replace
 from datetime import UTC, datetime
@@ -394,7 +395,10 @@ def commit(root: Path) -> str | None:
 
 
 def _write(file: Path, text: str) -> None:
-    """*text* at *file*, renamed into place so that a reader finds it whole or not at all."""
-    part = file.with_name(f'.{file.name}.{os.getpid()}')
+    """*text* at *file*, renamed into place so that a reader finds it whole or not at all.
+
+    A server writes the same file from many threads, so each has a name of its own for the part.
+    """
+    part = file.with_name(f'.{file.name}.{os.getpid()}.{threading.get_ident()}')
     part.write_text(text)
     part.replace(file)
