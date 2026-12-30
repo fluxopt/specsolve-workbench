@@ -2,11 +2,12 @@
 import { useState } from 'react'
 
 import { Panel } from './Beside'
-import { useChanges, useCompare, useSolve, useTile, type Asking, type Changes, type Comparison, type Move, type Row, type Table } from './api'
+import { boardFile, useChanges, useCompare, useSolve, useTile, type Asking, type Changes, type Comparison, type Move, type Row, type Table } from './api'
 import { DataTable, Grid } from './DataTable'
 import { Drawing, FigureTable } from './Explore'
 import { Diff, Problems, Segment } from './parts'
 import { DRAFT, go, link, said } from './place'
+import { Redrawn } from './Redrawn'
 import { Moves } from './Summary'
 import { arranged, held, nameOf, tileOf, type Scope, type View } from './view'
 import { useWorkspace } from './workspace'
@@ -32,7 +33,7 @@ export function Review() {
       <div className="head">
         <div>
           <h1>Review</h1>
-          <p className="lede">{since === 'cases' ? 'What two cases ask differently, and what comes of it.' : 'What a change writes, and what it does to the results.'}</p>
+          <p className="lede">{since === 'cases' ? 'What two cases ask differently, and what comes of it.' : 'What a change writes, and what it does to the results and the charts.'}</p>
         </div>
         <Segment of={of} on={since} pick={(one) => go(link('review', '', { since: one, case: place.asked.getAll('case') }))} name="What to review" />
       </div>
@@ -54,42 +55,46 @@ function Changed({ since }: { since: 'HEAD' | 'main' }) {
         {DRAFT && since === 'main' ? 'This draft changes nothing yet. Every' : 'Every'} file is as it was at commit <code>{data.commit}</code>.
       </p>
     )
+  const drawn = data.boards.map(boardFile)
   const picked = data.scenarios.find((one) => one.scenario === place.asked.get('of')) ?? data.scenarios.find((one) => isSolved(one.now)) ?? data.scenarios[0]
   return (
-    <div className="two">
-      <section aria-label="What it writes">
-        <h2>
-          What it writes <small>since {data.commit}</small>
-        </h2>
-        {data.files.map((file) => (
-          <details key={file.path} className="file" open={data.files.length <= 6}>
-            <summary>
-              <code>{file.path}</code> <small>{file.state}</small>
-            </summary>
-            <Diff lines={file.diff} />
-            {file.left > 0 && <p className="note">{file.left} more lines.</p>}
-          </details>
-        ))}
-      </section>
-      <section aria-label="What it does">
-        <h2>What it does</h2>
-        {!picked ? (
-          <p>It changes no scenario’s question, so every result stays as it is.</p>
-        ) : (
-          <>
-            {data.scenarios.length > 1 && (
-              <Segment
-                of={data.scenarios.map((one) => [one.scenario, one.scenario] as const)}
-                on={picked.scenario}
-                pick={(one) => go(link('review', '', said(place.asked, 'of', [one])))}
-                name="Scenario"
-              />
-            )}
-            <Effect key={picked.scenario} of={picked} />
-          </>
-        )}
-      </section>
-    </div>
+    <>
+      <div className="two">
+        <section aria-label="What it writes">
+          <h2>
+            What it writes <small>since {data.commit}</small>
+          </h2>
+          {data.files.map((file) => (
+            <details key={file.path} className="file" open={data.files.length <= 6 && !drawn.includes(file.path)}>
+              <summary>
+                <code>{file.path}</code> <small>{file.state}</small>
+              </summary>
+              <Diff lines={file.diff} />
+              {file.left > 0 && <p className="note">{file.left} more lines.</p>}
+            </details>
+          ))}
+        </section>
+        <section aria-label="What it does">
+          <h2>What it does</h2>
+          {!picked ? (
+            <p>It changes no scenario’s question, so every result stays as it is.</p>
+          ) : (
+            <>
+              {data.scenarios.length > 1 && (
+                <Segment
+                  of={data.scenarios.map((one) => [one.scenario, one.scenario] as const)}
+                  on={picked.scenario}
+                  pick={(one) => go(link('review', '', said(place.asked, 'of', [one])))}
+                  name="Scenario"
+                />
+              )}
+              <Effect key={picked.scenario} of={picked} />
+            </>
+          )}
+        </section>
+      </div>
+      <Redrawn boards={data.boards} since={since} />
+    </>
   )
 }
 

@@ -236,7 +236,7 @@ def _flow(value: Any) -> Any:
     if isinstance(value, dict):
         node = CommentedMap((key, _flow(one)) for key, one in value.items())
     elif isinstance(value, list):
-        node = CommentedSeq(value)
+        node = CommentedSeq(map(_flow, value))
     else:
         return value
     node.fa.set_flow_style()

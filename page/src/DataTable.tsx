@@ -1,8 +1,9 @@
 import { Fragment, useMemo, useState, type ReactNode } from 'react'
 
-import type { Cell, Labels, Row, Table, Tile } from './api'
+import type { Cell, Drawing, Labels, Row, Table, Tile } from './api'
 import { heading } from './chart'
 import { label, printer } from './format'
+import { isIn, linesOver, withSteps } from './lines'
 import { stepOf } from './steps'
 
 const FIRST = 50
@@ -65,20 +66,22 @@ export function DataTable({ table, caption }: { table: Table; caption?: string }
  * A tile of a view has its rows as they come, because a view says itself how it wants to be read. So has a duration
  * curve, in which every number lasts for another time.
  */
-export function Pivot({ tile, table, labels }: { tile: Tile; table: Table; labels: Labels }) {
+export function Pivot({ tile, table, labels }: { tile: Tile; table: Table & Pick<Drawing, 'crossed'>; labels: Labels }) {
   const print = useMemo(() => printer(table.rows, 'value', 'number'), [table])
   if (tile.show === null || tile.duration) return <DataTable table={table} caption={tile.title} />
   if (table.rows.length === 0) return <p className="note">There is no row for this selection.</p>
   const down = tile.mark === 'cells' ? tile.y : tile.color
-  const of = (column: string | null): Cell[] => {
+  const of = (column: string | null, rows = table.rows): Cell[] => {
     if (column === null) return [null]
-    const present = new Set(table.rows.map((row) => row[column] ?? null))
+    const present = new Set(rows.map((row) => row[column] ?? null))
     const known = labels[column]?.filter((one) => present.has(one))
     return known?.length ? known : [...present].sort((a, b) => (typeof a === 'number' && typeof b === 'number' ? a - b : String(a) < String(b) ? -1 : 1))
   }
   const place = (row: Row) => JSON.stringify([tile.facet, down, tile.x].map((column) => (column === null ? null : (row[column] ?? null))))
   const cells = new Map(table.rows.map((row) => [place(row), row.value ?? null]))
-  const across = of(tile.x)
+  const across = of(tile.x, withSteps(tile.x, table.rows, table.crossed))
+  const lines = linesOver(tile.x, across, table.crossed)
+  const own = lines.length > 0 ? tile.show.split('.').at(-1) : ''
   return (
     <>
       {of(tile.facet).map((panel) => (
@@ -87,12 +90,23 @@ export function Pivot({ tile, table, labels }: { tile: Tile; table: Table; label
           <Grid head={[down ?? '', ...across.map((one) => (tile.x === null ? 'value' : label(one, stepOf(tile, tile.x))))]} label={tile.title}>
             {of(down).map((one) => (
               <tr key={String(one)}>
-                <th scope="row">{down === null ? '' : label(one, stepOf(tile, down))}</th>
+                <th scope="row">{down === null ? own : label(one, stepOf(tile, down))}</th>
                 {across.map((x) => (
                   <td key={String(x)}>{print(cells.get(JSON.stringify([panel, one, x])) ?? null)}</td>
                 ))}
               </tr>
             ))}
+            {lines.map(({ name, rows }) => {
+              const at = new Map(rows.filter((row) => isIn(row, tile.facet, panel)).map((row) => [tile.x === null ? null : (row[tile.x] ?? null), row.value ?? null]))
+              return (
+                <tr key={`line ${name}`}>
+                  <th scope="row">{name}</th>
+                  {across.map((x) => (
+                    <td key={String(x)}>{print(at.get(x) ?? null)}</td>
+                  ))}
+                </tr>
+              )
+            })}
           </Grid>
         </Fragment>
       ))}

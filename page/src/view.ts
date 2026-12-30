@@ -12,7 +12,7 @@ import { finer, isPart, partsOf, stepsOf, within, type Step } from './steps'
 /** A tile that says nothing yet. */
 export const BLANK: Tile = {
   title: '', text: null, summary: null, view: null, show: null, mark: 'table', x: null, y: null, color: null, facet: null, to: null,
-  at: {}, range: {}, every: {}, over: {}, duration: null, against: null, axis: null, order: null, unit: '', description: '', place: { left: null, width: null, height: null },
+  at: {}, range: {}, every: {}, over: {}, duration: null, against: null, lines: [], axis: null, order: null, unit: '', description: '', place: { left: null, width: null, height: null },
 } // prettier-ignore
 
 /**

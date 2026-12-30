@@ -68,7 +68,8 @@ of are on the left. Tick two cases, and every chart compares them.
   the entry's maths, what it is made from, and for an input the binding that made it.
 - **Review** puts what a change writes beside what it does: the files that differ
   from the last commit or from `main`, and for each scenario they touch, the
-  results before and after. Two cases compare the same way.
+  results before and after. Of a board it draws each chart that is written otherwise,
+  or whose view is, as it was beside what it is. Two cases compare the same way.
 - **More** has the *Model*, which is the spec as maths and as YAML with a scenario's
   patches in it, and *SQL*, a query over every run for what one entry cannot say.
   *Edit* on the Model page changes `model.yaml` itself.
@@ -152,8 +153,8 @@ own, so the project stays as it is until somebody accepts the change.
    along what you have changed since then.
 2. The page over a draft is the page of the project, with a blue line on top. Every save
    there is a commit, so people who do not use git still get the whole history.
-3. *Review* has all that the draft changes, and what that does to the results of each
-   scenario it touches.
+3. *Review* has all that the draft changes, what that does to the results of each
+   scenario it touches, and the charts it changes, before and now.
 4. *Propose* pushes the branch to `origin` and opens a pull request. Below your text it
    says what the change does to the cost and to the quantities that move most.
    *Discard* removes the draft, and first says what is nowhere else.
@@ -369,6 +370,14 @@ tiles:
   for a change. A view can chain steps, from fuel to region to use, with a row per ribbon.
   Rows that run in a circle are refused, with the names on it. Of more than 40 names the
   page draws the largest and says so.
+- `lines: [load]` draws up to three other entries as lines over a bar, a line or an area,
+  on the same axis. A line in another unit is refused, because two axes can be made to say
+  anything, and the chart stays without it. A line is made as the chart is: of the same labels, in the same steps, put
+  together the same way. Where it needs something else it says so, with `over`, `at` and
+  a `title`: over output by technology, `{show: capacity, over: {tech: sum}}` is a level
+  line at all there is. Over bars that each have a name, a line is a piece at each of them.
+  The page has nothing to make a line with. It draws them, keeps them when the tile
+  changes, and can take them away.
 - `axis: [0, 40000]` sets where the axis of the number starts and ends, or the colours of
   `cells`, and `axis: [null, 40000]` one end alone. The page says how many numbers are
   beyond it. Bars and areas start at 0, so an axis that cuts them off there is refused.
@@ -495,10 +504,11 @@ names a column the model no longer has is found before anything is solved.
 
 `uv run pytest`:
 
-- 111 mistakes in a project folder are each named by their file, before a solve;
+- 125 mistakes in a project folder are each named by their file, before a solve;
 - what a tile puts together is what a plain loop over the archive's rows makes of it,
   for 320 tiles drawn at random over eight entries, and for 100 duration curves; some of
   the tiles are the change from another scenario;
+- a line over a chart has the numbers that a tile of its own would, and leaves the chart as it is;
 - the terms of an equation come to nothing together at every coordinate it has, and nowhere
   else is there a term;
 - what moves between two scenarios is the number that its own chart draws;
@@ -521,12 +531,15 @@ project:
 
 - the page opens on what each case costs and why, and each number there opens as its chart;
 - levers are tried, compared and kept as a scenario; a chart goes on a new board,
-  and the review shows the file; a changed scenario is beside what it was;
+  and the review shows the file; a changed scenario is beside what it was, and so is a
+  changed chart, each over the results of its time;
 - wherever a dimension is moved, every dimension is in one place, and the server
   draws a sample of 120 of the charts that this leads to; two that trade places move no
   third one, and what leaves the chart is put together where its maths says how;
 - a change of the model is saved as it was typed, and what mathspec refuses is marked on
   its line and not written;
+- a line that a file has over a chart is on the axis of that chart, and no change of its tile
+  in the page loses it;
 - a board is dragged, resized and written on, by pointer and by keyboard, and its file
   puts every tile where it was dropped, on 3,000 boards drawn at random; every step is
   taken back; every tile of every board is as high as its content on three screens;

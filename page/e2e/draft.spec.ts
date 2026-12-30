@@ -108,6 +108,22 @@ for (const [name, of, says, isLate] of [
     await expect(page.getByRole('button', { name: 'Compare dear_solar' })).toBeVisible()
   })
 
+test('a draft that nothing is heard of says so, and the rest of the page is there', async ({ page, request }) => {
+  await request.post('/api/drafts', { data: { name: 'unheard' } })
+  page.removeAllListeners('console')
+  await page.route('**/api/drafts/unheard', (route) => route.fulfill({ status: 500, body: 'git is not there' }))
+  await page.goto('/drafts/unheard/#/review')
+  await expect(page.getByText('git is not there').first()).toBeVisible()
+  await expect(page.getByRole('link', { name: 'Review' })).toBeVisible()
+  await page.evaluate(() => {
+    const seen = { gone: 0 }
+    new MutationObserver(() => (seen.gone += Number(document.querySelector('main.alone') !== null))).observe(document.body, { subtree: true, childList: true })
+    Object.assign(window, { seen })
+  })
+  await page.waitForTimeout(2000)
+  expect(await page.evaluate(() => (window as unknown as { seen: { gone: number } }).seen.gone), 'it never goes back to loading').toBe(0)
+})
+
 test('an agent is stopped, or fails, and is asked again', async ({ page }) => {
   await start(page, 'slow', 'Wait for me')
   await expect(agent(page).locator('pre')).toHaveText('I look at the scenarios.')
