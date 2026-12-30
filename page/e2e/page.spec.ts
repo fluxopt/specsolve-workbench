@@ -62,6 +62,26 @@ test('a feature is pulled to another column, and nothing but the two of them cha
   expect(await cards(page), 'the year is the one it was before').toEqual(before)
 })
 
+test('once a feature is let go, the cards never show again what was there before', async ({ page }) => {
+  await page.goto(COLOURED)
+  await expect(page.locator('main figure')).toHaveCount(2)
+  await pull(page, feature(page, 'generator'), column(page, 'year'), async () => {
+    await expect(page.locator('.column.next')).toHaveCount(2)
+    await page.evaluate(() => {
+      const card = document.querySelector<HTMLElement>('[data-dim=generator]')!
+      const seen: string[] = []
+      new MutationObserver(() => seen.push(card.innerText)).observe(card, { subtree: true, childList: true, characterData: true, attributes: true })
+      Object.assign(window, { seen })
+    })
+  })
+  await expect(page).toHaveURL(/color=year/)
+  await page.waitForTimeout(300)
+  const seen = await page.evaluate(() => (window as unknown as { seen: string[] }).seen)
+  expect(seen.length, 'the preview ended').toBeGreaterThan(0)
+  expect(seen.filter((one) => one.includes('Colour'))).toEqual([])
+  expect(await page.evaluate(() => document.getAnimations().length), 'nor is it pointed out what was seen already').toBe(0)
+})
+
 test('a pull that is given up, or ends beside the columns, does nothing', async ({ page }) => {
   await page.goto(COLOURED)
   await expect(page.locator('main figure')).toHaveCount(2)
