@@ -7,6 +7,10 @@ A run is named by a digest of its question: the spec, every row of data, the
 sweep and the solver. The same question asked again is therefore the same run,
 and is read back rather than solved. A run is never changed once it is
 written; only the list of who asked it grows.
+
+A draft of the project has a folder of runs of its own, because `base` is
+another question there. What one of them has solved the others link to, so no
+question is solved twice.
 """
 
 from __future__ import annotations
@@ -16,10 +20,9 @@ import hashlib
 import json
 import os
 import shutil
-import subprocess
 import tempfile
 from collections.abc import Mapping
-from dataclasses import asdict, dataclass, field
+from dataclasses import asdict, dataclass, field, replace
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -31,10 +34,12 @@ import specsolve as sps
 from mathspec.spec import Spec
 from specsolve.errors import SpecsolveError
 
-from workbench import bindings
+from workbench import bindings, git
 from workbench.memory import ASKING, Memory
 from workbench.project import Case, Project, ProjectError, Settings, Solver, Value
 
+#: Where the drafts of a project are, below its folder of runs.
+DRAFTS = '.drafts'
 #: The run that answers a scenario, by the files that ask it.
 _NAMES = Memory(500)
 
@@ -77,7 +82,7 @@ class Run:
 
 
 def run(project: Project, scenario: str, changes: Mapping[str, Value] | None = None, *, runs: Path) -> tuple[Run, bool]:
-    """Answer a scenario: solve it into ``runs/``, or read back the run that answered it before.
+    """Answer a scenario: solve it into ``runs/``, or read back the run that answered it before, here or in a draft.
 
     Args:
         project: The project folder.
@@ -94,7 +99,7 @@ def run(project: Project, scenario: str, changes: Mapping[str, Value] | None = N
         SpecsolveError: Data the spec refuses, such as a missing row.
     """
     asking = ask(project, scenario, changes)
-    known = {found.run: found for found in every(runs)}.get(asking.name)
+    known = held(project, runs, asking.name)
     solved = known is None
     if known is None:
         status, conflict = _solve(asking, project.settings, runs)
@@ -102,9 +107,50 @@ def run(project: Project, scenario: str, changes: Mapping[str, Value] | None = N
         texts = {source: files[source].read_text() for source in asking.sources}
         known = Run(asking.name, status, conflict, asking.digests, texts)
     asked = Asked(dict(asking.case.levers), datetime.now(UTC).isoformat(timespec='milliseconds'), commit(project.root))
-    known = Run(**{**vars(known), 'asked': {**known.asked, asking.case.label: asked}})
-    _write(runs / f'{known.run}.json', json.dumps(asdict(known), indent=1))
-    return known, solved
+    return note(runs, known, asking.case.label, asked), solved
+
+
+def held(project: Project, runs: Path, name: str) -> Run | None:
+    """The run *name* with its archive in *runs*, or ``None`` where nobody has solved it.
+
+    One that only the project or another of its drafts has is linked in, and
+    nobody has asked it here yet, so it stays only once :func:`note` says who did.
+    """
+    if (runs / f'{name}.json').is_file():
+        return _read(runs / f'{name}.json')
+    for other in _beside(project, runs):
+        if (other / f'{name}.json').is_file():
+            link(other / name, runs / name)
+            return replace(_read(other / f'{name}.json'), asked={})
+    return None
+
+
+def note(runs: Path, one: Run, label: str, asked: Asked) -> Run:
+    """*one* with *asked* among those who asked it, which its file says from then on."""
+    one = replace(one, asked=one.asked | {label: asked})
+    _write(runs / f'{one.run}.json', json.dumps(asdict(one), indent=1))
+    return one
+
+
+def link(archive: Path, to: Path) -> None:
+    """The files of *archive* at *to* as well, there whole or not at all. An archive is never changed, so both are one."""
+    to.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=to.parent, prefix='.linking-') as scratch:
+        shutil.copytree(archive, Path(scratch) / to.name, copy_function=os.link)
+        shutil.rmtree(to, ignore_errors=True)
+        (Path(scratch) / to.name).rename(to)
+
+
+def _beside(project: Project, runs: Path) -> list[Path]:
+    """The folders of runs of the project and its drafts. Each draft has its own in its copy of the project folder."""
+    home, below = home_of(runs), git.asked(project.root, 'rev-parse', '--show-prefix') or ''
+    return [home, *(draft / below / 'runs' for draft in sorted((home / DRAFTS).glob('*')))]
+
+
+def home_of(folder: Path) -> Path:
+    """The project's own folder of runs, for *folder* in a draft, and *folder* itself for any other."""
+    parts = folder.parts
+    return Path(*parts[: parts.index(DRAFTS)]) if DRAFTS in parts else folder
 
 
 @dataclass(frozen=True)
@@ -189,12 +235,18 @@ def question(spec: Spec, digests: Mapping[str, str], sweep: Mapping[str, Any] | 
 
 def every(runs: Path) -> list[Run]:
     """Every run in the folder, the one asked last coming last."""
-    found = []
-    for file in runs.glob('*.json'):
-        written = json.loads(file.read_text())
-        written['asked'] = {label: Asked(**asked) for label, asked in written['asked'].items()}
-        found.append(Run(**written))
-    return sorted(found, key=lambda one: max(asked.at for asked in one.asked.values()))
+    return sorted(map(_read, runs.glob('*.json')), key=lambda one: last(one).at)
+
+
+def _read(record: Path) -> Run:
+    written = json.loads(record.read_text())
+    return Run(**written | {'asked': {label: Asked(**asked) for label, asked in written['asked'].items()}})
+
+
+def latest(known: list[Run]) -> dict[str, Run]:
+    """Every scenario label, with the run that answered it last."""
+    every_ask = [(asked.at, label, one) for one in known for label, asked in one.asked.items()]
+    return {label: one for _, label, one in sorted(every_ask, key=lambda ask: ask[0])}
 
 
 def last(one: Run) -> Asked:
@@ -337,11 +389,8 @@ def _conflict(
 
 def commit(root: Path) -> str | None:
     """The commit the project folder is at, ending in ``+`` where a file in it has changed since."""
-    head = subprocess.run(['git', 'rev-parse', '--short=12', 'HEAD'], cwd=root, capture_output=True, text=True)
-    if head.returncode:
-        return None
-    changed = subprocess.run(['git', 'status', '--porcelain', '.'], cwd=root, capture_output=True, text=True)
-    return head.stdout.strip() + ('+' if changed.stdout else '')
+    head = git.asked(root, 'rev-parse', '--short=12', 'HEAD')
+    return head and head + ('+' if git.asked(root, 'status', '--porcelain', '.') else '')
 
 
 def _write(file: Path, text: str) -> None:

@@ -1,33 +1,44 @@
 """The page's server: what the command line does, over HTTP.
 
-It holds nothing of its own but the queue, and what it has drawn for as long as
-the files behind it are the same. So an edited file shows at once, and a run that
-was solved on the command line is there too. It writes dashboards and new
-scenarios into the project, as `saving` does, and nothing else.
+It holds nothing of its own but the queue, the agents at work, and what it has
+drawn for as long as the files behind it are the same. So an edited file shows
+at once, and a run that was solved on the command line is there too. It writes
+dashboards, new scenarios and the model into the project, as `saving` does, and
+nothing else.
+
+    /api/...                 the project
+    /api/drafts/...          its drafts: start, commit, propose and drop one, and ask an agent to work in it
+    /drafts/<name>/          the same page over a draft, and
+    /drafts/<name>/api/...   what the page asks of a project, asked of the draft
 """
 
 from __future__ import annotations
 
 import math
 from collections import defaultdict
-from collections.abc import AsyncIterator, Callable
+from collections.abc import AsyncIterator, Awaitable, Callable, Sequence
 from contextlib import asynccontextmanager
 from dataclasses import asdict
+from html import escape
 from pathlib import Path
 from typing import Annotated, Any, Literal
 
 import mathspec
 import polars as pl
 import polars.selectors as cs
-from fastapi import FastAPI, Query, Request
-from fastapi.responses import HTMLResponse, JSONResponse
+from fastapi import FastAPI, Query, Request, Response
+from fastapi.concurrency import run_in_threadpool
+from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 from specsolve.errors import SpecsolveError
 from starlette.middleware.trustedhost import TrustedHostMiddleware
+from starlette.types import Receive, Scope, Send
 
-from workbench import changes, dashboards, effects, entries, places, runs, saving, sql
+from workbench import changes, dashboards, drafts, effects, entries, git, places, runs, saving, sql
+from workbench.agents import Agents
 from workbench.check import check
+from workbench.drafts import Draft
 from workbench.jobs import Job, Queue
 from workbench.memory import DRAWING, Memory
 from workbench.project import Project, ProjectError, Scenario, Tile, Value
@@ -37,6 +48,28 @@ from workbench.warehouse import SECONDS, Warehouse
 PAGE = Path(__file__).parent / 'page'
 #: How many rows a table on the page gets. The command line returns them all.
 ROWS = 1_000
+
+
+class Start(BaseModel):
+    """A draft to start, as :func:`workbench.drafts.start` takes it, and what an agent should do in it, if anything."""
+
+    name: str
+    about: str = ''
+    along: bool = False
+    task: str = ''
+
+
+class Proposal(BaseModel):
+    """A pull request to open."""
+
+    title: str
+    text: str = ''
+
+
+class Words(BaseModel):
+    """What to do, or what was done, in words."""
+
+    text: str
 
 
 class Ask(BaseModel):
@@ -65,8 +98,8 @@ class Select(BaseModel):
     tile: Tile | None = None
 
 
-def create_app(root: Path, folder: Path, hosts: list[str] | None = None) -> FastAPI:
-    """The app over one project folder.
+def create_app(root: Path, folder: Path, hosts: list[str] | None = None, agent: Sequence[str] | None = None) -> FastAPI:
+    """The app over one project folder and its drafts.
 
     Args:
         root: The project folder.
@@ -74,20 +107,134 @@ def create_app(root: Path, folder: Path, hosts: list[str] | None = None) -> Fast
         hosts: The names a browser may reach it by; any by default. Naming
             them keeps a web page elsewhere from reaching a server on this
             machine under a name of its own.
+        agent: The command that a task in a draft is handed to, if any.
     """
-    queue, checks, drawings = Queue(root, folder), Memory(10), Memory(200)
+    queue, agents = Queue(), Agents(agent)
+
+    @asynccontextmanager
+    async def life(_: FastAPI) -> AsyncIterator[None]:
+        yield
+        agents.close()
+        queue.close()
+
+    app = FastAPI(title='workbench', lifespan=life)
+    app.add_middleware(TrustedHostMiddleware, allowed_hosts=hosts or ['*'])
+
+    @app.middleware('http')
+    async def ours(request: Request, answer: Callable[[Request], Awaitable[Response]]) -> Response:
+        """Refuse a change that a page of another site asks for, which a browser would send it along to."""
+        if request.method != 'GET' and request.headers.get('sec-fetch-site', 'none') not in ('same-origin', 'none'):
+            return JSONResponse({'problems': ['A page of another site cannot change anything here']}, status_code=403)
+        return await answer(request)
+
+    _project(app, root, folder, queue)
+    _drafts(app, Project(root), folder, queue, agents)
+    _page(app)
+    return app
+
+
+def _drafts(app: FastAPI, project: Project, folder: Path, queue: Queue, agents: Agents) -> None:
+    """The drafts of *project*: the endpoints that are about them, and each as a project of its own."""
+    apps: dict[Path, FastAPI] = {}
+
+    def find(name: str) -> Draft:
+        return drafts.find(project, folder, name)
+
+    def told(draft: Draft) -> dict[str, Any]:
+        """How *draft* stands. The agent is asked first, so that one that is done has its commit in what follows."""
+        at_work = {'busy': agents.busy(draft), 'tasks': [asdict(one) for one in agents.tasks(draft)]}
+        return at_work | drafts.state(draft)
+
+    @app.get('/api/drafts')
+    def every_draft() -> dict[str, Any]:
+        return {
+            'agent': bool(agents.command),
+            'base': git.asked(project.root, 'symbolic-ref', '--short', 'HEAD'),
+            'files': changes.paths(project.root, 'HEAD'),
+            'drafts': [told(draft) for draft in drafts.every(project, folder)],
+        }
+
+    @app.post('/api/drafts', status_code=201)
+    def start(asked: Start) -> dict[str, Any]:
+        draft = drafts.start(project, folder, asked.name, asked.about, along=asked.along)
+        if asked.task:
+            agents.ask(draft, asked.task)
+        return told(draft)
+
+    @app.get('/api/drafts/{name}')
+    def one_draft(name: str) -> dict[str, Any]:
+        return told(find(name))
+
+    @app.delete('/api/drafts/{name}', status_code=204)
+    def drop(name: str, lost: bool = False) -> None:
+        draft = find(name)
+        if not lost:
+            drafts.spare(draft)
+        agents.forget(draft.root)
+        for job in queue.of(draft.root):
+            queue.cancel(job.id)
+        apps.pop(draft.root, None)
+        drafts.drop(project, draft, lost=lost)
+
+    @app.post('/api/drafts/{name}/commit')
+    def commit(name: str, message: Words) -> dict[str, Any]:
+        drafts.commit(find(name), message.text)
+        return told(find(name))
+
+    @app.post('/api/drafts/{name}/propose')
+    def propose(name: str, asked: Proposal) -> dict[str, Any]:
+        draft = find(name)
+        if agents.busy(draft):
+            raise ProjectError(f"An agent is at work in '{name}'. Stop it, or wait until it is done")
+        return drafts.propose(draft, asked.title, asked.text)
+
+    @app.post('/api/drafts/{name}/agent', status_code=202)
+    def ask(name: str, task: Words) -> dict[str, Any]:
+        agents.ask(find(name), task.text)
+        return told(find(name))
+
+    @app.delete('/api/drafts/{name}/agent', status_code=204)
+    def stop(name: str) -> None:
+        agents.stop(find(name).root)
+
+    @app.get('/drafts/{name}', include_in_schema=False)
+    def page_of(name: str) -> RedirectResponse:
+        return RedirectResponse(f'{name}/')
+
+    async def over(scope: Scope, receive: Receive, send: Send) -> None:
+        """The app over one draft, made when it is first asked for."""
+        name = scope['path_params']['name']
+        try:
+            draft = await run_in_threadpool(find, name)
+        except ProjectError as error:
+            if scope['path'].startswith(f'{scope["root_path"]}/api/'):
+                raise
+            said = f'<p>{escape(str(error))}. <a href="../../">To the project</a>'
+            return await HTMLResponse(said, status_code=404)(scope, receive, send)
+        if draft.root not in apps:
+            made = FastAPI(title=f'workbench, draft {name}')
+            _project(made, draft.root, draft.runs, queue, draft)
+            _page(made)
+            apps[draft.root] = made
+        return await apps[draft.root](scope, receive, send)
+
+    app.mount('/drafts/{name}', over)
+
+
+def _project(app: FastAPI, root: Path, folder: Path, queue: Queue, draft: Draft | None = None) -> None:
+    """The endpoints over one project folder, which is that of *draft* where there is one. A save is a commit there."""
+    checks, drawings = Memory(10), Memory(200)
 
     def remembered(about: Any, work: Callable[[], Any]) -> Any:
         """What *work* draws of the project and its runs, drawn again only once one of them has changed."""
         return drawings.recall(root, DRAWING, (runs.state(folder), about), work)
 
-    @asynccontextmanager
-    async def life(_: FastAPI) -> AsyncIterator[None]:
-        yield
-        queue.close()
-
-    app = FastAPI(title='workbench', lifespan=life)
-    app.add_middleware(TrustedHostMiddleware, allowed_hosts=hosts or ['*'])
+    def saved(file: str) -> dict[str, Any]:
+        """What tells *file* from what it was before it was written, which is a commit in a draft."""
+        found = {'digest': saving.digest(Project(root), file)}
+        if draft:
+            drafts.saved(draft, file)
+        return found
 
     @app.exception_handler(ProjectError)
     @app.exception_handler(SpecsolveError)
@@ -100,6 +247,7 @@ def create_app(root: Path, folder: Path, hosts: list[str] | None = None) -> Fast
         found = Project(root)
         return {
             'name': found.root.name,
+            'draft': draft and draft.name,
             'levers': {name: lever.model_dump() for name, lever in found.settings.levers.items()},
             'scenarios': {name: scenario.model_dump() for name, scenario in found.scenarios.items()},
             'views': list(found.views),
@@ -125,12 +273,12 @@ def create_app(root: Path, folder: Path, hosts: list[str] | None = None) -> Fast
         ]
 
     @app.get('/api/jobs')
-    def jobs() -> list[Job]:
-        return queue.jobs[::-1]
+    def jobs() -> list[dict[str, Any]]:
+        return [_job(one) for one in reversed(queue.of(root))]
 
     @app.post('/api/jobs', status_code=202)
-    def submit(asked: Ask) -> Job:
-        return queue.submit(asked.scenario, asked.levers)
+    def submit(asked: Ask) -> dict[str, Any]:
+        return _job(queue.submit(root, folder, asked.scenario, asked.levers))
 
     @app.delete('/api/jobs/{job}', status_code=204)
     def cancel(job: int) -> None:
@@ -157,12 +305,13 @@ def create_app(root: Path, folder: Path, hosts: list[str] | None = None) -> Fast
         project = Project(root)
         with saving.SAVING:
             saving.dashboard(project, name, board)
-            return {'digest': saving.digest(project, f'dashboards/{name}.yaml')}
+            return saved(f'dashboards/{name}.yaml')
 
     @app.put('/api/scenarios/{name}', status_code=204)
     def save_scenario(name: str, scenario: Scenario) -> None:
         with saving.SAVING:
             saving.scenario(Project(root), name, scenario)
+            saved(f'scenarios/{name}.yaml')
 
     @app.post('/api/tile')
     def tile(asked: Draw) -> dict[str, Any]:
@@ -232,13 +381,16 @@ def create_app(root: Path, folder: Path, hosts: list[str] | None = None) -> Fast
         project = Project(root)
         with saving.SAVING:
             saving.model(project, typed)
-            return {'digest': saving.digest(project, 'model.yaml')}
+            return saved('model.yaml')
 
     @app.get('/api/model/{scenario}')
     def model(scenario: str) -> dict[str, Any]:
         spec = Project(root).case(scenario).spec
         return {'markdown': mathspec.to_markdown(spec), 'yaml': spec.to_yaml(canonical=True)}
 
+
+def _page(app: FastAPI) -> None:
+    """The built page at every path that is left."""
     if (PAGE / 'index.html').is_file():
         app.mount('/', StaticFiles(directory=PAGE, html=True))
     else:
@@ -247,7 +399,10 @@ def create_app(root: Path, folder: Path, hosts: list[str] | None = None) -> Fast
         def unbuilt() -> str:
             return '<p>The page is not built. Run <code>npm ci && npm run build</code> in workbench/page.'
 
-    return app
+
+def _job(job: Job) -> dict[str, Any]:
+    """*job* as the page is told of it, without the folders of this machine."""
+    return {name: value for name, value in asdict(job).items() if name not in ('root', 'runs')}
 
 
 def _compared(project: Project, folder: Path, one: str, other: str) -> dict[str, Any]:

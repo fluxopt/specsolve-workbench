@@ -30,7 +30,7 @@ import polars as pl
 
 from workbench import bindings, nature, sql, terms
 from workbench.project import Case, Project, ProjectError
-from workbench.runs import Run, every, last
+from workbench.runs import Run, every, last, latest
 
 SCHEMAS = {'primal': 'answer/primal', 'dual': 'answer/dual', 'expression': 'answer/expression', 'source': 'sources'}
 #: The schema of what is worked out from an answer, and is in none.
@@ -85,7 +85,7 @@ class Warehouse:
         self._apart: dict[str, dict[str, Path | None]] = {}
         self.slices = bindings.sliced(project)
         self.order = list(project.scenarios if cases is None else cases)
-        self.cases = _latest(self.known) if cases is None else cases
+        self.cases = latest(self.known) if cases is None else cases
         _create(self._con, 'scenarios', _scenarios(project, self.cases))
         _solves(self._con, runs, self.known, self.slices)
 
@@ -398,12 +398,6 @@ def _unpacked(con: duckdb.DuckDBPyConnection, rows: str) -> str:
 def _run(folder: Path) -> str:
     """The run a row of :func:`_parquet` is from, which is the folder below *folder* that its file is in."""
     return f"split_part({FILE}, '/', {len(folder.as_posix().split('/')) + 1})"
-
-
-def _latest(known: list[Run]) -> dict[str, Run]:
-    """Every scenario label, with the run that answered it last."""
-    every_ask = [(asked.at, label, one) for one in known for label, asked in one.asked.items()]
-    return {label: one for _, label, one in sorted(every_ask, key=lambda ask: ask[0])}
 
 
 def _scenarios(project: Project, cases: Mapping[str, Run]) -> pl.DataFrame:

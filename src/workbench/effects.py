@@ -46,6 +46,19 @@ class Move:
     share: float
 
 
+def said(move: Move) -> str:
+    """One line for a person, as ``p, tech gas: 6,766,870 -> 6,382,005 MWh, added up``."""
+    at = ''.join(f', {dim} {label}' for dim, label in move.at.items())
+    before, after = ('none' if one is None else number(one) for one in (move.before, move.after))
+    name = move.tile.show.removeprefix('primal.').removeprefix('expression.')
+    return f'{name}{at}: {before} -> {after}{move.unit and f" {move.unit}"}{move.how and f", {move.how}"}'
+
+
+def number(one: float) -> str:
+    """*one* with four digits or, from a thousand on, all of them before the point."""
+    return f'{one:,.0f}' if abs(one) >= 1_000 else f'{one:.4g}'
+
+
 def read(project: Project, runs: Path, one: str, other: str) -> dict[str, Any]:
     """What differs between the answers of two runs.
 

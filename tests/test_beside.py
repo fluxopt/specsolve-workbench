@@ -1,0 +1,264 @@
+"""The server has each draft beside the project, and an agent that works in one."""
+
+import shlex
+import sys
+import time
+from collections.abc import Callable, Iterator
+from pathlib import Path
+
+import pytest
+from conftest import git
+from fastapi.testclient import TestClient
+
+from workbench import Project, run
+from workbench.cli import main
+from workbench.serve import create_app
+
+#: An agent that writes down what it is told, does what the first word of it says, and speaks.
+AGENT = """
+import pathlib, subprocess, sys, time
+told = sys.stdin.read()
+print('I read', len(told.splitlines()), 'lines', flush=True)
+pathlib.Path('told.txt').write_text(told)
+if told.startswith('Add'):
+    pathlib.Path('scenarios/added.yaml').write_text('levers: {demand: 0.7}')
+if told.startswith('Leave'):
+    subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(60)'])
+if told.startswith('Fail'):
+    sys.exit(3)
+if told.startswith('Wait'):
+    time.sleep(60)
+print('Done: ä')
+"""
+
+
+@pytest.fixture
+def server(home, tmp_path: Path) -> Iterator[Callable[..., TestClient]]:
+    """What starts a server over the project, with an agent or without."""
+    started = []
+
+    def start(agent: str | None = AGENT) -> TestClient:
+        command = agent and [sys.executable, '-c', agent]
+        app = create_app(home.root, home.root / 'runs', ['localhost'], command)
+        started.append(TestClient(app, base_url='http://localhost'))
+        return started[-1].__enter__()
+
+    yield start
+    for client in started:
+        client.__exit__(None, None, None)
+
+
+def until(ask: Callable[[], object]) -> object:
+    """What *ask* returns, once that is something."""
+    for _ in range(200):
+        if found := ask():
+            return found
+        time.sleep(0.05)
+    raise AssertionError('nothing after 10 seconds')
+
+
+def rested(client: TestClient, name: str = 'one') -> dict:
+    """The draft, once no agent is at work in it."""
+    return until(lambda: (now := client.get(f'/api/drafts/{name}').json()) and not now['busy'] and now)
+
+
+def test_a_draft_is_served_like_the_project(server, home):
+    run(home, 'base', runs=home.root / 'runs')
+    client = server()
+    assert client.get('/api/project').json()['draft'] is None
+    made = client.post('/api/drafts', json={'name': 'one', 'about': 'a try'})
+    assert (made.status_code, made.json()['about'], made.json()['commits']) == (201, 'a try', 0)
+    draft = '/drafts/one/api'
+    assert client.get(f'{draft}/project').json()['draft'] == 'one'
+    assert client.get(f'{draft}/figures').json() == client.get('/api/figures').json(), 'the same runs answer both'
+    assert client.put(f'{draft}/scenarios/new', json={'levers': {'demand': 0.5}}).status_code == 204
+    job = client.post(f'{draft}/jobs', json={'scenario': 'new'}).json()
+    assert 'root' not in job and client.get('/api/jobs').json() == [], 'the project does not see the solves of a draft'
+    until(lambda: client.get(f'{draft}/jobs').json()[0]['state'] == 'done')
+    assert [one['scenario'] for one in client.get(f'{draft}/figures').json()['rows']] == ['base', 'new']
+    assert 'new' not in client.get('/api/project').json()['scenarios'], 'the project stays as it is'
+    (one,) = client.get('/api/drafts').json()['drafts']
+    assert (one['commits'], one['files'], one['base']) == (1, [], 'main'), 'a save is a commit'
+
+
+def test_every_save_in_a_draft_is_a_commit_that_says_what_it_is_of(server, home):
+    run(home, 'base', runs=home.root / 'runs')
+    client = server()
+    root = Path(client.post('/api/drafts', json={'name': 'one'}).json()['path'])
+    draft = '/drafts/one/api'
+    board = {'digest': None, 'title': 'Mine', 'tiles': [{'tile': {'text': 'Hello'}}]}
+    saved = client.put(f'{draft}/dashboards/mine', json=board).json()
+    client.put(f'{draft}/dashboards/mine', json=board | saved | {'title': 'Ours'})
+    model = client.get(f'{draft}/model').json()
+    client.put(f'{draft}/model', json=model | {'text': model['text'] + '\n# mine\n'})
+    assert git(root, 'log', '--format=%s', 'main..').splitlines() == [
+        'Change model.yaml',
+        'Change dashboards/mine.yaml',
+        'Add dashboards/mine.yaml',
+    ], 'the last one first'
+    assert git(home.root, 'status', '--porcelain', '.') == ''
+
+
+def test_a_save_that_git_refuses_is_a_save_all_the_same(server, home):
+    client = server()
+    root = Path(client.post('/api/drafts', json={'name': 'one'}).json()['path'])
+    hook = home.root.parent / '.git' / 'hooks' / 'pre-commit'
+    hook.write_text('#!/bin/sh\necho "the hook says no" >&2\nexit 1\n')
+    hook.chmod(0o755)
+    assert client.put('/drafts/one/api/scenarios/new', json={'levers': {'demand': 0.5}}).status_code == 204
+    assert (root / 'scenarios' / 'new.yaml').is_file()
+    assert client.get('/api/drafts/one').json()['files'] == ['scenarios/new.yaml'], 'the page says that it is open'
+    refused = client.post('/api/drafts/one/commit', json={'text': 'mine'})
+    assert (refused.status_code, refused.json()) == (422, {'problems': ['git says: the hook says no']})
+    hook.unlink()
+    assert client.post('/api/drafts/one/commit', json={'text': 'mine'}).json()['files'] == []
+
+
+def test_a_draft_ends_in_a_pull_request_or_nowhere(server, home, gh: Path):
+    client = server()
+    for name, demand in (('one', 0.5), ('two', 0.6)):
+        client.post('/api/drafts', json={'name': name})
+        client.put(f'/drafts/{name}/api/scenarios/new', json={'levers': {'demand': demand}})
+    found = client.post('/api/drafts/one/propose', json={'title': 'New', 'text': 'It is.'}).json()
+    assert found['pull'] == client.get('/api/drafts/one').json()['pull'] == 'https://github.com/o/r/pull/7'
+    kept = client.delete('/api/drafts/two')
+    assert kept.status_code == 422 and 'nowhere else' in kept.json()['problems'][0]
+    assert client.delete('/api/drafts/two?lost=true').status_code == client.delete('/api/drafts/one').status_code == 204
+    assert client.get('/api/drafts').json()['drafts'] == []
+
+
+def test_a_draft_that_is_dropped_takes_its_solves_along(server, home):
+    client = server()
+    client.post('/api/drafts', json={'name': 'one'})
+    for scenario in ('base', 'peak'):
+        client.post('/drafts/one/api/jobs', json={'scenario': scenario})
+    client.delete('/api/drafts/one')
+    job = client.post('/api/jobs', json={'scenario': 'base'}).json()['id']
+    until(lambda: next(one for one in client.get('/api/jobs').json() if one['id'] == job)['state'] == 'done')
+    assert client.get('/api/drafts').json()['drafts'] == []
+
+
+def test_a_draft_there_is_none_of(server):
+    client = server()
+    assert client.get('/drafts/nope/api/project').json() == {
+        'problems': ["There is no draft 'nope'. The drafts are: none"]
+    }
+    page = client.get('/drafts/nope/')
+    assert page.status_code == 404 and '<a href="../../">To the project</a>' in page.text
+    assert '<script>' not in client.get('/drafts/<script>/').text
+
+
+def test_the_page_of_a_draft_is_the_one_of_the_project(server):
+    client = server()
+    client.post('/api/drafts', json={'name': 'one'})
+    assert client.get('/drafts/one/').text == client.get('/').text
+    assert client.get('/drafts/one', follow_redirects=False).headers['location'] == 'one/', 'so its files are found'
+    assert str(client.get('/drafts/one').url) == 'http://localhost/drafts/one/'
+
+
+@pytest.mark.parametrize('site', ['cross-site', 'same-site'])
+def test_a_page_of_another_site_changes_nothing(server, site: str):
+    client = server()
+    for method, path in (('POST', '/api/drafts'), ('PUT', '/api/scenarios/x'), ('DELETE', '/api/jobs/1')):
+        sent = client.request(method, path, json={'name': 'one'}, headers={'sec-fetch-site': site})
+        assert sent.status_code == 403
+    assert client.get('/api/drafts', headers={'sec-fetch-site': site}).json()['drafts'] == [], 'to read is no change'
+    for ours in ({'sec-fetch-site': 'same-origin'}, {}):
+        name = f'a{len(ours)}'
+        assert client.post('/api/drafts', json={'name': name}, headers=ours).status_code == 201
+
+
+def test_an_agent_works_in_a_draft_and_what_it_does_is_a_commit(server, home):
+    client = server()
+    made = client.post('/api/drafts', json={'name': 'one', 'task': 'Add a scenario\nwith less demand'}).json()
+    assert made['busy'] and made['tasks'][0]['state'] == 'running'
+    now = rested(client)
+    (task,) = now['tasks']
+    assert (task['asked'], task['state']) == ('Add a scenario\nwith less demand', 'done')
+    assert task['said'].splitlines()[-1] == 'Done: ä' and task['ended']
+    root = Path(made['path'])
+    told = (root / 'told.txt').read_text()
+    assert told.startswith('Add a scenario\nwith less demand\n') and 'workbench guide' in told
+    message = git(root, 'log', '-1', '--format=%B')
+    assert message.startswith('Add a scenario\n\nwith less demand\n\nThe agent said:\n\nI read')
+    assert (now['commits'], now['files']) == (1, [])
+    client.post('/api/drafts/one/agent', json={'text': 'And another'})
+    rested(client)
+    assert (
+        'the task was:\n\nAdd a scenario\nwith less demand\n\nand the answer:\n\nI read'
+        in (root / 'told.txt').read_text()
+    )
+    assert [one['asked'] for one in client.get('/api/drafts/one').json()['tasks']][-1] == 'And another'
+
+
+def test_an_agent_is_stopped_and_what_it_has_done_is_kept(server):
+    client = server()
+    root = Path(client.post('/api/drafts', json={'name': 'one', 'task': 'Wait'}).json()['path'])
+    until(lambda: (root / 'told.txt').is_file() and client.get('/api/drafts/one').json()['tasks'][0]['said'])
+    for path in ('agent', 'propose'):
+        refused = client.post(f'/api/drafts/one/{path}', json={'text': 'more', 'title': 'x'})
+        assert refused.status_code == 422 and "at work in 'one'" in refused.json()['problems'][0]
+    client.delete('/api/drafts/one/agent')
+    now = client.get('/api/drafts/one').json()
+    assert (now['busy'], now['tasks'][0]['state'], now['commits']) == (False, 'stopped', 1)
+
+
+def test_an_agent_that_does_not_end_when_told_is_ended(server, monkeypatch: pytest.MonkeyPatch):
+    monkeypatch.setattr('workbench.agents.PATIENCE', 0.2)
+    client = server(
+        'import signal, time\nsignal.signal(signal.SIGTERM, signal.SIG_IGN)\nprint("deaf", flush=True)\ntime.sleep(60)'
+    )
+    client.post('/api/drafts', json={'name': 'one', 'task': 'x'})
+    until(lambda: client.get('/api/drafts/one').json()['tasks'][0]['said'])
+    client.delete('/api/drafts/one/agent')
+    assert client.get('/api/drafts/one').json()['tasks'][0]['state'] == 'stopped'
+
+
+@pytest.mark.parametrize(('task', 'state'), [('Fail', 'failed'), ('Leave something running', 'done')])
+def test_an_agent_ends_with_all_it_has_started(server, task: str, state: str):
+    """A process that it left running held its output open, so it never seemed to end."""
+    client = server()
+    client.post('/api/drafts', json={'name': 'one', 'task': task})
+    assert rested(client)['tasks'][0]['state'] == state
+
+
+def test_a_draft_is_dropped_while_an_agent_works_in_it(server):
+    client = server()
+    client.post('/api/drafts', json={'name': 'one', 'task': 'Wait'})
+    assert client.delete('/api/drafts/one?lost=true').status_code == 204
+    assert client.get('/api/drafts').json()['drafts'] == []
+    client.post('/api/drafts', json={'name': 'one'})
+    assert client.get('/api/drafts/one').json()['tasks'] == [], 'it is another draft'
+
+
+@pytest.mark.parametrize(
+    ('agent', 'task', 'message'),
+    [
+        pytest.param(None, 'Add', 'This server has no agent', id='no agent'),
+        pytest.param(AGENT, ' ', 'Say what', id='no task'),
+    ],
+)
+def test_an_agent_that_is_not_asked(server, agent: str | None, task: str, message: str):
+    client = server(agent)
+    assert client.get('/api/drafts').json()['agent'] is bool(agent)
+    client.post('/api/drafts', json={'name': 'one'})
+    refused = client.post('/api/drafts/one/agent', json={'text': task})
+    assert refused.status_code == 422 and message in refused.json()['problems'][0]
+
+
+def test_an_agent_is_for_this_machine_alone(home):
+    command = shlex.join(['serve', '--project', str(home.root), '--host', '0.0.0.0', '--agent', 'true']).split()
+    with pytest.raises(SystemExit, match='--agent goes with --host localhost alone'):
+        main(command)
+
+
+def test_the_guide_names_every_command_and_every_folder(capsys: pytest.CaptureFixture[str], home):
+    from workbench.cli import _parser
+    from workbench.memory import DRAWING
+
+    main(['guide', '--project', str(home.root)])
+    guide = capsys.readouterr().out
+    (commands,) = (one.choices for one in _parser()._actions if one.choices)
+    assert {name for name in commands if f'workbench {name}' not in guide} == {'serve', 'guide'}, 'neither is for it'
+    assert [name for name in DRAWING if f'`{name}' not in guide] == []
+    assert Project(home.root).settings and '``duration`` makes the line' in guide, 'what a tile is, from its class'
