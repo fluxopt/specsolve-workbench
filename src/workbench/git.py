@@ -11,6 +11,9 @@ from typing import Any
 
 from workbench.project import ProjectError
 
+#: How long GitHub may take to answer, in seconds. Somebody waits for it, and others may wait for them.
+PATIENCE = 20
+
 
 def asked(root: Path, *command: str) -> str | None:
     """What git prints in *root*, or ``None`` where it refuses, such as outside a repository."""
@@ -40,11 +43,21 @@ def github(root: Path, *command: str) -> Any:
     """What GitHub answers, asked with the ``gh`` of whoever runs this, who is signed in there.
 
     Raises:
-        ProjectError: There is no ``gh`` here, or what it says where it fails.
+        ProjectError: There is no ``gh`` here, what it says where it fails, or that nothing came for too long.
     """
     if shutil.which('gh') is None:
         raise ProjectError("GitHub's gh is not installed here")
-    done = subprocess.run(['gh', 'api', *command], cwd=root, capture_output=True, text=True, stdin=subprocess.DEVNULL)
+    try:
+        done = subprocess.run(
+            ['gh', 'api', *command],
+            cwd=root,
+            capture_output=True,
+            text=True,
+            stdin=subprocess.DEVNULL,
+            timeout=PATIENCE,
+        )
+    except subprocess.TimeoutExpired:
+        raise ProjectError(f'GitHub has not answered for {PATIENCE} seconds') from None
     if done.returncode:
         raise ProjectError(f'gh says: {done.stderr.strip() or done.stdout.strip()}')
     return json.loads(done.stdout)

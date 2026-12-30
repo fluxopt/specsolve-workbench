@@ -11,6 +11,7 @@ import base64
 import contextlib
 import secrets
 import threading
+import time
 from functools import lru_cache
 from pathlib import Path
 
@@ -37,9 +38,11 @@ def who(header: str | None, secret: str) -> str | None:
 
 
 @lru_cache
-def _number(person: str) -> int | None:
-    """The number that GitHub knows *person* by. An answer is remembered, and that there was none is not."""
-    return git.github(Path.cwd(), f'users/{person}').get('id')
+def _number(person: str, hour: int) -> int | None:
+    """The number that GitHub knows *person* by, asked once in an *hour*, so that a GitHub that is away holds up one save and not each."""
+    with contextlib.suppress(ProjectError):
+        return git.github(Path.cwd(), f'users/{person}').get('id')
+    return None
 
 
 def author(person: str) -> tuple[str, ...]:
@@ -48,9 +51,7 @@ def author(person: str) -> tuple[str, ...]:
     Its address is the one that GitHub gives everybody for commits, so that
     GitHub shows whose it is and the commit gives away no other address.
     """
-    number = None
-    with contextlib.suppress(ProjectError):
-        number = _number(person)
+    number = _number(person, int(time.time() // 3600))
     address = f'{f"{number}+" if number else ""}{person}@users.noreply.github.com'
     return ('-c', f'author.name={person}', '-c', f'author.email={address}')
 

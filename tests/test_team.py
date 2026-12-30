@@ -93,16 +93,26 @@ def test_who_did_what_is_kept(shared, home, gh: Path):
         'Add scenarios/ours.yaml, ben <ben@users.noreply.github.com>, somebody',
         'Add scenarios/mine.yaml, ada <7+ada@users.noreply.github.com>, somebody',
     ], 'each with the address that GitHub knows them by, if it does'
-    assert shared('cy').put('/drafts/one/api/scenarios/late', json={}).status_code == 204
-    assert git(root, 'log', '-1', '--format=%an <%ae>') == 'cy <cy@users.noreply.github.com>', (
-        'a save does not wait for a GitHub that is away'
-    )
     assert ben.get('/api/drafts').json()['drafts'] == [{'name': 'one', 'about': 'a try', 'by': 'ada', 'busy': False}]
     assert ben.post('/drafts/one/api/jobs', json={'scenario': 'mine'}).json()['by'] == 'ben'
     ben.post('/api/drafts/one/propose', json={'title': 'New', 'text': 'It is.'})
     assert 'It is.\n\nProposed by @ben in the workbench.\n\n## What it does' in gh.read_text(), (
         'the server opened it, and GitHub would not say who asked'
     )
+
+
+@pytest.mark.parametrize('person', [pytest.param('cy', id='refuses'), pytest.param('dan', id='does not answer')])
+def test_a_github_that_is_away_holds_up_one_save_and_not_each(shared, gh: Path, monkeypatch, person: str):
+    monkeypatch.setattr('workbench.git.PATIENCE', 0.5)
+    client = shared(person)
+    root = Path(client.post('/api/drafts', json={'name': 'one'}).json()['path'])
+    for name in ('first', 'second'):
+        assert client.put(f'/drafts/one/api/scenarios/{name}', json={}).status_code == 204
+    assert (
+        git(root, 'log', '--format=%an <%ae>', 'main..').splitlines()
+        == [f'{person} <{person}@users.noreply.github.com>'] * 2
+    ), 'one for each save'
+    assert gh.read_text().count(f'users/{person}') == 1
 
 
 def test_only_a_draft_changes_the_project(shared, home):
