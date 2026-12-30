@@ -13,7 +13,6 @@ from __future__ import annotations
 
 import codecs
 import os
-import signal
 import subprocess
 import sys
 import threading
@@ -25,6 +24,7 @@ from pathlib import Path
 
 from workbench import drafts
 from workbench.drafts import Draft
+from workbench.processes import Group
 from workbench.project import ProjectError
 
 #: How much of what an agent prints is kept, from the end.
@@ -71,7 +71,7 @@ class Agents:
     def __init__(self, command: Sequence[str] | None = None) -> None:
         self.command = command
         self._tasks: dict[Path, list[Task]] = {}
-        self._processes: dict[Path, subprocess.Popen[bytes]] = {}
+        self._groups: dict[Path, Group] = {}
         self._threads: dict[Path, threading.Thread] = {}
         self._changing = threading.Lock()
 
@@ -81,7 +81,7 @@ class Agents:
 
     def busy(self, draft: Draft) -> bool:
         """Whether an agent is at work in *draft*."""
-        return draft.root in self._processes
+        return draft.root in self._groups
 
     def ask(self, draft: Draft, asked: str) -> Task:
         """Start an agent on a task in *draft*, and return at once.
@@ -99,16 +99,16 @@ class Agents:
             brief = self._brief(draft, asked)
             here = os.pathsep.join([str(Path(sys.executable).parent), os.environ.get('PATH', '')])
             try:
-                process = subprocess.Popen(
-                    self.command, cwd=draft.root, env=os.environ | {'PATH': here}, start_new_session=True,
+                group = Group(
+                    self.command, cwd=draft.root, env=os.environ | {'PATH': here},
                     stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                 )  # fmt: skip
             except OSError as error:
-                raise ProjectError(f'The agent does not start: {error}') from error
+                raise ProjectError(f"The agent '{self.command[0]}' does not start: {error.strerror}") from error
             task = Task(asked.strip())
             self._tasks.setdefault(draft.root, []).append(task)
-            self._processes[draft.root] = process
-            following = threading.Thread(target=self._follow, args=(draft, task, process, brief), daemon=True)
+            self._groups[draft.root] = group
+            following = threading.Thread(target=self._follow, args=(draft, task, group, brief), daemon=True)
             self._threads[draft.root] = following
             following.start()
         return task
@@ -116,15 +116,15 @@ class Agents:
     def stop(self, root: Path) -> None:
         """Stop the agent in the draft at *root* with all it has started, and commit what it has done so far."""
         with self._changing:
-            process = self._processes.get(root)
-            if process is None:
+            group = self._groups.get(root)
+            if group is None:
                 return
             self._tasks[root][-1].state = 'stopped'
-        _end(process, signal.SIGTERM)
+        group.ask()
         try:
-            process.wait(PATIENCE)
+            group.process.wait(PATIENCE)
         except subprocess.TimeoutExpired:
-            _end(process, signal.SIGKILL)
+            group.end()
         self._threads[root].join()
 
     def forget(self, root: Path) -> None:
@@ -134,7 +134,7 @@ class Agents:
 
     def close(self) -> None:
         """Stop every agent."""
-        for root in list(self._processes):
+        for root in list(self._groups):
             self.stop(root)
 
     def _brief(self, draft: Draft, asked: str) -> str:
@@ -145,7 +145,8 @@ class Agents:
             return brief
         return f'{brief}\nBefore this, the task was:\n\n{before[-1].asked}\n\nand the answer:\n\n{before[-1].said[-LAST:]}\n'
 
-    def _follow(self, draft: Draft, task: Task, process: subprocess.Popen[bytes], brief: str) -> None:
+    def _follow(self, draft: Draft, task: Task, group: Group, brief: str) -> None:
+        process = group.process
         listening = threading.Thread(target=_listen, args=(task, process), daemon=True)
         listening.start()
         with suppress(BrokenPipeError):
@@ -153,7 +154,7 @@ class Agents:
             process.stdin.close()
         ended = process.wait()
         # Whatever it has left running would hold the pipe open, and work on unseen.
-        _end(process, signal.SIGKILL)
+        group.end()
         listening.join()
         try:
             drafts.commit(draft, _message(task))
@@ -163,19 +164,13 @@ class Agents:
             if task.state == 'running':
                 task.state = 'failed' if ended else 'done'
             task.ended = _now()
-            del self._processes[draft.root]
+            del self._groups[draft.root]
 
 
 def _listen(task: Task, process: subprocess.Popen[bytes]) -> None:
     decoder = codecs.getincrementaldecoder('utf-8')('replace')
     while chunk := os.read(process.stdout.fileno(), 65_536):
         task.said = (task.said + decoder.decode(chunk))[-SAID:]
-
-
-def _end(process: subprocess.Popen[bytes], how: signal.Signals) -> None:
-    """Send *how* to the agent and all it has started, which are a group of processes of their own."""
-    with suppress(ProcessLookupError):
-        os.killpg(process.pid, how)
 
 
 def _message(task: Task) -> str:

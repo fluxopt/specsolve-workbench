@@ -15,6 +15,8 @@ Everything here is a text file or a table, so the folder is what a team versions
 
 from __future__ import annotations
 
+import sys
+import time
 from collections.abc import Callable, Collection, Iterator, Mapping
 from contextlib import contextmanager
 from dataclasses import dataclass
@@ -76,9 +78,24 @@ def whole(file: Path) -> Iterator[Path]:
     part = file.with_name(f'.{file.name}.{uuid4().hex}')
     try:
         yield part
-        part.replace(file)
+        _put(part, file)
     finally:
         part.unlink(missing_ok=True)
+
+
+def _put(part: Path, file: Path) -> None:
+    """Put *part* in the place of *file*.
+
+    Windows refuses that for as long as anything else has the file open, such as
+    another thread that reads it, so there it is tried again for up to a second.
+    """
+    for _ in range(50 if sys.platform == 'win32' else 0):
+        try:
+            part.replace(file)
+            return
+        except PermissionError:
+            time.sleep(0.02)
+    part.replace(file)
 
 
 def parsed(named: str, read: Callable[[], Spec]) -> Spec:
@@ -546,7 +563,7 @@ class Project:
     @cached_property
     def views(self) -> dict[str, str]:
         """The queries under ``views/``, by name."""
-        return {file.stem: file.read_text() for file in sorted((self.root / 'views').glob('*.sql'))}
+        return {file.stem: file.read_text(encoding='utf-8') for file in sorted((self.root / 'views').glob('*.sql'))}
 
     @cached_property
     def dashboards(self) -> dict[str, Dashboard]:
@@ -599,9 +616,9 @@ class Project:
         return parsed(named, lambda: mathspec.override(self.root / 'model.yaml', files))
 
     def _read[F: _File](self, file: Path, model: type[F]) -> F:
-        where = file.relative_to(self.root)
+        where = file.relative_to(self.root).as_posix()
         try:
-            return model.model_validate(yaml.safe_load(file.read_text()) or {})
+            return model.model_validate(yaml.safe_load(file.read_text(encoding='utf-8')) or {})
         except yaml.YAMLError as error:
             raise ProjectError(f'{where} is not YAML: {error}') from error
         except ValidationError as error:

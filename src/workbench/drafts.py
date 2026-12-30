@@ -309,7 +309,9 @@ def _gh(root: Path, *command: str) -> Any:
     """What GitHub answers, asked with the ``gh`` of whoever runs this, who is signed in there."""
     if shutil.which('gh') is None:
         raise ProjectError("The pull request was not opened, because GitHub's gh is not installed here")
-    done = subprocess.run(['gh', 'api', *command], cwd=root, capture_output=True, text=True, stdin=subprocess.DEVNULL)
+    done = subprocess.run(
+        ['gh', 'api', *command], cwd=root, capture_output=True, encoding='utf-8', stdin=subprocess.DEVNULL
+    )
     if done.returncode:
         raise ProjectError(f'The pull request was not opened. gh says: {done.stderr.strip() or done.stdout.strip()}')
     return json.loads(done.stdout)

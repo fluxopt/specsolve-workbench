@@ -395,7 +395,10 @@ def _project(app: FastAPI, name: str, root: Path, folder: Path, queue: Queue, dr
     def model_file() -> dict[str, str | None]:
         """``model.yaml`` as it stands. The digest is taken first, so a change in between is not saved over."""
         file = Project(root).root / 'model.yaml'
-        return {'digest': saving.digest(Project(root), file.name), 'text': file.read_text() if file.is_file() else ''}
+        return {
+            'digest': saving.digest(Project(root), file.name),
+            'text': file.read_text(encoding='utf-8') if file.is_file() else '',
+        }
 
     @app.put('/api/model')
     def save_model(typed: saving.Text) -> dict[str, Any]:

@@ -182,7 +182,7 @@ def _serve(project: Project, folder: Path, args: argparse.Namespace) -> None:
 
 def _guide(project: Project, _: Path, args: argparse.Namespace) -> str:
     """The guide, with what a tile is as the class that reads one says it."""
-    text = f'{Path(__file__).with_name("guide.md").read_text()}{inspect.getdoc(Tile)}'
+    text = f'{Path(__file__).with_name("guide.md").read_text(encoding="utf-8")}{inspect.getdoc(Tile)}'
     if not args.json:
         print(text)
     return text

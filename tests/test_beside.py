@@ -10,7 +10,7 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 import pytest
-from conftest import git
+from conftest import git, unix
 from fastapi.testclient import TestClient
 
 from workbench import Project, run
@@ -36,8 +36,9 @@ print('Done: ä')
 
 
 @pytest.fixture
-def server(home, tmp_path: Path) -> Iterator[Callable[..., TestClient]]:
+def server(home, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[Callable[..., TestClient]]:
     """What starts a server over the project, with an agent or without."""
+    monkeypatch.setenv('PYTHONUTF8', '1')  # an agent speaks UTF-8, and Python on Windows does not by itself
     started = []
 
     def start(agent: str | None = AGENT) -> TestClient:
@@ -295,6 +296,7 @@ def test_an_agent_that_does_not_read_a_long_task_is_done_with_it(server, task: s
     assert (now['tasks'][0]['state'], now['files'], len(now['commits'])) == ('done', [], 1)
 
 
+@unix
 def test_an_agent_ends_with_the_server(server):
     client = server('import os, time; print(os.getpid(), flush=True); time.sleep(60)')
     client.post('/api/drafts', json={'name': 'one', 'task': 'x'})
@@ -341,7 +343,7 @@ def test_what_an_agent_says_is_kept_from_the_end(server, monkeypatch: pytest.Mon
     monkeypatch.setattr('workbench.agents.SAID', 10)
     client = server('print("x" * 200_000 + "the last")')
     client.post('/api/drafts', json={'name': 'one', 'task': 'x'})
-    assert rested(client)['tasks'][0]['said'] == 'xthe last\n'
+    assert rested(client)['tasks'][0]['said'] == f'xthe last{os.linesep}'[-10:]
 
 
 def test_an_agent_that_does_not_start_says_so(home):
@@ -359,7 +361,8 @@ def test_an_agent_finds_the_command_that_the_guide_is_about(server, monkeypatch:
     monkeypatch.setenv('PATH', os.pathsep.join(paths))
     client = server('import shutil; print(shutil.which("workbench"))')
     client.post('/api/drafts', json={'name': 'one', 'task': 'x'})
-    assert rested(client)['tasks'][0]['said'].strip() == str(Path(sys.executable).parent / 'workbench')
+    said = Path(rested(client)['tasks'][0]['said'].strip())
+    assert said.with_suffix('') == Path(sys.executable).parent / 'workbench'
 
 
 def test_an_agent_is_for_this_machine_alone(home, monkeypatch: pytest.MonkeyPatch):

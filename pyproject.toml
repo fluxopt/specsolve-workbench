@@ -19,6 +19,8 @@ dependencies = [
     "pyyaml>=6.0",
     "ruamel-yaml>=0.18",
     "specsolve>=0.13.1.dev0,<0.15",
+    # Windows has no time zones that Python reads, and the time of a run is in UTC.
+    "tzdata; sys_platform == 'win32'",
     "uvicorn>=0.30",
 ]
 

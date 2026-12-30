@@ -79,7 +79,7 @@ def dashboard(project: Project, name: str, board: Board) -> None:
         )  # fmt: skip
     yaml = _yaml()
     if file.is_file():
-        written = yaml.load(file.read_text())
+        written = yaml.load(file.read_text(encoding='utf-8'))
         before = written['tiles']
         _set(written, 'title', board.title)
         _set(written, 'description', board.description, after='title')
@@ -171,7 +171,7 @@ def _write(file: Path, yaml: YAML, written: CommentedMap, model: type[BaseModel]
 def _put(file: Path, text: str) -> None:
     file.parent.mkdir(exist_ok=True)
     with whole(file) as part:
-        part.write_text(text)
+        part.write_text(text, encoding='utf-8', newline='\n')
 
 
 def _set(node: CommentedMap, key: str, value: Any, after: str | None = None) -> None:

@@ -1,6 +1,7 @@
 import os
 import shutil
 import subprocess
+import sys
 from collections.abc import Callable
 from pathlib import Path
 
@@ -53,7 +54,7 @@ def write(root: Path, files: dict[str, str | None]) -> Project:
         if text is None:
             file.unlink(missing_ok=True)
         else:
-            file.write_text(text)
+            file.write_text(text, encoding='utf-8')
     return Project(root)
 
 
@@ -117,9 +118,15 @@ def gh(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     (tmp_path / 'bin' / 'gh').chmod(0o755)
     monkeypatch.setenv('PATH', f'{tmp_path / "bin"}{os.pathsep}{os.environ["PATH"]}')
     monkeypatch.setenv('GH_LOG', str(tmp_path / 'gh.log'))
+#: What a test is marked with that asks something of the system which Windows has another way for, or none.
+unix = pytest.mark.skipif(sys.platform == 'win32', reason='Windows has no such thing')
+
+
     return tmp_path / 'gh.log'
 
 
+    if sys.platform == 'win32':
+        pytest.skip('the stand-in for gh is a script of a Unix shell')
 @pytest.fixture(scope='session')
 def solved(tmp_path_factory: pytest.TempPathFactory) -> tuple[Project, Path]:
     """The pathway project as committed, with every scenario solved once for the whole session."""

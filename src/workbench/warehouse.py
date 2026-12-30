@@ -132,7 +132,7 @@ class Warehouse:
         balances = {
             f'{TERMS}.{name}': None
             for run in self.cases.values()
-            for spec in [nature.loaded((self.runs / run.run / 'spec.yaml').read_text())]
+            for spec in [nature.loaded((self.runs / run.run / 'spec.yaml').read_text(encoding='utf-8'))]
             for name in spec.constraints.keys() - terms.refused(spec, self.project.settings.sweep).keys()
         }
         there = ', '.join(['scenarios', 'solves', *self.project.views, *entries, *sorted(balances)])
@@ -175,7 +175,7 @@ class Warehouse:
 
     def nature(self, run: str) -> nature.Nature:
         """What the spec that *run* was solved with says of its entries."""
-        return nature.written((self.runs / run / 'spec.yaml').read_text())
+        return nature.written((self.runs / run / 'spec.yaml').read_text(encoding='utf-8'))
 
     def parts(self, name: str) -> list[terms.Part]:
         """The terms of the constraint *name* in the runs of ``scenarios``, each once, in the order a chart has them.
@@ -208,7 +208,7 @@ class Warehouse:
 
     def _unsolved(self, name: str) -> str:
         """The columns that the terms of *name* have, as SQL, before any is worked out."""
-        spec = nature.loaded((self.runs / self._balanced(name)[0] / 'spec.yaml').read_text())
+        spec = nature.loaded((self.runs / self._balanced(name)[0] / 'spec.yaml').read_text(encoding='utf-8'))
         tables = {dim: f'source.{sql.name(dim)}' for dim in bindings.labels(spec, spec.program.constraints[name].dims)}
         if self.slices:
             tables = {self.slices: 'solves'} | tables
@@ -221,7 +221,7 @@ class Warehouse:
         for run in dict.fromkeys(one.run for one in self.cases.values()):
             if among is not None and run not in among:
                 continue
-            spec = nature.loaded((self.runs / run / 'spec.yaml').read_text())
+            spec = nature.loaded((self.runs / run / 'spec.yaml').read_text(encoding='utf-8'))
             if name not in spec.constraints:
                 continue
             try:

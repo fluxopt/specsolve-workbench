@@ -170,7 +170,7 @@ def _entries(project: Project, spec: Spec) -> Iterator[Entry]:
     files, built = bindings.files(project), spec.program
     for name, one in spec.parameters.items():
         file = files.get(name)
-        text = file.read_text() if file else None
+        text = file.read_text(encoding='utf-8') if file else None
         yield Entry(
             f'source.{name}',
             [*bindings.labels(spec, one.dims)],

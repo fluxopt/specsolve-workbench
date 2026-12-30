@@ -40,6 +40,8 @@ from workbench.project import Case, Project, ProjectError, Settings, Solver, Val
 
 #: Where the drafts of a project are, below its folder of runs.
 DRAFTS = '.drafts'
+#: The environment variable by which whoever starts a solve names it.
+SOLVE = 'WORKBENCH_SOLVE'
 #: The run that answers a scenario, by the files that ask it.
 _NAMES = Memory(500)
 
@@ -104,7 +106,7 @@ def run(project: Project, scenario: str, changes: Mapping[str, Value] | None = N
     if known is None:
         status, conflict = _solve(asking, project.settings, runs)
         files = bindings.files(project)
-        texts = {source: files[source].read_text() for source in asking.sources}
+        texts = {source: files[source].read_text(encoding='utf-8') for source in asking.sources}
         known = Run(asking.name, status, conflict, asking.digests, texts)
     asked = Asked(dict(asking.case.levers), datetime.now(UTC).isoformat(timespec='milliseconds'), commit(project.root))
     return note(runs, known, asking.case.label, asked), solved
@@ -129,7 +131,7 @@ def note(runs: Path, one: Run, label: str, asked: Asked) -> Run:
     """*one* with *asked* among those who asked it, which its file says from then on."""
     one = replace(one, asked=one.asked | {label: asked})
     with whole(runs / f'{one.run}.json') as file:
-        file.write_text(json.dumps(asdict(one), indent=1))
+        file.write_text(json.dumps(asdict(one), indent=1), encoding='utf-8')
     return one
 
 
@@ -240,7 +242,7 @@ def every(runs: Path) -> list[Run]:
 
 
 def _read(record: Path) -> Run:
-    written = json.loads(record.read_text())
+    written = json.loads(record.read_text(encoding='utf-8'))
     return Run(**written | {'asked': {label: Asked(**asked) for label, asked in written['asked'].items()}})
 
 
@@ -335,13 +337,13 @@ def _solve(asking: Question, settings: Settings, runs: Path) -> tuple[str, str |
     Solved in a folder beside it and renamed once whole, so a run that was
     interrupted leaves nothing a reader could take for an answer. One already
     there has no ``<name>.json`` beside it, so it is the rest of a run that
-    stopped in between, and is replaced. The folder beside it names this
-    process, so that whoever kills the process can tell what to clear.
+    stopped in between, and is replaced. The folder beside it has the name that
+    ``SOLVE`` gives this solve, so that whoever kills it can tell what to clear.
     """
     runs.mkdir(parents=True, exist_ok=True)
     spec, sources, sweep, solver = asking.case.spec, asking.sources, settings.sweep, settings.solver
     how = {'solver_name': solver.name, 'solver_options': solver.options or None}
-    with tempfile.TemporaryDirectory(dir=runs, prefix=scratch_prefix(os.getpid())) as scratch:
+    with tempfile.TemporaryDirectory(dir=runs, prefix=scratch_prefix(os.environ.get(SOLVE, ''))) as scratch:
         archive = Path(scratch) / asking.name
         try:
             if sweep:
@@ -359,9 +361,9 @@ def _solve(asking: Question, settings: Settings, runs: Path) -> tuple[str, str |
     return status, conflict
 
 
-def scratch_prefix(pid: int) -> str:
-    """How the folder that process *pid* solves in starts."""
-    return f'.solving-{pid}-'
+def scratch_prefix(name: str) -> str:
+    """How the folder that the solve *name* writes in starts."""
+    return f'.solving-{name}-'
 
 
 def _ended(archive: Path) -> str:
