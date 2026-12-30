@@ -337,7 +337,7 @@ const anew = async () => {
   await client.invalidateQueries(others)
 }
 
-/** The draft that this page is over, followed while an agent works in it. What it writes meanwhile is read again. */
+/** The draft that this page is over, followed while an agent works in it. What it writes meanwhile is read again, and so is all that was read while the draft could not be heard of. */
 export const useDraftHere = () =>
   useQuery({
     queryKey: ['draft'],
@@ -345,7 +345,7 @@ export const useDraftHere = () =>
       const before = client.getQueryData<Beside>(['draft'])
       const now = await call<Beside>(`drafts/${DRAFT}`, undefined, HOME)
       const work = ({ busy, files, commits }: Beside) => JSON.stringify([busy, files, commits.length])
-      if (before && work(before) !== work(now)) void anew()
+      if (!before || work(before) !== work(now)) void anew()
       return now
     },
     enabled: DRAFT !== null,
