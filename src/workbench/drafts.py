@@ -10,25 +10,26 @@ anew is solved.
 
 git keeps all there is to know of a draft. The branch it was started from is
 its upstream, what it is for is its description, and its commits are its
-history.
+history. On a server that several people share it also keeps who started it,
+and each commit is by who made it.
 """
 
 from __future__ import annotations
 
 import contextlib
-import json
 import re
 import shutil
-import subprocess
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
-from workbench import changes, effects, git, runs
+import mathspec
+
+from workbench import changes, effects, git, runs, team
 from workbench.changes import DRAFT
 from workbench.check import check
 from workbench.memory import DRAWING
-from workbench.project import Project, ProjectError
+from workbench.project import Project, ProjectError, parsed
 
 #: Who a commit is by, where git does not know who works here.
 SOMEBODY = ('-c', 'user.name=workbench', '-c', 'user.email=workbench@localhost')
@@ -84,7 +85,9 @@ def find(project: Project, folder: Path, name: str | None) -> Draft:
     return known[name]
 
 
-def start(project: Project, folder: Path, name: str, about: str = '', *, along: bool = False) -> Draft:
+def start(
+    project: Project, folder: Path, name: str, about: str = '', *, along: bool = False, by: str | None = None
+) -> Draft:
     """Start a draft from the last commit of the branch that the project is on.
 
     Files that git ignores, such as large tables under ``data/``, are copied,
@@ -98,6 +101,7 @@ def start(project: Project, folder: Path, name: str, about: str = '', *, along: 
         along: Whether it starts with what has changed in the project folder
             since the last commit, as a commit of its own. The project keeps
             its changes.
+        by: Who starts it, where that is somebody else than git knows here.
 
     Raises:
         ProjectError: A name that is taken or no name, a project that is in no
@@ -117,8 +121,9 @@ def start(project: Project, folder: Path, name: str, about: str = '', *, along: 
     place = folder.resolve() / runs.DRAFTS / name
     draft = Draft(name, place / below)
     git.told(root, 'worktree', 'add', '--track', '-b', draft.branch, str(place), base)
-    if about:
-        git.told(draft.root, 'config', f'branch.{draft.branch}.description', about)
+    for key, value in {'description': about, 'by': by}.items():
+        if value:
+            _keep(draft, key, value)
     _bring(
         root,
         draft.root,
@@ -126,7 +131,7 @@ def start(project: Project, folder: Path, name: str, about: str = '', *, along: 
     )
     if along:
         _bring(root, draft.root, changes.paths(root, 'HEAD'))
-        commit(draft, 'What had changed in the project')
+        commit(draft, 'What had changed in the project', by=by)
     for one in {one.run: one for one in runs.latest(runs.every(folder)).values()}.values():
         runs.link(folder / one.run, draft.runs / one.run)
         shutil.copy2(folder / f'{one.run}.json', draft.runs)
@@ -147,12 +152,14 @@ def state(draft: Draft) -> dict[str, Any]:
     """How a draft stands.
 
     Returns:
-        ``name``, ``path``, ``branch`` and ``about``; ``base``, the branch it
-        is a change of; ``commits``, those it has, the last one first, each
-        with who wrote it, when, and its message; ``files``, what has changed
-        since the last of them; ``unsent``, how many are on no remote;
-        ``pull``, the address of its pull request; and ``link``, where one can
-        be opened by hand.
+        ``name``, ``path``, ``branch`` and ``about``; ``by``, who started it,
+        if that is known; ``base``, the branch it is a change of; ``behind``,
+        how many commits that has got since; ``landed``, whether it has all
+        that the draft changes; ``commits``, those of the draft, the last one
+        first, each with who wrote it, when, and its message; ``files``, what
+        has changed since the last of them; ``unsent``, how many are on no
+        remote; ``pull``, the address of its pull request; and ``link``, where
+        one can be opened by hand.
     """
     root, start = draft.root, changes.left(draft.root)
     config = f'branch.{draft.branch}'
@@ -161,7 +168,10 @@ def state(draft: Draft) -> dict[str, Any]:
         'path': str(root),
         'branch': draft.branch,
         'about': git.asked(root, 'config', f'{config}.description') or '',
+        'by': owner(draft),
         'base': _base(draft),
+        'behind': int(git.asked(root, 'rev-list', '--count', 'HEAD..@{upstream}') or 0),
+        'landed': start is not None and _landed(root, start),
         'commits': _commits(root, start) if start else [],
         'files': changes.paths(root, 'HEAD'),
         'unsent': int(git.asked(root, 'rev-list', '--count', f'{start}..HEAD', '--not', '--remotes') or 0)
@@ -170,6 +180,27 @@ def state(draft: Draft) -> dict[str, Any]:
         'pull': git.asked(root, 'config', f'{config}.pull'),
         'link': git.asked(root, 'config', f'{config}.link'),
     }
+
+
+def briefly(project: Project) -> dict[str, dict[str, str]]:
+    """What git keeps of each draft by its name, all of them asked for at once: ``description``, ``by`` and ``pull``, where it has them."""
+    found: dict[str, dict[str, str]] = {}
+    for one in git.names(project.root, 'config', '--null', '--get-regexp', rf'^branch\.{DRAFT}'):
+        key, _, value = one.partition('\n')
+        name, _, about = key.removeprefix(f'branch.{DRAFT}').rpartition('.')
+        found.setdefault(name, {})[about] = value
+    return found
+
+
+def owner(draft: Draft) -> str | None:
+    """Who started *draft*, if that is known."""
+    return git.asked(draft.root, 'config', f'branch.{draft.branch}.by')
+
+
+def _landed(root: Path, start: str) -> bool:
+    """Whether each file that was changed since *start* is the same on the branch that the draft is a change of."""
+    files = git.names(root, 'diff', '--name-only', '--no-renames', '--relative', '-z', start, 'HEAD')
+    return git.asked(root, NAMED, 'diff', '--quiet', 'HEAD', '@{upstream}', '--', *files) is not None
 
 
 def _commits(root: Path, start: str) -> list[dict[str, str]]:
@@ -182,8 +213,10 @@ def _base(draft: Draft) -> str:
     return (git.asked(draft.root, 'config', f'branch.{draft.branch}.merge') or '').removeprefix('refs/heads/')
 
 
-def commit(draft: Draft, message: str, *files: str) -> bool:
+def commit(draft: Draft, message: str, *files: str, by: str | None = None) -> bool:
     """Commit *files* of the draft, or all that has changed in it, and return whether anything had.
+
+    It is *by* that person, or else by whom git knows here.
 
     Raises:
         ProjectError: What git refuses, or a hook of the repository.
@@ -191,25 +224,80 @@ def commit(draft: Draft, message: str, *files: str) -> bool:
     changed = [file for file in changes.paths(draft.root, 'HEAD') if not files or file in files]
     if not changed:
         return False
-    who = () if git.asked(draft.root, 'var', 'GIT_COMMITTER_IDENT') else SOMEBODY
     git.told(draft.root, NAMED, 'add', '--all', '--', *changed)
-    git.told(draft.root, NAMED, *who, 'commit', '--quiet', '--message', message, '--', *changed)
+    git.told(draft.root, NAMED, *_signed(draft, by), 'commit', '--quiet', '--message', message, '--', *changed)
     return True
 
 
-def saved(draft: Draft, file: str) -> None:
-    """Commit *file*, which the page has just written.
+def _signed(draft: Draft, by: str | None) -> tuple[str, ...]:
+    """What tells git who makes a commit: *by*, if anybody, and whoever git knows here, who commits it for them."""
+    here = () if git.asked(draft.root, 'var', 'GIT_COMMITTER_IDENT') else SOMEBODY
+    return (*here, *(team.author(by) if by else ()))
+
+
+def saved(draft: Draft, file: str, by: str | None = None) -> None:
+    """Commit *file*, which the page has just written, as :func:`commit` does.
 
     Where git refuses, the file is saved all the same, and stays among those
     that are not committed, where committing it by hand says why.
     """
     known = git.asked(draft.root, 'ls-files', '--error-unmatch', '--', file) is not None
     with contextlib.suppress(ProjectError):
-        commit(draft, f'{"Change" if known else "Add"} {file}', file)
+        commit(draft, f'{"Change" if known else "Add"} {file}', file, by=by)
+
+
+def update(draft: Draft, keep: Literal['draft', 'base'] | None = None, by: str | None = None) -> list[str]:
+    """Bring in what the branch of the project has got since the draft was started, or was last brought up to date.
+
+    What both have changed is joined line by line. What is solved already for
+    what it then asks is its answer at once.
+
+    Args:
+        draft: The draft.
+        keep: Which lines stay where both have changed the same ones.
+        by: Who asks for it, as :func:`commit` has it.
+
+    Returns:
+        The files where both have changed the same lines, if *keep* does not
+        say which stay. The draft is as it was then.
+
+    Raises:
+        ProjectError: Changes that are not committed, or two that cannot be
+            joined: one has removed what the other has changed, or mathspec
+            does not load what comes of it. The draft is as it was.
+    """
+    root, base = draft.root, _base(draft)
+    if changes.paths(root, 'HEAD'):
+        raise ProjectError(f"'{draft.name}' has changes that are in no commit. Commit them first")
+    before = git.asked(root, 'rev-parse', 'HEAD')
+    lines = {'draft': ('--strategy-option', 'ours'), 'base': ('--strategy-option', 'theirs')}
+    joining = ('merge', '--quiet', '--no-edit', *(lines[keep] if keep else ()), '-m', f'Take in what {base} has got')
+    try:
+        git.told(root, *_signed(draft, by), *joining, base)
+    except ProjectError:
+        both = git.names(root, 'diff', '--name-only', '--diff-filter=U', '--relative', '-z')
+        git.asked(root, 'merge', '--abort')
+        if not both:
+            raise
+        if keep is None:
+            return both
+        raise ProjectError(
+            f'One of the two has removed what the other has changed, in {", ".join(both)}. '
+            f'Join {draft.branch} and {base} with git, by hand'
+        ) from None
+    try:
+        parsed('model.yaml', lambda: mathspec.to_spec((root / 'model.yaml').read_text()))
+        runs.recall(Project(root), draft.runs)
+    except ProjectError as error:
+        git.told(root, 'reset', '--quiet', '--hard', before)
+        raise ProjectError(
+            f'The two do not go together, so nothing is changed. Joined line by line they say: {error}'
+        ) from error
+    return []
 
 
 def drop(project: Project, draft: Draft, *, lost: bool = False) -> None:
-    """Remove a draft, with its branch and its runs.
+    """Remove a draft with its branch. What it has solved stays, for whoever asks the same next.
 
     Args:
         project: The project it is a draft of.
@@ -223,6 +311,7 @@ def drop(project: Project, draft: Draft, *, lost: bool = False) -> None:
         raise ProjectError('This is the folder of the draft. Drop it from the one of the project')
     if not lost:
         spare(draft)
+    runs.keep(draft.runs)
     place = git.told(draft.root, 'rev-parse', '--show-toplevel')
     git.told(project.root, 'worktree', 'remove', '--force', place)
     git.told(project.root, 'branch', '--delete', '--force', draft.branch)
@@ -246,7 +335,7 @@ def counted(count: int, what: str) -> str:
     return f'{count} {what}{"" if count == 1 else "s"}'
 
 
-def propose(draft: Draft, title: str, text: str = '') -> dict[str, Any]:
+def propose(draft: Draft, title: str, text: str = '', by: str | None = None) -> dict[str, Any]:
     """Commit what is left, push the branch to ``origin``, and open a pull request where there is none yet.
 
     The pull request says what the change does to the results, below *text*.
@@ -257,6 +346,7 @@ def propose(draft: Draft, title: str, text: str = '') -> dict[str, Any]:
         draft: The draft.
         title: The title of the pull request, and of the commit that has what was left.
         text: What the change is for, in Markdown.
+        by: Who proposes it. The pull request names them, as it is opened by whoever runs this.
 
     Returns:
         ``pull``, the address of the pull request, or ``None``; ``link``,
@@ -272,7 +362,7 @@ def propose(draft: Draft, title: str, text: str = '') -> dict[str, Any]:
         raise ProjectError(*problems)
     if not title.strip():
         raise ProjectError('A pull request needs a title. Say what the change does')
-    commit(draft, title)
+    commit(draft, title, by=by)
     if changes.left(draft.root) is None:
         raise ProjectError(f"'{draft.name}' changes nothing yet, so there is nothing to propose")
     if git.asked(draft.root, 'remote', 'get-url', 'origin') is None:
@@ -282,10 +372,11 @@ def propose(draft: Draft, title: str, text: str = '') -> dict[str, Any]:
     if link := re.search(r'https?://\S+', pushed):
         _keep(draft, 'link', link[0])
     try:
-        found['pull'] = _pull(draft, title, f'{text.strip()}\n\n{report(project, draft.runs)}'.strip())
+        words = [text.strip(), by and f'Proposed by @{by} in the workbench.', report(project, draft.runs)]
+        found['pull'] = _pull(draft, title, '\n\n'.join(filter(None, words)))
         _keep(draft, 'pull', found['pull'])
     except ProjectError as error:
-        found['problem'] = str(error)
+        found['problem'] = f'The pull request was not opened. {error}'
     return found | {'link': git.asked(draft.root, 'config', f'branch.{draft.branch}.link')}
 
 
@@ -296,23 +387,13 @@ def _keep(draft: Draft, key: str, value: str) -> None:
 def _pull(draft: Draft, title: str, body: str) -> str:
     """The address of the pull request of the branch, opened now where it had none."""
     where = 'repos/{owner}/{repo}/pulls'
-    there = _gh(draft.root, f'{where}?state=open&head={{owner}}:{draft.branch}')
+    there = git.github(draft.root, f'{where}?state=open&head={{owner}}:{draft.branch}')
     if there:
         return there[0]['html_url']
     fields = {'title': title, 'head': draft.branch, 'base': _base(draft), 'body': body}
-    return _gh(
+    return git.github(
         draft.root, where, *(part for key, value in fields.items() for part in ('--raw-field', f'{key}={value}'))
     )['html_url']
-
-
-def _gh(root: Path, *command: str) -> Any:
-    """What GitHub answers, asked with the ``gh`` of whoever runs this, who is signed in there."""
-    if shutil.which('gh') is None:
-        raise ProjectError("The pull request was not opened, because GitHub's gh is not installed here")
-    done = subprocess.run(['gh', 'api', *command], cwd=root, capture_output=True, text=True, stdin=subprocess.DEVNULL)
-    if done.returncode:
-        raise ProjectError(f'The pull request was not opened. gh says: {done.stderr.strip() or done.stdout.strip()}')
-    return json.loads(done.stdout)
 
 
 def report(project: Project, folder: Path, since: str = 'main') -> str:

@@ -79,7 +79,8 @@ def test_a_draft_is_served_like_the_project(server, home):
     until(lambda: client.get(f'{draft}/jobs').json()[0]['state'] == 'done')
     assert [one['scenario'] for one in client.get(f'{draft}/figures').json()['rows']] == ['base', 'new']
     assert 'new' not in client.get('/api/project').json()['scenarios'], 'the project stays as it is'
-    (one,) = client.get('/api/drafts').json()['drafts']
+    assert client.get('/api/drafts').json()['drafts'] == [{'name': 'one', 'about': 'a try', 'by': None, 'busy': False}]
+    one = client.get('/api/drafts/one').json()
     assert (len(one['commits']), one['files'], one['base']) == (1, [], 'main'), 'a save is a commit'
 
 
@@ -167,25 +168,25 @@ def test_a_draft_that_is_dropped_takes_its_solves_along(server, home):
 def test_the_drafts_are_listed_while_one_comes_and_goes(server):
     """git makes and removes a folder file by file, and a list that was asked for meanwhile was an error."""
     client = server()
-    client.post('/api/drafts', json={'name': 'other'})
+    client.post('/api/drafts', json={'name': 'other', 'about': 'to stay'})
     over = threading.Event()
 
     def look() -> set[tuple]:
         found = set()
         while not over.is_set():
             listed = client.get('/api/drafts').json()['drafts']
-            found.add(tuple((one['name'], one['branch']) for one in listed))
+            found.add(tuple((one['name'], one['about']) for one in listed))
         return found
 
     with ThreadPoolExecutor() as pool:
         looking = [pool.submit(look) for _ in range(3)]
         for _ in range(8):
-            client.post('/api/drafts', json={'name': 'one'})
+            client.post('/api/drafts', json={'name': 'one', 'about': 'to go'})
             client.delete('/api/drafts/one')
         over.set()
     found = set.union(*(one.result() for one in looking))
-    other = ('other', 'draft/other')
-    assert found == {(other,), (('one', 'draft/one'), other)}, 'a draft is there whole or not at all'
+    other = ('other', 'to stay')
+    assert found == {(other,), (('one', 'to go'), other)}, 'a draft is there whole or not at all'
 
 
 def test_a_draft_there_is_none_of(server):

@@ -35,8 +35,8 @@ def test_a_draft_has_the_answers_of_the_project_and_changes_none_of_it(home):
     assert (git(home.root, 'status', '--porcelain', '.'), git(home.root, 'rev-parse', 'HEAD')) == ('', before)
     (one,) = drafts.every(home, folder(home))
     assert drafts.state(one) == {
-        'name': 'dearer', 'path': str(draft.root), 'branch': 'draft/dearer', 'about': 'coal at twice its cost',
-        'base': 'main', 'commits': [], 'files': ['data/units.csv'], 'unsent': 0, 'pull': None, 'link': None,
+        'name': 'dearer', 'path': str(draft.root), 'branch': 'draft/dearer', 'about': 'coal at twice its cost', 'by': None,
+        'base': 'main', 'behind': 0, 'landed': False, 'commits': [], 'files': ['data/units.csv'], 'unsent': 0, 'pull': None, 'link': None,
     }  # fmt: skip
 
 

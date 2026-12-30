@@ -19,6 +19,7 @@ from __future__ import annotations
 import argparse
 import inspect
 import json
+import os
 import shlex
 import sys
 from pathlib import Path
@@ -29,7 +30,7 @@ import uvicorn
 import yaml
 from specsolve.errors import SpecsolveError
 
-from workbench import bindings, changes, drafts, effects, runs, warehouse
+from workbench import bindings, changes, drafts, effects, runs, team, warehouse
 from workbench.check import check
 from workbench.project import Project, ProjectError, Tile, Value
 from workbench.serve import create_app
@@ -91,12 +92,18 @@ def _parser() -> argparse.ArgumentParser:
     propose.add_argument('--text', default='', help='what it is for, in Markdown, above what it does to the results')
     drop = command('drop', _drop, 'remove a draft, its branch and its runs', draft)
     drop.add_argument('name')
+    update = command('update', _update, 'take in what the branch of the project has got since', draft)
+    update.add_argument('name', nargs='?', help='which draft; by default the one whose folder this is')
+    update.add_argument('--keep', choices=['draft', 'base'], help='whose lines stay where both have changed the same')
     drop.add_argument('--lost', action='store_true', help='even where it has work that is nowhere else')
     serve = command('serve', _serve, 'serve the page')
     serve.add_argument('--host', default='localhost', help='who can reach it: localhost, or 0.0.0.0 for the network')
     serve.add_argument('--port', type=int, default=8000)
     serve.add_argument(
         '--agent', help="a command that works on a task it reads, such as 'claude -p'; this machine only"
+    )
+    serve.add_argument(
+        '--team', action='store_true', help=f'for a proxy that people sign in at, which shares {team.SECRET} with this'
     )
     command('guide', _guide, 'print what an agent has to know to work in a project folder')
     return parser
@@ -166,6 +173,15 @@ def _drop(project: Project, folder: Path, args: argparse.Namespace) -> None:
     drafts.drop(project, drafts.find(project, folder, args.name), lost=args.lost)
 
 
+def _update(project: Project, folder: Path, args: argparse.Namespace) -> dict[str, Any]:
+    draft = drafts.find(project, folder, args.name)
+    if both := drafts.update(draft, args.keep):
+        raise ProjectError(
+            f'Both have changed the same lines of {", ".join(both)}. Say whose stay: --keep draft or --keep base'
+        )
+    return drafts.state(draft)
+
+
 def _serve(project: Project, folder: Path, args: argparse.Namespace) -> None:
     """Serve the page. Bound to this machine, it answers to this machine's names alone."""
     here = ['localhost', '127.0.0.1']
@@ -174,8 +190,16 @@ def _serve(project: Project, folder: Path, args: argparse.Namespace) -> None:
             'An agent may do on this machine whatever its command allows, and there are no users to tell who asks. '
             'So --agent goes with --host localhost alone'
         )
+    # Out of the environment, so that no solve and no git hook that this starts gets it as well.
+    secret = os.environ.pop(team.SECRET, '') if args.team else None
+    if secret is not None and args.agent:
+        raise ProjectError('An agent could read what a server of a team signs in to GitHub with. Leave out --agent')
+    if secret is not None and len(secret) < team.LONG:
+        raise ProjectError(
+            f'--team needs a secret of {team.LONG} characters or more in {team.SECRET}, which the proxy has too'
+        )
     agent = shlex.split(args.agent) if args.agent else None
-    app = create_app(project.root, folder, here if args.host in here else None, agent)
+    app = create_app(project.root, folder, here if args.host in here else None, agent, secret)
     print(f'http://{args.host}:{args.port}')
     uvicorn.run(app, host=args.host, port=args.port, log_level='warning')
 

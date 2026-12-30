@@ -40,6 +40,8 @@ from workbench.project import Case, Project, ProjectError, Settings, Solver, Val
 
 #: Where the drafts of a project are, below its folder of runs.
 DRAFTS = '.drafts'
+#: Where the runs of drafts that are gone are, below the same. Nothing is lost with them but the time to solve them again.
+KEPT = '.kept'
 #: The run that answers a scenario, by the files that ask it.
 _NAMES = Memory(500)
 
@@ -106,15 +108,31 @@ def run(project: Project, scenario: str, changes: Mapping[str, Value] | None = N
         files = bindings.files(project)
         texts = {source: files[source].read_text() for source in asking.sources}
         known = Run(asking.name, status, conflict, asking.digests, texts)
-    asked = Asked(dict(asking.case.levers), datetime.now(UTC).isoformat(timespec='milliseconds'), commit(project.root))
-    return note(runs, known, asking.case.label, asked), solved
+    return _noted(project, asking.case, known, runs), solved
+
+
+def recall(project: Project, runs: Path) -> None:
+    """Give each scenario the run that answers what it asks now, where somebody has solved that already."""
+    for one in status(project, runs):
+        if one['state'] in ('changed', 'unsolved') and (known := held(project, runs, named(project, one['scenario']))):
+            _noted(project, project.case(one['scenario']), known, runs)
+
+
+def keep(runs: Path) -> None:
+    """Have the runs of a draft outlive it, for whoever asks one of their questions next."""
+    kept = home_of(runs) / KEPT
+    for record in runs.glob('*.json'):
+        if not (kept / record.name).is_file() and not (home_of(runs) / record.name).is_file():
+            link(runs / record.stem, kept / record.stem)
+            shutil.copy2(record, kept)
 
 
 def held(project: Project, runs: Path, name: str) -> Run | None:
     """The run *name* with its archive in *runs*, or ``None`` where nobody has solved it.
 
-    One that only the project or another of its drafts has is linked in, and
-    nobody has asked it here yet, so it stays only once :func:`note` says who did.
+    One that only the project has, or a draft that is there or was, is linked
+    in, and nobody has asked it here yet, so it stays only once :func:`note`
+    says who did.
     """
     if (runs / f'{name}.json').is_file():
         return _read(runs / f'{name}.json')
@@ -133,6 +151,12 @@ def note(runs: Path, one: Run, label: str, asked: Asked) -> Run:
     return one
 
 
+def _noted(project: Project, case: Case, one: Run, runs: Path) -> Run:
+    """*one* with *case* as asked just now."""
+    asked = Asked(dict(case.levers), datetime.now(UTC).isoformat(timespec='milliseconds'), commit(project.root))
+    return note(runs, one, case.label, asked)
+
+
 def link(archive: Path, to: Path) -> None:
     """The files of *archive* at *to* as well, there whole or not at all. An archive is never changed, so both are one."""
     to.parent.mkdir(parents=True, exist_ok=True)
@@ -143,9 +167,9 @@ def link(archive: Path, to: Path) -> None:
 
 
 def _beside(project: Project, runs: Path) -> list[Path]:
-    """The folders of runs of the project and its drafts. Each draft has its own in its copy of the project folder."""
+    """The folders of runs of the project and its drafts, each of which has its own in its copy of the project folder, and of those that are gone."""
     home, below = home_of(runs), git.asked(project.root, 'rev-parse', '--show-prefix') or ''
-    return [home, *(draft / below / 'runs' for draft in sorted((home / DRAFTS).glob('*')))]
+    return [home, home / KEPT, *(draft / below / 'runs' for draft in sorted((home / DRAFTS).glob('*')))]
 
 
 def home_of(folder: Path) -> Path:

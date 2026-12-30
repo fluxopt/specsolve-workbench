@@ -1,10 +1,13 @@
-"""git, as every part that needs it calls it: in a folder, without a terminal to ask anything on."""
+"""git and GitHub, as every part that needs them calls them: in a folder, without a terminal to ask anything on."""
 
 from __future__ import annotations
 
+import json
 import os
+import shutil
 import subprocess
 from pathlib import Path
+from typing import Any
 
 from workbench.project import ProjectError
 
@@ -31,6 +34,20 @@ def told(root: Path, *command: str) -> str:
 def names(root: Path, *command: str) -> list[str]:
     """The files that *command*, which is given ``-z``, lists, whatever is in their names."""
     return [name for name in (asked(root, *command) or '').split('\0') if name]
+
+
+def github(root: Path, *command: str) -> Any:
+    """What GitHub answers, asked with the ``gh`` of whoever runs this, who is signed in there.
+
+    Raises:
+        ProjectError: There is no ``gh`` here, or what it says where it fails.
+    """
+    if shutil.which('gh') is None:
+        raise ProjectError("GitHub's gh is not installed here")
+    done = subprocess.run(['gh', 'api', *command], cwd=root, capture_output=True, text=True, stdin=subprocess.DEVNULL)
+    if done.returncode:
+        raise ProjectError(f'gh says: {done.stderr.strip() or done.stdout.strip()}')
+    return json.loads(done.stdout)
 
 
 def _run(root: Path, command: tuple[str, ...]) -> subprocess.CompletedProcess[bytes]:

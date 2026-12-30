@@ -10,6 +10,9 @@ nothing else.
     /api/drafts/...          its drafts: start, commit, propose and drop one, and ask an agent to work in it
     /drafts/<name>/          the same page over a draft, and
     /drafts/<name>/api/...   what the page asks of a project, asked of the draft
+
+Given a secret, it is the server of a team, as `team` has it: everybody has a
+name, only drafts change the project, and the project follows its repository.
 """
 
 from __future__ import annotations
@@ -27,7 +30,7 @@ from typing import Annotated, Any, Literal
 import mathspec
 import polars as pl
 import polars.selectors as cs
-from fastapi import FastAPI, Query, Request, Response
+from fastapi import Depends, FastAPI, Query, Request, Response
 from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
@@ -36,7 +39,7 @@ from specsolve.errors import SpecsolveError
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 from starlette.types import Receive, Scope, Send
 
-from workbench import changes, dashboards, drafts, effects, entries, git, places, runs, saving, sql
+from workbench import changes, dashboards, drafts, effects, entries, git, places, runs, saving, sql, team
 from workbench.agents import Agents
 from workbench.check import check
 from workbench.drafts import Draft
@@ -49,6 +52,18 @@ from workbench.warehouse import SECONDS, Warehouse
 PAGE = Path(__file__).parent / 'page'
 #: How many rows a table on the page gets. The command line returns them all.
 ROWS = 1_000
+
+
+#: Where the queue of a team is written down, below the folder of runs.
+QUEUE = '.queue'
+
+
+def _person(request: Request) -> str | None:
+    """Who asks, on the server of a team."""
+    return getattr(request.state, 'person', None)
+
+
+Person = Annotated[str | None, Depends(_person)]
 
 
 class Start(BaseModel):
@@ -65,6 +80,12 @@ class Proposal(BaseModel):
 
     title: str
     text: str = ''
+
+
+class Joining(BaseModel):
+    """How to bring a draft up to date, as :func:`workbench.drafts.update` takes it."""
+
+    keep: Literal['draft', 'base'] | None = None
 
 
 class Words(BaseModel):
@@ -99,7 +120,14 @@ class Select(BaseModel):
     tile: Tile | None = None
 
 
-def create_app(root: Path, folder: Path, hosts: list[str] | None = None, agent: Sequence[str] | None = None) -> FastAPI:
+def create_app(
+    root: Path,
+    folder: Path,
+    hosts: list[str] | None = None,
+    agent: Sequence[str] | None = None,
+    secret: str | None = None,
+    often: float = team.OFTEN,
+) -> FastAPI:
     """The app over one project folder and its drafts.
 
     Args:
@@ -109,12 +137,19 @@ def create_app(root: Path, folder: Path, hosts: list[str] | None = None, agent: 
             them keeps a web page elsewhere from reaching a server on this
             machine under a name of its own.
         agent: The command that a task in a draft is handed to, if any.
+        secret: What the proxy that a team signs in at proves itself with. Any
+            request without it is refused.
+        often: How often the project of a team is brought to what its
+            repository has, in seconds.
     """
-    queue, agents = Queue(), Agents(agent)
+    queue, agents, still = Queue(folder / QUEUE if secret else None), Agents(agent), threading.RLock()
+    following = team.Following(root, folder, still, often) if secret else None
 
     @asynccontextmanager
     async def life(_: FastAPI) -> AsyncIterator[None]:
         yield
+        if following:
+            following.close()
         agents.close()
         queue.close()
 
@@ -126,46 +161,71 @@ def create_app(root: Path, folder: Path, hosts: list[str] | None = None, agent: 
         """Refuse a change that a page of another site asks for, which a browser would send it along to."""
         if request.method != 'GET' and request.headers.get('sec-fetch-site', 'none') not in ('same-origin', 'none'):
             return JSONResponse({'problems': ['A page of another site cannot change anything here']}, status_code=403)
+        if secret:
+            request.state.person = team.who(request.headers.get('authorization'), secret)
+            if request.state.person is None:
+                return JSONResponse({'problems': ['Sign in first']}, status_code=401)
         return await answer(request)
 
-    _project(app, root.name, root, folder, queue)
-    _drafts(app, Project(root), folder, queue, agents)
+    _project(app, root.name, root, folder, queue, fixed=secret is not None)
+    _drafts(app, root, folder, queue, agents, still, following)
     _page(app)
     return app
 
 
-def _drafts(app: FastAPI, project: Project, folder: Path, queue: Queue, agents: Agents) -> None:
-    """The drafts of *project*: the endpoints that are about them, and each as a project of its own."""
+def _drafts(
+    app: FastAPI,
+    root: Path,
+    folder: Path,
+    queue: Queue,
+    agents: Agents,
+    still: threading.RLock,
+    following: team.Following | None,
+) -> None:
+    """The drafts of the project at *root*: the endpoints that are about them, and each as a project of its own.
+
+    *still* is held while git changes the files of any of them, or of the project.
+    """
+    project = Project(root)
     apps: dict[Path, FastAPI] = {}
-    whole = threading.RLock()
 
     def find(name: str) -> Draft:
         return drafts.find(project, folder, name)
+
+    def idle(name: str) -> Draft:
+        """The draft *name*, once no agent is at work in it."""
+        draft = find(name)
+        if agents.busy(draft):
+            raise ProjectError(f"An agent is at work in '{name}'. Stop it, or wait until it is done")
+        return draft
 
     def told(name: str) -> dict[str, Any]:
         """How the draft *name* stands, which nobody can say while git makes or removes its folder file by file.
 
         The agent is asked first, so that one that is done has its commit in what follows.
         """
-        with whole:
+        with still:
             draft = find(name)
             at_work = {'busy': agents.busy(draft), 'tasks': [asdict(one) for one in agents.tasks(draft)]}
             return at_work | drafts.state(draft)
 
     @app.get('/api/drafts')
     def every_draft() -> dict[str, Any]:
-        with whole:
+        with still:
+            kept = drafts.briefly(project)
             return {
                 'agent': bool(agents.command),
+                'problem': following and following.problem,
                 'base': git.asked(project.root, 'symbolic-ref', '--short', 'HEAD'),
+                'commit': git.asked(project.root, 'rev-parse', 'HEAD'),
                 'files': changes.paths(project.root, 'HEAD'),
-                'drafts': [told(draft.name) for draft in drafts.every(project, folder)],
+                'drafts': [_brief(draft, kept.get(draft.name, {}), agents) for draft in drafts.every(project, folder)],
             }
 
     @app.post('/api/drafts', status_code=201)
-    def start(asked: Start) -> dict[str, Any]:
-        with whole:
-            draft = drafts.start(project, folder, asked.name, asked.about, along=asked.along)
+    def start(asked: Start, person: Person) -> dict[str, Any]:
+        with still:
+            draft = drafts.start(project, folder, asked.name, asked.about, along=asked.along, by=person)
         if asked.task:
             agents.ask(draft, asked.task)
         return told(asked.name)
@@ -175,28 +235,35 @@ def _drafts(app: FastAPI, project: Project, folder: Path, queue: Queue, agents: 
         return told(name)
 
     @app.delete('/api/drafts/{name}', status_code=204)
-    def drop(name: str, lost: bool = False) -> None:
+    def drop(name: str, person: Person, lost: bool = False) -> None:
         draft = find(name)
+        if person and (by := drafts.owner(draft)) and by != person:
+            raise ProjectError(f"'{name}' is a draft of {by}, who alone can discard it")
         if not lost:
             drafts.spare(draft)
         agents.forget(draft.root)
         for job in queue.of(draft.root):
             queue.cancel(job.id)
         apps.pop(draft.root, None)
-        with whole:
+        with still:
             drafts.drop(project, draft, lost=lost)
 
     @app.post('/api/drafts/{name}/commit')
-    def commit(name: str, message: Words) -> dict[str, Any]:
-        drafts.commit(find(name), message.text)
+    def commit(name: str, message: Words, person: Person) -> dict[str, Any]:
+        drafts.commit(find(name), message.text, by=person)
         return told(name)
 
+    @app.post('/api/drafts/{name}/update')
+    def update(name: str, asked: Joining, person: Person) -> dict[str, Any]:
+        """Bring the draft up to date. ``both`` has the files where that takes a word on which lines to keep."""
+        with still, saving.SAVING:
+            draft = idle(name)
+            both = drafts.update(draft, asked.keep, by=person)
+            return told(name) | {'both': both}
+
     @app.post('/api/drafts/{name}/propose')
-    def propose(name: str, asked: Proposal) -> dict[str, Any]:
-        draft = find(name)
-        if agents.busy(draft):
-            raise ProjectError(f"An agent is at work in '{name}'. Stop it, or wait until it is done")
-        return drafts.propose(draft, asked.title, asked.text)
+    def propose(name: str, asked: Proposal, person: Person) -> dict[str, Any]:
+        return drafts.propose(idle(name), asked.title, asked.text, by=person)
 
     @app.post('/api/drafts/{name}/agent', status_code=202)
     def ask(name: str, task: Words) -> dict[str, Any]:
@@ -223,7 +290,7 @@ def _drafts(app: FastAPI, project: Project, folder: Path, queue: Queue, agents: 
             return await HTMLResponse(said, status_code=404)(scope, receive, send)
         if draft.root not in apps:
             made = FastAPI(title=f'workbench, draft {name}')
-            _project(made, project.root.name, draft.root, draft.runs, queue, draft)
+            _project(made, project.root.name, draft.root, draft.runs, queue, draft=draft)
             _page(made)
             apps[draft.root] = made
         return await apps[draft.root](scope, receive, send)
@@ -231,19 +298,33 @@ def _drafts(app: FastAPI, project: Project, folder: Path, queue: Queue, agents: 
     app.mount('/drafts/{name}', over)
 
 
-def _project(app: FastAPI, name: str, root: Path, folder: Path, queue: Queue, draft: Draft | None = None) -> None:
-    """The endpoints over a folder of the project *name*: its own, or that of *draft*, in which a save is a commit."""
+def _brief(draft: Draft, kept: dict[str, str], agents: Agents) -> dict[str, Any]:
+    """*draft* as a list has it, which asks nothing of git, so that a list of many is there as fast as one of few."""
+    return {'name': draft.name, 'about': kept.get('description', ''), 'by': kept.get('by'), 'busy': agents.busy(draft)}
+
+
+def _project(
+    app: FastAPI, name: str, root: Path, folder: Path, queue: Queue, *, draft: Draft | None = None, fixed: bool = False
+) -> None:
+    """The endpoints over a folder of the project *name*: its own, or that of *draft*, in which a save is a commit.
+
+    Of a project that is *fixed*, no request changes a file.
+    """
     checks, drawings = Memory(10), Memory(200)
 
     def remembered(about: Any, work: Callable[[], Any]) -> Any:
         """What *work* draws of the project and its runs, drawn again only once one of them has changed."""
         return drawings.recall(root, DRAWING, (runs.state(folder), about), work)
 
-    def saved(file: str) -> dict[str, Any]:
+    def open_() -> None:
+        if fixed:
+            raise ProjectError('Everybody here works on this project, so only a draft changes it. Start one first')
+
+    def saved(file: str, person: str | None) -> dict[str, Any]:
         """What tells *file* from what it was before it was written, which is a commit in a draft."""
         found = {'digest': saving.digest(Project(root), file)}
         if draft:
-            drafts.saved(draft, file)
+            drafts.saved(draft, file, by=person)
         return found
 
     @app.exception_handler(ProjectError)
@@ -253,10 +334,12 @@ def _project(app: FastAPI, name: str, root: Path, folder: Path, queue: Queue, dr
         return JSONResponse({'problems': problems}, status_code=422)
 
     @app.get('/api/project')
-    def project() -> dict[str, Any]:
+    def project(person: Person) -> dict[str, Any]:
         found = Project(root)
         return {
             'name': name,
+            'person': person,
+            'fixed': fixed,
             'levers': {name: lever.model_dump() for name, lever in found.settings.levers.items()},
             'scenarios': {name: scenario.model_dump() for name, scenario in found.scenarios.items()},
             'views': list(found.views),
@@ -283,11 +366,11 @@ def _project(app: FastAPI, name: str, root: Path, folder: Path, queue: Queue, dr
 
     @app.get('/api/jobs')
     def jobs() -> list[dict[str, Any]]:
-        return [_job(one) for one in reversed(queue.of(root))]
+        return [_job(one, queue) for one in reversed(queue.of(root))]
 
     @app.post('/api/jobs', status_code=202)
-    def submit(asked: Ask) -> dict[str, Any]:
-        return _job(queue.submit(root, folder, asked.scenario, asked.levers))
+    def submit(asked: Ask, person: Person) -> dict[str, Any]:
+        return _job(queue.submit(root, folder, asked.scenario, asked.levers, by=person), queue)
 
     @app.delete('/api/jobs/{job}', status_code=204)
     def cancel(job: int) -> None:
@@ -309,18 +392,18 @@ def _project(app: FastAPI, name: str, root: Path, folder: Path, queue: Queue, dr
 
         return remembered(('dashboard', name, *asked), work)
 
-    @app.put('/api/dashboards/{name}')
-    def save_dashboard(name: str, board: saving.Board) -> dict[str, Any]:
+    @app.put('/api/dashboards/{name}', dependencies=[Depends(open_)])
+    def save_dashboard(name: str, board: saving.Board, person: Person) -> dict[str, Any]:
         project = Project(root)
         with saving.SAVING:
             saving.dashboard(project, name, board)
-            return saved(f'dashboards/{name}.yaml')
+            return saved(f'dashboards/{name}.yaml', person)
 
-    @app.put('/api/scenarios/{name}', status_code=204)
-    def save_scenario(name: str, scenario: Scenario) -> None:
+    @app.put('/api/scenarios/{name}', status_code=204, dependencies=[Depends(open_)])
+    def save_scenario(name: str, scenario: Scenario, person: Person) -> None:
         with saving.SAVING:
             saving.scenario(Project(root), name, scenario)
-            saved(f'scenarios/{name}.yaml')
+            saved(f'scenarios/{name}.yaml', person)
 
     @app.post('/api/tile')
     def tile(asked: Draw) -> dict[str, Any]:
@@ -385,12 +468,12 @@ def _project(app: FastAPI, name: str, root: Path, folder: Path, queue: Queue, dr
         file = Project(root).root / 'model.yaml'
         return {'digest': saving.digest(Project(root), file.name), 'text': file.read_text() if file.is_file() else ''}
 
-    @app.put('/api/model')
-    def save_model(typed: saving.Text) -> dict[str, Any]:
+    @app.put('/api/model', dependencies=[Depends(open_)])
+    def save_model(typed: saving.Text, person: Person) -> dict[str, Any]:
         project = Project(root)
         with saving.SAVING:
             saving.model(project, typed)
-            return saved('model.yaml')
+            return saved('model.yaml', person)
 
     @app.get('/api/model/{scenario}')
     def model(scenario: str) -> dict[str, Any]:
@@ -409,9 +492,11 @@ def _page(app: FastAPI) -> None:
             return '<p>The page is not built. Run <code>npm ci && npm run build</code> in workbench/page.'
 
 
-def _job(job: Job) -> dict[str, Any]:
-    """*job* as the page is told of it, without the folders of this machine."""
-    return {name: value for name, value in asdict(job).items() if name not in ('root', 'runs')}
+def _job(job: Job, queue: Queue) -> dict[str, Any]:
+    """*job* as the page is told of it, without the folders of this machine and with how many come before it."""
+    return {name: value for name, value in asdict(job).items() if name not in ('root', 'runs')} | {
+        'ahead': queue.ahead(job)
+    }
 
 
 def _compared(project: Project, folder: Path, one: str, other: str) -> dict[str, Any]:

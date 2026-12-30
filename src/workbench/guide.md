@@ -55,6 +55,7 @@ Work in a draft, so that the project stays as it is until somebody has looked at
 ```bash
 workbench draft new cheaper_solar --about 'what if solar costs half'   # prints its folder; work there
 workbench draft list                                                    # every draft, and how it stands
+workbench draft update                                                  # take in what the project has got since
 workbench draft propose --title 'Solar costs half as much' --text '…'   # commit, push, open a pull request
 ```
 

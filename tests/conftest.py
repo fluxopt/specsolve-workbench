@@ -103,6 +103,8 @@ GH = """#!/bin/sh
 printf '%s\\n' "$@" >> "$GH_LOG"
 [ -f "$GH_LOG.fails" ] && { echo 'gh: Validation Failed (HTTP 422)' >&2; exit 1; }
 case "$2" in
+  users/ada) echo '{"login": "ada", "id": 7}' ;;
+  users/*) echo '{}' ;;
   *state=open*) if [ -f "$GH_LOG.there" ]; then echo '[{"html_url": "https://github.com/o/r/pull/7"}]'; else echo '[]'; fi ;;
   *) touch "$GH_LOG.there"; echo '{"html_url": "https://github.com/o/r/pull/7"}' ;;
 esac
