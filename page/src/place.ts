@@ -8,6 +8,10 @@ export interface Place {
   name: string
   asked: URLSearchParams
 }
+/** The draft that this page is over, or `null` where it is the project, and the way from here to the page of the project. A test reads this without a page. */
+export const DRAFT = /\/drafts\/([^/]+)\/$/.exec(globalThis.location?.pathname ?? '')?.[1] ?? null
+export const HOME = DRAFT ? '../../' : './'
+
 type Asked = URLSearchParams | Record<string, string | string[]>
 
 const subscribe = (onChange: () => void) => {

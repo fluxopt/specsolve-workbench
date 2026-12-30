@@ -1,11 +1,12 @@
 /** A change, as the files it is and as what it does to the results. */
 import { useState } from 'react'
 
+import { Panel } from './Beside'
 import { useChanges, useCompare, useSolve, useTile, type Asking, type Changes, type Comparison, type Move, type Row, type Table } from './api'
 import { DataTable, Grid } from './DataTable'
 import { Drawing, FigureTable } from './Explore'
 import { Problems, Segment } from './parts'
-import { go, link, said } from './place'
+import { DRAFT, go, link, said } from './place'
 import { Moves } from './Summary'
 import { arranged, held, nameOf, tileOf, type Scope, type View } from './view'
 import { useWorkspace } from './workspace'
@@ -17,14 +18,17 @@ export function Review() {
   const { place } = useWorkspace()
   const { data, error } = useChanges('HEAD')
   const asked = place.asked.get('since')
-  const since: Since = asked === 'main' || asked === 'cases' ? asked : data === null ? 'cases' : 'HEAD'
+  const usual = DRAFT ? 'main' : 'HEAD'
+  const since: Since = asked === 'main' || asked === 'cases' || (asked === 'HEAD' && data) ? asked : data === null ? 'cases' : usual
   const of = [
-    ...(data ? [['HEAD', 'Not committed'] as const] : []),
-    ...(data?.branch ? [['main', 'This branch'] as const] : []),
+    ...(DRAFT ? [['main', 'This draft'] as const] : []),
+    ...(data && (!DRAFT || data.files.length > 0 || since === 'HEAD') ? [['HEAD', 'Not committed'] as const] : []),
+    ...(data?.branch && !DRAFT ? [['main', 'This branch'] as const] : []),
     ['cases', 'Two cases'] as const,
   ]
   return (
     <>
+      <Panel />
       <div className="head">
         <div>
           <h1>Review</h1>
@@ -47,7 +51,7 @@ function Changed({ since }: { since: 'HEAD' | 'main' }) {
   if (data.files.length === 0)
     return (
       <p>
-        Every file is as it was at commit <code>{data.commit}</code>.
+        {DRAFT && since === 'main' ? 'This draft changes nothing yet. Every' : 'Every'} file is as it was at commit <code>{data.commit}</code>.
       </p>
     )
   const picked = data.scenarios.find((one) => one.scenario === place.asked.get('of')) ?? data.scenarios.find((one) => isSolved(one.now)) ?? data.scenarios[0]

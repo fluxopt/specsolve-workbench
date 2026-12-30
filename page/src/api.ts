@@ -3,6 +3,7 @@ import { QueryClient, useMutation, useQuery } from '@tanstack/react-query'
 import { useSyncExternalStore } from 'react'
 
 import { drafts, type Stepped, type Unsaved } from './drafts'
+import { DRAFT, HOME } from './place'
 import { BLANK } from './view'
 
 export type Cell = string | number | boolean | null
@@ -198,6 +199,42 @@ export interface Changes {
 /** The run that would answer a scenario, and whether it is there, or why there can be none. */
 export type Asking = { run: string; solved: boolean } | { problems: string[] }
 
+/** What an agent was asked in a draft, and what it has said so far. */
+export interface Task {
+  asked: string
+  state: 'running' | 'done' | 'failed' | 'stopped'
+  said: string
+  started: string
+  ended: string | null
+}
+/** A change beside the project, on a branch of its own. */
+export interface Beside {
+  name: string
+  /** Its folder on the machine of the server. */
+  path: string
+  branch: string
+  about: string
+  /** The branch it is a change of. */
+  base: string
+  commits: { commit: string; by: string; at: string; message: string }[]
+  /** What has changed since the last commit. */
+  files: string[]
+  /** How many commits are on no remote. */
+  unsent: number
+  pull: string | null
+  link: string | null
+  busy: boolean
+  tasks: Task[]
+}
+export interface Besides {
+  /** Whether the server has an agent to ask. */
+  agent: boolean
+  /** The branch the project is on, and what has changed there since its last commit. */
+  base: string | null
+  files: string[]
+  drafts: Beside[]
+}
+
 /** The problems a project folder or a query has, one per line, as the command line would print them. */
 export class Refused extends Error {}
 
@@ -224,8 +261,8 @@ export const useSilent = () => useSyncExternalStore((listener) => (listeners.add
 /** What a server in front of this one answers while this one is away. */
 const AWAY = [502, 503, 504]
 
-async function call<T>(path: string, init?: RequestInit): Promise<T> {
-  const response = await fetch(`/api/${path}`, init).catch(() => null)
+async function call<T>(path: string, init?: RequestInit, of = './'): Promise<T> {
+  const response = await fetch(`${of}api/${path}`, init).catch(() => null)
   hear(response === null || AWAY.includes(response.status))
   if (response === null || silent) throw new Silent()
   if (response.ok) return (response.status === 204 ? undefined : await response.json()) as T
@@ -287,6 +324,34 @@ export const useTile = (tile: Tile | null, cases: Record<string, string> | null 
 
 export const useChanges = (since: 'HEAD' | 'main') =>
   useQuery({ queryKey: ['changes', since], queryFn: () => call<Changes | null>(`changes?since=${since}`), staleTime: 20_000 })
+
+/** The drafts of the project, wherever this page is. */
+export const useDrafts = () => useQuery({ queryKey: ['drafts'], queryFn: () => call<Besides>('drafts', undefined, HOME) })
+
+/** The draft that this page is over, followed while an agent works in it. What it writes meanwhile is read again. */
+export const useDraftHere = () =>
+  useQuery({
+    queryKey: ['draft'],
+    queryFn: async () => {
+      const before = client.getQueryData<Beside>(['draft'])
+      const now = await call<Beside>(`drafts/${DRAFT}`, undefined, HOME)
+      const work = ({ busy, files, commits }: Beside) => JSON.stringify([busy, files, commits.length])
+      if (before && work(before) !== work(now)) void client.invalidateQueries({ predicate: ({ queryKey }) => queryKey[0] !== 'draft' })
+      return now
+    },
+    enabled: DRAFT !== null,
+    refetchInterval: (query) => (query.state.data?.busy ? 1_000 : false),
+  })
+
+const told = <T, R = void>(send: (asked: T) => Promise<R>) =>
+  useMutation({ mutationFn: send, onSettled: after(() => Promise.all([client.invalidateQueries({ queryKey: ['draft'] }), client.invalidateQueries({ queryKey: ['drafts'] })])) })
+const inDraft = <R>(what: string, body?: unknown, method = 'POST') => call<R>(`drafts/${DRAFT}${what}`, body === undefined ? { method } : post(body, method), HOME)
+export const useStartDraft = () => told((asked: { name: string; about: string; along: boolean; task: string }) => call<Beside>('drafts', post(asked), HOME))
+export const useDropDraft = () => useMutation({ mutationFn: () => inDraft<void>('?lost=true', undefined, 'DELETE') })
+export const useCommit = () => told((text: string) => inDraft<Beside>('/commit', { text }))
+export const usePropose = () => told((asked: { title: string; text: string }) => inDraft<{ pull: string | null; link: string | null; problem: string | null }>('/propose', asked))
+export const useAsk = () => told((text: string) => inDraft<Beside>('/agent', { text }))
+export const useStop = () => told(() => inDraft<void>('/agent', undefined, 'DELETE'))
 
 const dashboard = (name: string, chosen: URLSearchParams) => call<Dashboard>(`dashboards/${encodeURIComponent(name)}?${chosen}`)
 const FIELDS = Object.keys(BLANK) as (keyof Tile)[]

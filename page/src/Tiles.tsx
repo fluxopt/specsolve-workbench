@@ -1,5 +1,5 @@
 /** The tiles of a board on its grid: moved, resized and written in here, and nothing of it leaves the draft until it is saved. */
-import { lazy, Suspense, useCallback, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react'
+import { useCallback, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react'
 import GridLayout, { type EventCallback } from 'react-grid-layout'
 
 import 'react-grid-layout/css/styles.css'
@@ -7,15 +7,13 @@ import 'react-grid-layout/css/styles.css'
 import { another, type Dashboard, type Placed, type Shown, type Tile } from './api'
 import { Drawing } from './Explore'
 import { COLUMNS, GAP, laid, nudged, pixelsOf, ROW, ROWS, rowsFor, settled, spoken } from './grid'
-import { Menu, Problems, Segment, useSize, Whole } from './parts'
+import { Menu, Problems, Segment, useSize, Whole, Words } from './parts'
 import { go, link } from './place'
 import { saveNumbers, savePicture } from './save'
 import { keep as query } from './Sql'
 import { Differences, KeyFigures } from './Summary'
 import { asked, nameOf, viewOf } from './view'
 import { useWorkspace } from './workspace'
-
-const Words = lazy(() => import('./Math').then(({ Words }) => ({ default: Words }), () => ({ default: ({ markdown }: { markdown: string }) => <pre>{markdown}</pre> })))
 
 /** A board narrower than this has its tiles under each other. */
 const NARROW = 620
@@ -209,9 +207,7 @@ function TileCard({ placed: { id, was, of, tile }, board, name, need, fresh, cha
               />
             ) : (
               <div onDoubleClick={() => write(true)}>
-                <Suspense fallback={<pre>{tile.text}</pre>}>
-                  <Words markdown={tile.text} />
-                </Suspense>
+                <Words markdown={tile.text} />
               </div>
             )
           ) : tile.summary === 'figures' ? (

@@ -1,5 +1,5 @@
 /** The small pieces every part of the page is made of. */
-import { Component, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
+import { Component, lazy, Suspense, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 
 import type { Case } from './workspace'
 
@@ -131,6 +131,14 @@ export function Mark({ of }: { of: Case }) {
     </span>
   )
 }
+
+const Written = lazy(() => import('./Math').then(({ Words }) => ({ default: Words }), () => ({ default: ({ markdown }: { markdown: string }) => <pre>{markdown}</pre> })))
+/** What somebody wrote in Markdown, and as it was written until that can be drawn. */
+export const Words = ({ markdown }: { markdown: string }) => (
+  <Suspense fallback={<pre>{markdown}</pre>}>
+    <Written markdown={markdown} />
+  </Suspense>
+)
 
 /** Text to take into a file, with a button that copies it. */
 export function Snippet({ file, text }: { file: string; text: string }) {

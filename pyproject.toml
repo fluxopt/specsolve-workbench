@@ -55,6 +55,7 @@ ignore = ["E501"]
 
 [tool.ruff.lint.per-file-ignores]
 "src/workbench/cli.py" = ["T20"]
+"page/e2e/agent.py" = ["T201"]
 
 [tool.ruff.format]
 quote-style = "single"
