@@ -37,6 +37,11 @@ def who(header: str | None, secret: str) -> str | None:
 
 
 @lru_cache
+def _number(person: str) -> int | None:
+    """The number that GitHub knows *person* by. An answer is remembered, and that there was none is not."""
+    return git.github(Path.cwd(), f'users/{person}').get('id')
+
+
 def author(person: str) -> tuple[str, ...]:
     """What tells git that a commit is by *person*.
 
@@ -45,7 +50,7 @@ def author(person: str) -> tuple[str, ...]:
     """
     number = None
     with contextlib.suppress(ProjectError):
-        number = git.github(Path.cwd(), f'users/{person}').get('id')
+        number = _number(person)
     address = f'{f"{number}+" if number else ""}{person}@users.noreply.github.com'
     return ('-c', f'author.name={person}', '-c', f'author.email={address}')
 

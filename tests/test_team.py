@@ -30,11 +30,11 @@ def signed(person: str, secret: str = SECRET) -> dict[str, str]:
 @pytest.fixture
 def shared(home, gh: Path) -> Iterator[Callable[[str], TestClient]]:
     """The page of the project as each person of a team has it."""
-    team.author.cache_clear()
+    team._number.cache_clear()
     app = create_app(home.root, home.root / 'runs', secret=SECRET, often=0.1)
     with TestClient(app):
         yield lambda person: TestClient(app, headers=signed(person))
-    team.author.cache_clear()
+    team._number.cache_clear()
 
 
 @pytest.fixture

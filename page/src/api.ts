@@ -306,6 +306,16 @@ export const client = new QueryClient({
   },
 })
 
+/**
+ * Ask again for what *match* takes, by the first part of its key. What is asked for the first time just now is asked again
+ * as well: its answer may be from before the change, and TanStack Query alone would wait for that one and leave it at that.
+ * What has an answer already is left to it, so that whoever waits for this has the last answer, also where it is asked for again meanwhile.
+ */
+async function anew(match: (key: unknown) => boolean): Promise<void> {
+  await client.cancelQueries({ predicate: ({ queryKey, state }) => match(queryKey[0]) && state.data === undefined })
+  await client.invalidateQueries({ predicate: ({ queryKey }) => match(queryKey[0]) })
+}
+
 /** A change that waits for a draft to go into: what goes on once there is one, and what gives it up. */
 interface Homeless {
   go: () => void
@@ -328,7 +338,7 @@ async function write<T>(path: string, body: unknown): Promise<T> {
 export function moveIn(name: string, waits: Homeless): void {
   enter(name)
   client.setQueryData<Project>(['project'], (project) => project && { ...project, fixed: false })
-  void client.invalidateQueries()
+  void anew(() => true)
   waits.go()
 }
 
@@ -379,7 +389,7 @@ export const useDrafts = () =>
     queryFn: async () => {
       const before = client.getQueryData<Besides>(['drafts'])
       const now = await call<Besides>('drafts', undefined, HOME)
-      if (before && before.commit !== now.commit) void client.invalidateQueries({ predicate: ({ queryKey }) => queryKey[0] !== 'drafts' })
+      if (before && before.commit !== now.commit) void anew((key) => key !== 'drafts')
       return now
     },
     refetchInterval: together,
@@ -393,7 +403,7 @@ export const useDraftHere = () =>
       const before = client.getQueryData<Beside>(['draft'])
       const now = await call<Beside>(`drafts/${DRAFT}`, undefined, HOME)
       const work = ({ busy, files, commits }: Beside) => JSON.stringify([busy, files, commits.length])
-      if (before && work(before) !== work(now)) void client.invalidateQueries({ predicate: ({ queryKey }) => queryKey[0] !== 'draft' })
+      if (before && work(before) !== work(now)) void anew((key) => key !== 'draft')
       return now
     },
     enabled: DRAFT !== null,
@@ -401,7 +411,7 @@ export const useDraftHere = () =>
   })
 
 const told = <T, R = void>(send: (asked: T) => Promise<R>) =>
-  useMutation({ mutationFn: send, onSettled: after(() => Promise.all([client.invalidateQueries({ queryKey: ['draft'] }), client.invalidateQueries({ queryKey: ['drafts'] })])) })
+  useMutation({ mutationFn: send, onSettled: after(() => anew((key) => key === 'draft' || key === 'drafts')) })
 const inDraft = <R>(what: string, body?: unknown, method = 'POST') => call<R>(`drafts/${DRAFT}${what}`, body === undefined ? { method } : post(body, method), HOME)
 export const useStartDraft = () => told((asked: { name: string; about: string; along: boolean; task: string }) => call<Beside>('drafts', post(asked), HOME))
 export const useDropDraft = () => useMutation({ mutationFn: () => inDraft<void>('?lost=true', undefined, 'DELETE') })
@@ -421,11 +431,11 @@ export const bare = (tile: Tile) => Object.fromEntries(FIELDS.map((field) => [fi
 const after = (then: () => Promise<unknown>) => (_: unknown, error: Error | null) => (error instanceof Silent ? undefined : then())
 
 /** Everything that a file or a finished solve may have changed is read again. */
-export const refresh = () => client.invalidateQueries({ predicate: ({ queryKey }) => queryKey[0] !== 'jobs' })
+export const refresh = () => anew((key) => key !== 'jobs')
 /** The same, done once what is *first* on screen is there. The rest asks every scenario again, which takes longer. */
 const reread = (first: string) => {
-  void client.invalidateQueries({ predicate: ({ queryKey }) => queryKey[0] !== 'jobs' && queryKey[0] !== first })
-  return client.invalidateQueries({ queryKey: [first] })
+  void anew((key) => key !== 'jobs' && key !== first)
+  return anew((key) => key === first)
 }
 
 /** What a new file has to be told of *filters*. One that is there keeps its own. */
@@ -539,11 +549,11 @@ export const useSolve = () =>
   useMutation({
     mutationFn: (asked: { scenario: string; levers: Record<string, Value> }[]) =>
       Promise.all(asked.map((one) => call<Job>('jobs', post(one)))),
-    onSettled: after(() => client.invalidateQueries({ queryKey: ['jobs'] })),
+    onSettled: after(() => anew((key) => key === 'jobs')),
   })
 
 export const useCancel = () =>
   useMutation({
     mutationFn: (job: number) => call<void>(`jobs/${job}`, { method: 'DELETE' }),
-    onSettled: after(() => client.invalidateQueries({ queryKey: ['jobs'] })),
+    onSettled: after(() => anew((key) => key === 'jobs')),
   })

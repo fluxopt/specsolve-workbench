@@ -42,3 +42,20 @@ jobs:
         working-directory: page
       - run: npm test
         working-directory: page
+
+  # The servers of deploy/, with a stand-in for GitHub.
+  deploy:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: page/package-lock.json
+      - run: npm ci
+        working-directory: page
+      - run: npx playwright install --with-deps chromium
+        working-directory: page
+      - run: sh deploy/test/run.sh

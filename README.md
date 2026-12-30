@@ -138,10 +138,10 @@ is answered at once. A restart loses nothing but the queue of solves. A solve is
 `workbench run` in a process of its own, one at a time. To work on the page itself,
 run `npm run dev` in `page/` beside the server.
 
-There are no users and no passwords. `serve` answers this machine alone unless
-`--host` says otherwise, and then everyone who can reach it can solve, query,
-save dashboards, scenarios and the model, and push a draft to `origin` as you. A page
-of another site that is open in the same browser can change nothing.
+This page is for you alone, and [a team](#for-a-team) has a server with a sign-in.
+`serve` answers this machine only unless `--host` says otherwise, and then everyone who can
+reach it can solve, query, save dashboards, scenarios and the model, and push a draft to
+`origin` as you. A page of another site that is open in the same browser can change nothing.
 
 ## Drafts
 
@@ -157,6 +157,9 @@ own, so the project stays as it is until somebody accepts the change.
 4. *Propose* pushes the branch to `origin` and opens a pull request. Below your text it
    says what the change does to the cost and to the quantities that move most.
    *Discard* removes the draft, and first says what is nowhere else.
+5. Once the project has moved on, *Review* says so, and *Bring it up to date* joins the two
+   line by line. Where both have changed the same lines, it shows them and asks whose stay.
+   Two changes that mathspec does not load together leave the draft as it was.
 
 What is solved already is not solved again. A draft starts with the runs of the project,
 and finds the runs of the other drafts when it asks the same question. All of them share
@@ -170,6 +173,7 @@ uv run workbench draft new cheaper_wind --about 'what if wind costs a third less
 cd runs/.drafts/cheaper_wind/projects/pathway       # new prints this folder
 uv run workbench run
 uv run workbench review --branch                    # what this draft does to the results
+uv run workbench draft update                       # take in what the project has got since
 uv run workbench draft propose --title 'Wind costs a third less'
 ```
 
@@ -177,6 +181,22 @@ uv run workbench draft propose --title 'Wind costs a third less'
 is signed in there. Without it the branch is pushed all the same, and you get the address
 to open the pull request at. Files under `data/` that git ignores are copied into a draft,
 but no pull request has them.
+
+## For a team
+
+[`deploy/`](deploy/README.md) has a server that a team shares, as one `docker compose up` on a
+Linux machine. People sign in with GitHub, and whoever works on the project's repository is
+let in.
+
+- The project changes on GitHub alone. A save there starts a draft and goes on in it, and
+  what is merged is there a minute later.
+- Drafts, commits, solves and pull requests say whose they are.
+- All share one queue, which outlives a restart, and nobody waits for what somebody else has
+  solved already.
+
+The sign-in is [oauth2-proxy](https://github.com/oauth2-proxy/oauth2-proxy). `workbench serve
+--team` takes the name of each person from it, and refuses every request that does not come
+through it.
 
 ## Agents
 
@@ -440,11 +460,12 @@ runs/afd3bce2b5e3/         the archive, as specsolve writes it
 runs/afd3bce2b5e3.json     a digest of each input, the bindings' text, how it ended, who asked and at which commit
 runs/.terms-1/             the terms of its equations, once a chart has asked for them
 runs/.drafts/<name>/       a draft, which is a git worktree with its own runs in it
+runs/.kept/                what discarded drafts have solved, for whoever asks the same next
 ```
 
 specsolve works out the terms of an equation from an archive. That takes about 1.5 seconds
 for a year of hours in 30 regions, once per run, and then they are read from the file.
-`runs/.terms-1/` can be deleted at any time. A draft goes with `workbench draft drop`. Its runs
+`runs/.terms-1/` and `runs/.kept/` can be deleted at any time. A draft goes with `workbench draft drop`. Its runs
 are links to the archives of the project, so they take no room twice.
 
 An infeasible scenario is a run too. It keeps the constraints and bounds that
@@ -488,6 +509,10 @@ names a column the model no longer has is found before anything is solved.
   and it is not dropped with work that is nowhere else unless you say so;
 - an agent that fails, is stopped, or leaves something running ends with all it has started,
   and what it did is a commit;
+- nobody gets an answer from the server of a team without its secret, a change of the project
+  goes through a draft, and every commit is by whoever made it;
+- a draft that is brought up to date has the changes of both or is as it was, and a queue goes
+  on after a restart;
 - requests at the same time do not read each other's answers, a cancelled solve
   leaves nothing behind, and a query that takes too long is stopped.
 
@@ -517,12 +542,17 @@ project:
   one that it is on;
 - a draft is started, changed, pushed and discarded, and an agent in it is followed, stopped
   and asked again;
+- two people change the model at once, both propose it, one change is merged and the other
+  draft catches up; somebody who is signed out signs in again and loses nothing;
 - a broken answer takes its own tile alone, and the page gets over a server that is away;
 - no page logs an error, or is wider than a phone.
 
+`sh deploy/test/run.sh` has the same two people work on the servers of `deploy/`, with the real
+sign-in and a stand-in for GitHub behind it. Somebody who does not work on the repository is
+not let in, and nobody passes for somebody else.
+
 ## Not here yet
 
-Users, an index for thousands of runs, an MCP server for agents that have no shell, and a
-way to bring a draft up to date once its branch has moved on. Merge that branch into the
-draft with git until then. Two processes that solve at once are safe for different questions,
+An index for thousands of runs, an MCP server for agents that have no shell, and agents on
+the server of a team. Two processes that solve at once are safe for different questions,
 and the last one to finish wins where they ask the same.

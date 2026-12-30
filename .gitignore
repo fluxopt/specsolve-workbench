@@ -11,3 +11,5 @@ runs/
 page/node_modules/
 page/test-results/
 src/workbench/page/
+# The keys of a server.
+deploy/.env

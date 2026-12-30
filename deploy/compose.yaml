@@ -1,0 +1,65 @@
+# A workbench for a team: web has the certificate, sign-in asks GitHub who it is, and workbench has the project.
+# Only web can be reached from outside. README.md in this folder says how to set it up.
+name: workbench
+
+services:
+  web:
+    image: caddy:2
+    restart: unless-stopped
+    ports: ["80:80", "443:443"]
+    environment:
+      ADDRESS: ${ADDRESS:?}
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - certificates:/data
+
+  sign-in:
+    image: quay.io/oauth2-proxy/oauth2-proxy:v7.15.6
+    restart: unless-stopped
+    depends_on:
+      workbench: {condition: service_healthy}
+    environment:
+      OAUTH2_PROXY_HTTP_ADDRESS: 0.0.0.0:4180
+      OAUTH2_PROXY_UPSTREAMS: http://workbench:8000
+      OAUTH2_PROXY_REDIRECT_URL: https://${ADDRESS}/oauth2/callback
+      OAUTH2_PROXY_PROVIDER: github
+      OAUTH2_PROXY_CLIENT_ID: ${CLIENT_ID:?}
+      OAUTH2_PROXY_CLIENT_SECRET: ${CLIENT_SECRET:?}
+      # Whoever the repository on GitHub lets in is let in here, whatever their address.
+      OAUTH2_PROXY_GITHUB_REPO: ${REPOSITORY}
+      OAUTH2_PROXY_GITHUB_TOKEN: ${REPOSITORY_KEY}
+      OAUTH2_PROXY_EMAIL_DOMAINS: "*"
+      # Somebody who is not let in gets an error that does not say so.
+      OAUTH2_PROXY_BANNER: The workbench of ${REPOSITORY}. Whoever works on that repository can sign in.
+      OAUTH2_PROXY_FOOTER: "-"
+      # GitHub is asked again after this long, so somebody who leaves the project is out by then.
+      OAUTH2_PROXY_COOKIE_EXPIRE: 12h
+      OAUTH2_PROXY_COOKIE_SECRET: ${COOKIE_SECRET:?}
+      OAUTH2_PROXY_COOKIE_SAMESITE: lax
+      # The page hears that it is signed out, and does not get the page to sign in at as an answer.
+      OAUTH2_PROXY_API_ROUTES: ^/(drafts/[^/]+/)?api/
+      # What the workbench knows the proxy by. It refuses every request without it.
+      OAUTH2_PROXY_BASIC_AUTH_PASSWORD: ${WORKBENCH_SECRET}
+
+  workbench:
+    image: workbench
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile
+    init: true
+    restart: unless-stopped
+    environment:
+      REPOSITORY: ${REPOSITORY:?}
+      FOLDER: ${FOLDER:-}
+      GH_TOKEN: ${REPOSITORY_KEY:?}
+      WORKBENCH_SECRET: ${WORKBENCH_SECRET:?}
+    volumes:
+      - project:/data
+    healthcheck:
+      test: ["CMD", "python", "-c", "import socket; socket.create_connection(('localhost', 8000))"]
+      start_period: 5m
+      start_interval: 1s
+
+volumes:
+  certificates:
+  project:

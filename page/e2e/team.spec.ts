@@ -1,4 +1,8 @@
-/** A project that several people share: who is signed in, changes that go into drafts, and drafts that catch up with what is merged. `gh` stands in for GitHub. */
+/**
+ * A project that several people share: who is signed in, changes that go into drafts, and drafts that catch up with what is
+ * merged. `gh` stands in for GitHub. The test says itself who asks, as the proxy does, unless `TEAM` has the address of
+ * servers with a real one, which `deploy/test/run.sh` starts.
+ */
 import { execFileSync } from 'node:child_process'
 import { mkdtempSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -6,15 +10,25 @@ import { dirname, join } from 'node:path'
 
 import { expect, test as base, type Page } from '@playwright/test'
 
+const { TEAM } = process.env
 /** What the proxy sends along with every request of somebody who has signed in. */
-const signed = (person: string) => ({ authorization: `Basic ${Buffer.from(`${person}:the secret of the tests`).toString('base64')}` })
+const signed = (person: string, secret = 'the secret of the tests') => ({ authorization: `Basic ${Buffer.from(`${person}:${secret}`).toString('base64')}` })
+async function signIn(page: Page, person: string) {
+  if (!TEAM) return page.context().setExtraHTTPHeaders(signed(person))
+  await page.goto('/')
+  await page.getByRole('button', { name: 'Sign in with GitHub' }).click()
+  await page.getByRole('link', { name: person }).click()
+  await page.waitForURL(`${TEAM}/**`)
+}
+const signOut = (page: Page) => (TEAM ? page.context().clearCookies() : page.context().setExtraHTTPHeaders({}))
 
 /** The page as each person has it, in a browser of their own. */
 const test = base.extend<{ as: (person: string) => Promise<Page> }>({
   as: async ({ browser }, use) => {
     await use(async (person) => {
-      const context = await browser.newContext({ baseURL: 'http://localhost:8770', extraHTTPHeaders: signed(person) })
+      const context = await browser.newContext({ baseURL: TEAM ?? 'http://localhost:8770', ignoreHTTPSErrors: true })
       const page = await context.newPage()
+      await signIn(page, person)
       page.on('pageerror', (error) => expect.soft(error.message, `an uncaught error on the page of ${person}`).toBe(''))
       return page
     })
@@ -60,7 +74,7 @@ async function propose(page: Page, called: string) {
 /** Merge the branch of a draft on origin as GitHub does with *Squash and merge*. */
 async function merge(page: Page, called: string) {
   const { path } = (await (await page.request.get(`/api/drafts/${called}`)).json()) as { path: string }
-  const origin = join(dirname(path.split('/runs/')[0]!), 'origin.git')
+  const origin = TEAM ? 'git://localhost/owner/name' : join(dirname(path.split('/runs/')[0]!), 'origin.git')
   const folder = mkdtempSync(join(tmpdir(), 'merge-'))
   const git = (...command: string[]) => execFileSync('git', ['-c', 'user.name=reviewer', '-c', 'user.email=r@example.com', ...command], { cwd: folder, stdio: 'pipe' })
   git('clone', '-q', origin, '.')
@@ -94,7 +108,7 @@ test('two people change the model at once, one change is merged, and the other c
   await expect(panel(ben).getByRole('button', { name: 'Push what is new…' })).toBeVisible()
   await panel(ada).getByRole('button', { name: 'Discard…' }).click()
   await dialog(ada).getByRole('button', { name: 'Discard it' }).click()
-  await expect(ada).toHaveURL(/8770\/#\/boards/)
+  await expect(ada).toHaveURL(/\/\/[^/]+\/#\/boards/)
 })
 
 test('where both have changed the same lines, somebody says whose stay', async ({ as }) => {
@@ -136,9 +150,54 @@ test('a board of the project is saved in a draft, which the page goes on in', as
   await page.getByRole('button', { name: 'Save', exact: true }).click()
   await expect(page.getByRole('link', { name: 'Ours again' }), 'the next save goes there without a question').toBeVisible()
   await page.goBack()
-  await expect(page).toHaveURL(/8770\/#\/boards\/pathway/)
+  await expect(page).toHaveURL(/\/\/[^/]+\/#\/boards\/pathway/)
   await expect(page.getByRole('link', { name: 'Ours' }), 'the project is as it was').toHaveCount(0)
   await expect(switcher(page)).not.toContainText('our-board')
+})
+
+test('what a draft was like before a save is not taken for what it is like after it', async ({ as }) => {
+  const page = await as('ada')
+  await page.goto('/#/boards/pathway')
+  await page.getByLabel('Title of the board').fill('Early')
+  await page.evaluate(() => {
+    const { fetch } = window
+    const [read, saved] = [Promise.withResolvers<void>(), Promise.withResolvers<void>()]
+    const early = new Set(['drafts/early', 'changes?since=main'])
+    window.fetch = async (asked, how) => {
+      const isSave = how?.method === 'PUT'
+      if (isSave) await read.promise
+      const response = await fetch(asked, how)
+      if (isSave) setTimeout(saved.resolve, 500)
+      if (early.delete(String(asked).split('api/')[1]!)) {
+        if (early.size === 0) read.resolve()
+        await saved.promise
+      }
+      return response
+    }
+  })
+  await page.getByRole('button', { name: 'Save in a draft…' }).click()
+  await name(page, 'early')
+  await expect(page.getByRole('link', { name: '1 file changed' })).toBeVisible({ timeout: 5_000 })
+  await page.getByRole('link', { name: 'Review' }).click()
+  await expect(panel(page).getByRole('button', { name: 'Propose…' })).toBeEnabled({ timeout: 5_000 })
+})
+
+test('a second save right after the first is of what the first has written', async ({ as }) => {
+  const page = await as('ada')
+  await page.request.post('/api/drafts', { data: { name: 'twice' } })
+  await page.goto('/drafts/twice/#/boards/pathway')
+  const title = page.getByLabel('Title of the board')
+  await title.fill('Once')
+  await page.route('**/api/dashboards/pathway?**', async (route) => {
+    await page.waitForTimeout(1_500)
+    await route.continue()
+  })
+  await page.getByRole('button', { name: 'Save', exact: true }).click()
+  await expect(page.getByRole('status').filter({ hasText: 'Your changes are not in' })).toHaveCount(0)
+  await title.fill('Twice')
+  await page.getByRole('button', { name: 'Save', exact: true }).click()
+  await expect(page.getByRole('link', { name: 'Twice' })).toBeVisible()
+  await page.unrouteAll({ behavior: 'ignoreErrors' })
 })
 
 test('what was tried on the project is kept in a draft, with its answer', async ({ as }) => {
@@ -185,13 +244,13 @@ test('whoever is signed out signs in again and goes on', async ({ as }) => {
   const page = await as('ada')
   await page.goto('/#/boards/pathway')
   await page.getByLabel('Title of the board').fill('Mine')
-  await page.context().setExtraHTTPHeaders({})
+  await signOut(page)
   await page.getByRole('button', { name: 'Save in a draft…' }).click()
   await dialog(page).getByLabel('Name', { exact: true }).fill('too-late')
   await dialog(page).getByRole('button', { name: 'Start it and save' }).click()
   await expect(dialog(page).getByRole('alert')).toContainText('You are no longer signed in')
   await expect(page.locator('.away').getByRole('link', { name: 'Sign in' })).toHaveAttribute('target', '_blank')
-  await page.context().setExtraHTTPHeaders(signed('ada'))
+  await signIn(TEAM ? await page.context().newPage() : page, 'ada')
   await expect(page.locator('.away')).toHaveCount(0)
   await dialog(page).getByRole('button', { name: 'Start it and save' }).click()
   await expect(page).toHaveURL(/\/drafts\/too-late\/#\/boards\/pathway/)
@@ -206,4 +265,34 @@ test('a project that cannot follow its repository says so', async ({ as }) => {
   })
   await page.goto('/')
   await expect(page.locator('main').getByRole('alert')).toHaveText('The project here does not follow its repository. git says: Not possible to fast-forward')
+})
+
+test.describe('the proxy', () => {
+  test.skip(!TEAM, 'there is none')
+
+  test('lets in whoever may work on the repository, and nobody else', async ({ as, browser }) => {
+    const nobody = (await browser.newContext({ baseURL: TEAM, ignoreHTTPSErrors: true })).request
+    expect((await nobody.get('/api/project')).status()).toBe(401)
+    expect((await nobody.get('/drafts/one/api/project')).status()).toBe(401)
+    expect(await (await nobody.get('/')).text(), 'the page to sign in at').toContain('Sign in with GitHub')
+    expect((await nobody.get('/api/project', { headers: { ...signed('ada', 'a secret that only a test has'), 'x-forwarded-user': 'ada' } })).status(), 'even with the secret').toBe(401)
+    const eve = await as('eve')
+    await expect(eve.getByText('Internal Server Error').or(eve.getByText('Forbidden')).first()).toBeVisible()
+    expect((await eve.request.get('/api/project')).status()).toBe(401)
+  })
+
+  test('says who asks, whatever they say themselves', async ({ as }) => {
+    const ada = await as('ada')
+    await expect(ada.getByRole('button', { name: 'Signed in as ada' })).toBeVisible()
+    for (const secret of ['a guess', 'a secret that only a test has'])
+      expect(await (await ada.request.get('/api/project', { headers: { ...signed('ben', secret), 'x-forwarded-user': 'ben' } })).json()).toMatchObject({ person: 'ada', fixed: true })
+  })
+
+  test('signs out', async ({ as }) => {
+    const ada = await as('ada')
+    await ada.getByRole('button', { name: 'Signed in as ada' }).click()
+    await ada.getByRole('link', { name: 'Sign out' }).click()
+    await expect(ada.getByRole('button', { name: 'Sign in with GitHub' })).toBeVisible()
+    expect((await ada.request.get('/api/project')).status()).toBe(401)
+  })
 })

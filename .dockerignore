@@ -1,0 +1,12 @@
+# What `deploy/Dockerfile` needs and no more, so that no build of this machine and no secret gets into the image.
+*
+!deploy/serve.sh
+!page
+!pyproject.toml
+!README.md
+!src
+!uv.lock
+**/__pycache__
+page/node_modules
+page/test-results
+src/workbench/page

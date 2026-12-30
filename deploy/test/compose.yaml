@@ -1,0 +1,32 @@
+# Over ../compose.yaml: the same servers with a stand-in for GitHub, so that they can be tried on one machine
+# without an app, a key or an address there. `github` signs in whoever clicks a name, and has the repository.
+services:
+  sign-in:
+    environment:
+      OAUTH2_PROXY_LOGIN_URL: http://localhost:8771/login/oauth/authorize
+      OAUTH2_PROXY_REDEEM_URL: http://github:8771/login/oauth/access_token
+      OAUTH2_PROXY_VALIDATE_URL: http://github:8771/
+
+  workbench:
+    depends_on:
+      github: {condition: service_healthy}
+    environment:
+      GIT_CONFIG_COUNT: 1
+      GIT_CONFIG_KEY_0: url.git://github/.insteadOf
+      GIT_CONFIG_VALUE_0: https://github.com/
+    volumes:
+      - ../page/e2e/gh:/usr/local/bin/gh:ro
+
+  github:
+    image: workbench
+    pull_policy: never
+    init: true
+    command: ["/app/.venv/bin/python", "/github.py"]
+    ports: ["127.0.0.1:8771:8771", "127.0.0.1:9418:9418"]
+    volumes:
+      - ./test/github.py:/github.py:ro
+      - ../projects:/projects:ro
+    healthcheck:
+      test: ["CMD", "python", "-c", "import socket; socket.create_connection(('localhost', 8771))"]
+      start_period: 1m
+      start_interval: 1s
