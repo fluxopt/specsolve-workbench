@@ -493,10 +493,12 @@ class _Entry:
                 found += self._uneven(dim, parts)
             elif dim in self.tile.every and (cut := self._cut(dim)):
                 found.append(f'{cut} not whole, so less is added up there.')
+            elif isinstance(self.tile.every.get(dim), int):
+                found += self._uneven(dim, [])
         return found
 
     def _uneven(self, dim: str, parts: list[str]) -> list[str]:
-        """Whether some of *parts* have fewer labels of *dim* than others, as the hours that a cut day has not."""
+        """Whether some of *parts*, or else some steps, have fewer labels of *dim* than others, as the hours that a cut day has not."""
         step = [self._step(dim, sql.name(dim))] if dim in self.tile.every else []
         labels = f'(select distinct {sql.name(dim)} from {self._labels(dim)}{self._where([dim])})'
         rows = self.warehouse.query(
@@ -504,7 +506,7 @@ class _Entry:
         )
         if rows['n'].n_unique() < 2:
             return []
-        words = ' and '.join(PARTS[one.rpartition('.')[2]].words for one in parts)
+        words = ' and '.join(PARTS[one.rpartition('.')[2]].words for one in parts) or f'step of {self.tile.every[dim]}'
         return [f'Not every {words} has as many labels of {dim}, so less is added up at some.']
 
     def _cut(self, dim: str) -> str:

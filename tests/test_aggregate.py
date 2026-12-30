@@ -423,6 +423,17 @@ def test_a_number_goes_in_steps_from_its_first_label(solved):
     assert found['rows']['hour'].to_list() == [0, 6, 12, 18]
     assert found['rows']['value'].to_list() == pytest.approx([sum(load[at : at + 6]) for at in range(0, 24, 6)])
     assert found['mind'] == [], 'every step is whole'
+    kept = [hour for hour in range(24) if hour not in (7, 8)]
+    found = drawn(
+        (project, runs),
+        show='load',
+        mark='line',
+        x='hour',
+        every={'hour': 6},
+        over={'hour': 'sum'},
+        at=at | {'hour': kept},
+    )
+    assert found['mind'] == ['Not every step of 6 has as many labels of hour, so less is added up at some.']
 
 
 def test_what_a_sweep_hands_on_is_a_stock_along_it(solved):
