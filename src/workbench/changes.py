@@ -4,10 +4,12 @@ from __future__ import annotations
 
 import difflib
 import io
+import re
 import subprocess
 import tarfile
 import tempfile
-from collections.abc import Mapping
+from collections.abc import Iterator, Mapping
+from contextlib import contextmanager, suppress
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -15,7 +17,7 @@ from typing import Any
 from workbench import git
 from workbench.memory import ASKING
 from workbench.project import Project, ProjectError, Value
-from workbench.runs import Asked, every, held, named, note
+from workbench.runs import Asked, Run, every, held, named, note
 
 #: What the branch of a draft starts with, before the draft's name.
 DRAFT = 'draft/'
@@ -34,25 +36,57 @@ def read(project: Project, runs: Path, since: str = 'HEAD') -> dict[str, Any] | 
 
     Returns:
         ``commit``, the one compared with; ``branch``, whether ``main`` would be
-        another; ``files``, each with its ``path``, ``state`` and ``diff``; and
+        another; ``files``, each with its ``path``, ``state`` and ``diff``;
         ``scenarios``, each that asks another question now, with the run that
-        would answer it ``before`` and ``now`` and whether each is there.
+        would answer it ``before`` and ``now`` and whether each is there; and
+        ``boards``, the dashboards that are written otherwise or draw a view
+        that is, which :func:`workbench.redrawn.read` has with their charts.
         ``None`` outside a git repository, or before its first commit.
     """
     root = project.root
-    head = git.asked(root, 'rev-parse', '--short=12', 'HEAD')
-    if head is None:
+    commit = compared(root, since)
+    if commit is None:
         return None
-    start = left(root)
-    commit = start or head if since == 'main' else head
     files = _files(root, commit)
-    asking = any(file['path'].split('/')[0] in ASKING for file in files)
+    changed = [file['path'] for file in files]
     return {
-        'commit': commit.strip()[:12],
-        'branch': start is not None,
+        'commit': commit[:12],
+        'branch': left(root) is not None,
         'files': files,
-        'scenarios': _scenarios(project, runs, commit) if asking else [],
+        'scenarios': _scenarios(project, runs, commit) if asks(changed) else [],
+        'boards': _boards(project, changed),
     }
+
+
+def compared(root: Path, since: str) -> str | None:
+    """The commit that *since* stands for, as :func:`read` takes it, or ``None`` where there is none."""
+    head = git.asked(root, 'rev-parse', 'HEAD')
+    return head and ((left(root) if since == 'main' else None) or head).strip()
+
+
+def asks(changed: list[str]) -> bool:
+    """Whether a scenario may ask something else once the files *changed* are other ones."""
+    return any(path.split('/')[0] in ASKING for path in changed)
+
+
+def _boards(project: Project, changed: list[str]) -> list[str]:
+    """The dashboards whose file is among those *changed*, or a view that one of their tiles draws."""
+    views = {Path(path).stem for path in changed if path.startswith('views/')}
+    drawing = [
+        name
+        for name, board in (project.dashboards if views else {}).items()
+        if any(tile.view and views & reads(project, tile.view) for tile in board.tiles)
+    ]
+    return sorted({*drawing, *(Path(path).stem for path in changed if path.startswith('dashboards/'))})
+
+
+def reads(project: Project, view: str) -> set[str]:
+    """*view*, and every other one that it reads."""
+    found, left = set(), [view]
+    while left:
+        found.add(one := left.pop())
+        left += (set(re.findall(r'\w+', project.views.get(one, ''))) & project.views.keys()) - found
+    return found
 
 
 def left(root: Path) -> str | None:
@@ -103,8 +137,7 @@ def _text(file: Path) -> str | None:
 def _scenarios(project: Project, runs: Path, commit: str) -> list[dict[str, Any]]:
     """Every scenario whose question is another than it was at *commit*."""
     now = {name: _asked(project, name) for name in project.scenarios}
-    with tempfile.TemporaryDirectory(prefix='workbench-') as folder:
-        old = _committed(project.root, commit, Path(folder))
+    with committed(project.root, commit) as old:
         before = {name: _asked(old, name) for name in old.scenarios} if old else {}
         for name, asked in before.items():
             if isinstance(asked, str) and asked != now.get(name) and (one := held(project, runs, asked)):
@@ -128,18 +161,26 @@ def _then(levers: Mapping[str, Value], root: Path, commit: str) -> Asked:
     return Asked(dict(levers), at.isoformat(timespec='milliseconds'), commit[:12])
 
 
-def _committed(root: Path, commit: str, folder: Path) -> Project | None:
-    """The project folder as it was at *commit*, or ``None`` where it was no project yet."""
+def answers(old: Project, runs: Path) -> dict[str, Run]:
+    """The run that each scenario of *old* asks for, where it was solved."""
+    known = {one.run: one for one in every(runs)}
+    asked = {name: _asked(old, name) for name in old.scenarios}
+    return {name: known[run] for name, run in asked.items() if isinstance(run, str) and run in known}
+
+
+@contextmanager
+def committed(root: Path, commit: str) -> Iterator[Project | None]:
+    """The project folder as it was at *commit*, for as long as it is asked, or ``None`` where it was no project yet."""
     packed = subprocess.run(['git', 'archive', '--format=tar', commit, '.'], cwd=root, capture_output=True)
-    if packed.returncode:
-        return None
-    with tarfile.open(fileobj=io.BytesIO(packed.stdout)) as tar:
-        tar.extractall(folder, filter='data')
-    try:
-        old = Project(folder)
-        return old if old.scenarios else None
-    except ProjectError:
-        return None
+    with tempfile.TemporaryDirectory(prefix='workbench-') as folder:
+        old = None
+        if not packed.returncode:
+            with tarfile.open(fileobj=io.BytesIO(packed.stdout)) as tar:
+                tar.extractall(folder, filter='data')
+            with suppress(ProjectError):
+                old = Project(folder)
+                old = old if old.scenarios else None
+        yield old
 
 
 def _asked(project: Project, scenario: str) -> str | list[str]:

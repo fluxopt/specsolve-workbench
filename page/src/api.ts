@@ -118,6 +118,8 @@ export interface Tile {
   duration: string[] | null
   /** The scenario that the others are held against: what is drawn is the change from it. */
   against: string | null
+  /** Other entries as lines over the chart, by name or with what they do otherwise. A file has them, and the page keeps them. */
+  lines: (string | { show: string; title: string; at: Record<string, Cell | Cell[]>; over: Record<string, How> })[]
   /** Where the axis of the number starts and ends, or the colours of cells, with `null` for an end that the rows decide. */
   axis: [number | null, number | null] | null
   /** `size` puts the names of bars and cells from the largest to the smallest. */
@@ -127,6 +129,8 @@ export interface Tile {
   place: Place
 }
 export type Labels = Record<string, Cell[]>
+/** A line over a chart: its numbers, what was done to them where that is not what the chart says of its own, and what to mind in them. */
+export type Crossed = { name: string } & ({ problem: string } | (Table & { said: string; mind: string[] }))
 /** What the server says of the rows of a tile: of an entry all but the last, and of a map the last two. */
 export interface Drawing {
   /** What was done to the numbers, and what there is to mind in them. */
@@ -140,6 +144,7 @@ export interface Drawing {
   /** The longitude and the latitude of each label, by the column that has it, and the file that says so. */
   places?: Record<string, { file: string; at: Record<string, [number, number]> }>
   terms?: Terms
+  crossed?: Crossed[]
 }
 export type Shown = Tile & ({ problem: string } | (Table & Drawing))
 export interface Filter {
@@ -197,6 +202,25 @@ export interface Changes {
   branch: boolean
   files: { path: string; state: 'added' | 'changed' | 'removed'; diff: string[]; left: number }[]
   scenarios: { scenario: string; state: 'added' | 'changed' | 'removed'; before: Asking | null; now: Asking | null }[]
+  /** The boards that are written otherwise or draw a view that is, by the names of their files. */
+  boards: string[]
+}
+/** A tile that is written otherwise, as it was and as it is, with the keys and the files that make it so. */
+export interface Redrawn {
+  by: string[]
+  was: Shown | null
+  now: Shown | null
+}
+/** A board beside what it was, as `redrawn.py` has it. */
+export interface ChangedBoard {
+  title: string
+  by: string[]
+  tiles: Redrawn[]
+  same: number
+  moved: number
+  labels: Labels
+  apart: boolean
+  unread: string | null
 }
 /** The run that would answer a scenario, and whether it is there, or why there can be none. */
 export type Asking = { run: string; solved: boolean } | { problems: string[] }
@@ -326,6 +350,13 @@ export const useTile = (tile: Tile | null, cases: Record<string, string> | null 
 
 export const useChanges = (since: 'HEAD' | 'main') =>
   useQuery({ queryKey: ['changes', since], queryFn: () => call<Changes | null>(`changes?since=${since}`), staleTime: 20_000 })
+
+/** A board that has changed, there or removed, as it was beside what it is, of some *cases*. */
+export const useChangedBoard = (since: 'HEAD' | 'main', name: string, cases: string[]) =>
+  useQuery({
+    queryKey: ['changes', since, name, cases],
+    queryFn: () => call<ChangedBoard>(`changes/${since}/${encodeURIComponent(name)}?${new URLSearchParams(cases.map((one) => ['scenario', one]))}`),
+  })
 
 /** The drafts of the project, wherever this page is. */
 export const useDrafts = () => useQuery({ queryKey: ['drafts'], queryFn: () => call<Besides>('drafts', undefined, HOME) })

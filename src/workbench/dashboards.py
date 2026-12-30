@@ -14,9 +14,10 @@ from pathlib import Path
 from typing import Any
 
 import polars as pl
+from pydantic import ValidationError
 
 from workbench import aggregate, places, sql, terms
-from workbench.project import CHANNELS, Dashboard, Project, ProjectError, Tile
+from workbench.project import CHANNELS, Dashboard, Line, Project, ProjectError, Tile
 from workbench.warehouse import SEARCHED, SECONDS, Warehouse
 
 #: What a summary has to be narrowed by.
@@ -60,6 +61,11 @@ def check(
                     problems.append(f'{where}: tiles.{at}: against: scenarios/{tile.against}.yaml does not exist')
                 elif nowhere := places.missing(project, tile, aliases):
                     problems.append(f'{where}: tiles.{at}: {nowhere}')
+                else:
+                    for line in tile.crossing:
+                        found = _columns(Tile(title='A line', show=line.show), views, tables, limits)
+                        if wrong := _amiss(project, tile, schema, line, found, held):
+                            problems.append(f'{where}: tiles.{at}: {wrong}')
             elif tile.view not in project.views:
                 problems.append(f'{where}: tiles.{at}: views/{tile.view}.sql does not exist')
         for column in dashboard.filters:
@@ -151,14 +157,85 @@ def _unsettled(tile: Tile, schema: Mapping[str, pl.DataType], held: set[str], we
         )
     if wrong := _parted(tile, schema):
         return wrong
-    held = held | {column for column, kept in tile.at.items() if len(_listed(kept)) == 1}
-    shown = {*tile.channels, *lasting, *tile.parts.values()} | tile.over.keys()
-    if loose := [column for column in dims if column not in shown | held]:
+    if loose := _loose(tile, dims, held):
         return (
             f"nothing says what to do with '{loose[0]}'. "
             "Draw it as x, color or facet, hold it at one label with 'at', or add it up with 'over'"
         )
     return None
+
+
+def _loose(tile: Tile, dims: Sequence[str], held: set[str]) -> list[str]:
+    """Which of *dims* are on no channel of *tile*, at no one label and not put together."""
+    one = held | {column for column, kept in tile.at.items() if len(_listed(kept)) == 1}
+    shown = {*tile.channels, *(tile.duration or []), *tile.parts.values()} | tile.over.keys()
+    return [column for column in dims if column not in shown | one]
+
+
+def _crossed(
+    tile: Tile, line: Line, schema: Mapping[str, pl.DataType] | str, held: set[str], weights: Mapping[str, str]
+) -> Tile:
+    """*line* over *tile* as a tile of its own, which has one number at each place across a panel.
+
+    Args:
+        tile: The tile that the line is drawn over.
+        line: One of its lines.
+        schema: The columns of the entry of the line, or why there are none.
+        held: What a filter holds at one label.
+        weights: The parameter that each dimension counts by, as project.yaml has it.
+
+    Raises:
+        ProjectError: What the line says of a dimension that its entry does not have, or the first it leaves open.
+    """
+    if isinstance(schema, str):
+        raise ProjectError(f'lines: {schema}')
+    dims = _dims(schema)
+    try:
+        one = tile.under(line, dims)
+    except ValidationError as error:
+        raise ProjectError(f'lines: {line.name}: {error.errors()[0]["msg"].removeprefix("Value error, ")}') from error
+    held = held - one.at.keys()
+    if loose := _loose(one, dims, held):
+        how = 'mean' if loose[0] == 'scenario' else 'sum'
+        raise ProjectError(
+            f"lines: nothing says what {line.name} does with '{loose[0]}', and a line has one number at each place. "
+            f"Put it together, as {{show: {line.show}, over: {{{loose[0]}: {how}}}}}, or hold it at one label with 'at'"
+        )
+    if wrong := _unsettled(one, schema, held, weights):
+        raise ProjectError(f'lines: {line.name}: {wrong}')
+    return one
+
+
+def _amiss(
+    project: Project,
+    tile: Tile,
+    schema: Mapping[str, pl.DataType],
+    line: Line,
+    found: Mapping[str, pl.DataType] | str,
+    held: set[str],
+) -> str | None:
+    """What keeps *line* from being drawn over *tile*, as far as that is known before anything is solved."""
+    try:
+        one = _crossed(tile, line, found, held, project.settings.weights)
+    except ProjectError as error:
+        return str(error)
+    unit, other = _unit(tile, schema, project), _unit(one, found, project)
+    return _unlike(tile, line, unit, other) if unit and other and unit != other else None
+
+
+def _unlike(tile: Tile, line: Line, unit: str, other: str) -> str:
+    return (
+        f'lines: {line.name} is in {other} and {tile.show} in {unit}, and a chart has one axis. '
+        'Give it a tile of its own'
+    )
+
+
+def _unit(tile: Tile, schema: Mapping[str, pl.DataType], project: Project) -> str | None:
+    """What *tile* is in, where that is what project.yaml says of its entry: a sum over a time makes something else of it."""
+    settings = project.settings
+    if any(how == 'sum' and (dim in settings.weights or _is_scale(schema[dim])) for dim, how in tile.over.items()):
+        return None
+    return settings.unit(tile.show if tile.show.startswith(('dual.', 'terms.')) else f'.{tile.show.rpartition(".")[2]}')
 
 
 def _parted(tile: Tile, schema: Mapping[str, pl.DataType]) -> str | None:
@@ -241,7 +318,8 @@ def read(project: Project, name: str, chosen: Mapping[str, Sequence[str]], *, ru
         its ``rows`` or the ``problem`` that kept it from having any. A summary
         has neither, because :mod:`workbench.effects` makes it, and no more has a text. A tile of
         an entry also has what was ``said`` of how its numbers were put
-        together, and what there is to ``mind`` in them.
+        together, and what there is to ``mind`` in them. One with ``lines`` has
+        the same of each as ``crossed``, with its ``name``.
 
     Raises:
         ProjectError: No dashboard by that name, or no run to read.
@@ -249,27 +327,32 @@ def read(project: Project, name: str, chosen: Mapping[str, Sequence[str]], *, ru
     if name not in project.dashboards:
         raise ProjectError(f'dashboards/{name}.yaml does not exist. There are: {", ".join(project.dashboards)}')
     dashboard = project.dashboards[name]
-    page = _Page(Warehouse(project, runs), dashboard)
-    filters = [page.filter(column, pick, chosen.get(column, [])) for column, pick in dashboard.filters.items()]
+    page = Page(Warehouse(project, runs), dashboard)
+    filters = page.filters(chosen)
     tiles = [tile.model_dump() | page.draw(tile, filters) for tile in dashboard.tiles]
     return dashboard.model_dump() | {'filters': filters, 'tiles': tiles, 'labels': page.colours()}
 
 
 def draw(warehouse: Warehouse, tile: Tile) -> dict[str, Any]:
     """One tile on its own, as :func:`read` returns it, with the ``labels`` it is drawn by."""
-    page = _Page(warehouse, Dashboard(title=tile.title, tiles=[tile]))
+    page = Page(warehouse, Dashboard(title=tile.title, tiles=[tile]))
     return tile.model_dump() | page.draw(tile, []) | {'labels': page.colours()}
 
 
-class _Page:
+class Page:
     """A dashboard over the runs as they are now."""
 
     def __init__(self, warehouse: Warehouse, dashboard: Dashboard) -> None:
         self.warehouse, self.dashboard = warehouse, dashboard
         self.tiles = [tile for tile in dashboard.tiles if tile.text is None]
         self.schemas = {_named(tile): self._schema(tile) for tile in self.tiles}
+        self.schemas |= {
+            (None, line.show): self._schema(Tile(title='A line', show=line.show))
+            for tile in self.tiles
+            for line in tile.crossing
+        }
         self.drawn = self._drawn()
-        self.parts = {tile.show: warehouse.parts(tile.show.removeprefix('terms.')) for tile in self._balances()}
+        self.parts = {show: warehouse.parts(show.removeprefix('terms.')) for show in self._balances()}
         self.present = {column: self._present(column) for column in {**dashboard.filters, **self.drawn}}
         self.labels = {column: labelled(warehouse, column, present) for column, present in self.present.items()}
         if self.parts and terms.TERM in self.labels:
@@ -280,12 +363,16 @@ class _Page:
         """Every label of each column a chart reads as labels, in order."""
         return {column: self.labels[column] for column in self.drawn}
 
-    def _balances(self) -> list[Tile]:
-        """The tiles that take an equation apart, but for one that cannot be."""
+    def columns(self, tile: Tile) -> pl.Schema | str:
+        """The columns that *tile*, which is no text, may name, or why there are none."""
+        return self.schemas[_named(tile)]
+
+    def _balances(self) -> list[str]:
+        """Every equation that a tile or a line takes apart, but for one that cannot be."""
         return [
-            tile
-            for tile in self.tiles
-            if (tile.show or '').startswith('terms.') and not isinstance(self.schemas[_named(tile)], str)
+            show
+            for (_, show), schema in self.schemas.items()
+            if (show or '').startswith('terms.') and not isinstance(schema, str)
         ]
 
     def _schema(self, tile: Tile) -> pl.Schema | str:
@@ -330,12 +417,16 @@ class _Page:
         """Every column a chart reads as labels: all but the number it draws, and a scale such as a time."""
         found = {}
         for tile in self.tiles:
-            schema = self.schemas[_named(tile)]
+            schema = self.columns(tile)
             if not (isinstance(schema, str) or _mismatch(tile.drawn, _made(tile, schema))):
                 found |= dict.fromkeys(_labelled(tile.drawn, _made(tile, schema)))
         return found
 
-    def filter(self, column: str, pick: str, chosen: Sequence[str]) -> dict[str, Any]:
+    def filters(self, chosen: Mapping[str, Sequence[str]]) -> list[dict[str, Any]]:
+        """Each filter of the dashboard with the labels there are, and those that are kept of the ones *chosen*."""
+        return [self._filter(column, pick, chosen.get(column, [])) for column, pick in self.dashboard.filters.items()]
+
+    def _filter(self, column: str, pick: str, chosen: Sequence[str]) -> dict[str, Any]:
         options = [label for label in self.labels[column] if label in self.present[column]]
         kept = [option for option in options if str(option) in chosen]
         if pick == 'one':
@@ -346,7 +437,7 @@ class _Page:
         """The rows of *tile*, or the problem that keeps it from having any."""
         if tile.summary or tile.text is not None:
             return {}
-        schema = self.schemas[_named(tile)]
+        schema = self.columns(tile)
         if isinstance(schema, str):
             return {'problem': schema}
         kept = {one['column']: one['chosen'] for one in filters if one['column'] in schema}
@@ -363,11 +454,41 @@ class _Page:
                 said |= {'lasting': drawn.lasting} if tile.duration else {}
                 said |= {'rate': drawn.rate} if tile.mark == 'map' else {}
                 said |= {'terms': terms.told(self.parts[tile.show])} if tile.show in self.parts else {}
+                if tile.lines:
+                    said['crossed'] = [self._over(tile, line, drawn, filters) for line in tile.crossing]
             said |= places.drawn(self.warehouse.project, tile, self.warehouse.aliases)
         except ProjectError as error:
             return {'problem': str(error)}
         found = problem(tile.drawn, rows)
         return {'problem': found} if found else {'rows': rows, **said}
+
+    def _over(self, tile: Tile, line: Line, chart: aggregate.Drawn, filters: list[dict[str, Any]]) -> dict[str, Any]:
+        """The rows of *line* over *tile*, with what was done to them where that is not what the *chart* says of its own.
+
+        Or the problem that keeps it from having any, such as another unit,
+        for which there is no axis. The chart stays without it.
+        """
+        schema = self.schemas[None, line.show]
+        kept = {} if isinstance(schema, str) else {f['column']: f['chosen'] for f in filters if f['column'] in schema}
+        held = {column for column, labels in kept.items() if len(labels) == 1}
+        try:
+            one = _crossed(tile, line, schema, held, self.warehouse.project.settings.weights)
+            found = aggregate.draw(self.warehouse, one, kept, ROWS + 1)
+            if found.unit and chart.unit and found.unit != chart.unit:
+                raise ProjectError(_unlike(tile, line, chart.unit, found.unit))
+            if found.rows.height > ROWS:
+                raise ProjectError(f"lines: {line.name} has more than {ROWS:,} rows. Take fewer steps with 'every'")
+        except ProjectError as error:
+            return {'name': line.name, 'problem': str(error)}
+        mind = [words for words in found.mind if words not in chart.mind]
+        if not (found.unit and chart.unit):
+            mind.append(
+                f"Whether it is in what {tile.show} is in is not known, because 'units' in project.yaml does not say."
+            )
+        if found.rows.is_empty():
+            mind.append('It has no row for this selection, so it is not drawn.')
+        said = '' if found.said == chart.said else found.said
+        return {'name': line.name, 'rows': found.rows, 'said': said, 'mind': mind}
 
 
 def _named(tile: Tile) -> tuple[str | None, str | None]:

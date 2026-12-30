@@ -53,6 +53,14 @@ def test_a_single_solve_with_dates_and_a_mapping_has_no_problem(dispatch, capsys
     assert checked(dispatch({'views/out.sql': 'select time, unit, value from p'}), capsys) == []
 
 
+#: Output by technology on a winter day, with room for what goes over it.
+LINED = """
+    title: M
+    tiles:
+      - {{title: T, show: p, mark: area, x: hour, color: generator, facet: scenario, at: {{year: 2045, day: winter}}, lines: [{}]}}
+    """
+
+
 @pytest.mark.parametrize(
     ('files', 'message'),
     [
@@ -114,6 +122,20 @@ def test_a_single_solve_with_dates_and_a_mapping_has_no_problem(dispatch, capsys
         pytest.param({'dashboards/mine.yaml': 'title: M\ntiles: [{title: T, view: capacity, at: {year: 2030}}]'}, "tiles.0: 'at', 'range', 'every', 'over', 'duration' and 'against' go with 'show'", id='tile: a view held at a label'),
         pytest.param({'dashboards/mine.yaml': 'title: M\ntiles: [{title: T, view: capacity, against: base}]'}, "tiles.0: 'at', 'range', 'every', 'over', 'duration' and 'against' go with 'show'", id='tile: a view against a scenario'),
         pytest.param({'dashboards/mine.yaml': 'title: M\ntiles: [{title: T, view: capacity, mark: line, y: capacity, duration: [year]}]'}, "tiles.0: 'at', 'range', 'every', 'over', 'duration' and 'against' go with 'show'", id='tile: a duration curve of a view'),
+        pytest.param({'dashboards/mine.yaml': 'title: M\ntiles: [{title: T, view: capacity, mark: line, x: year, y: mw, lines: [load]}]'}, "tiles.0: 'lines' go over the chart of an entry, so they go with 'show'", id='tile: a line over a view'),
+        pytest.param({'dashboards/mine.yaml': 'title: M\ntiles: [{title: T, show: load, mark: cells, x: hour, y: day, lines: [p]}]'}, "tiles.0: a cells has no 'lines': only a bar, a line and an area can have some over them", id='tile: a line over cells'),
+        pytest.param({'dashboards/mine.yaml': 'title: M\ntiles: [{title: T, show: load, mark: line, duration: [hour], lines: [p]}]'}, 'tiles.0: a duration curve is sorted, so nothing runs along it', id='tile: a line over a duration curve'),
+        pytest.param({'dashboards/mine.yaml': LINED.format("load, {show: load, over: {hour: max}}")}, "tiles.0: lines: two are called 'load'. Give one of them a title", id='line: two of one name'),
+        pytest.param({'dashboards/mine.yaml': LINED.format('load, build, total, existing')}, 'tiles.0.lines: List should have at most 3 items', id='line: a fourth'),
+        pytest.param({'dashboards/mine.yaml': LINED.format('{show: load, mark: bar}')}, 'tiles.0.lines.0.mark: Extra inputs', id='line: a key it has not'),
+        pytest.param({'dashboards/mine.yaml': LINED.format('load').replace('facet: scenario,', 'facet: scenario, over: {time: sum},')}, "tiles.0: over: p has no dimension 'time'", id='line: over a tile that has a problem itself'),
+        pytest.param({'dashboards/mine.yaml': LINED.format('lode')}, "tiles.0: lines: show: the spec has no 'lode'", id='line: no such entry'),
+        pytest.param({'dashboards/mine.yaml': LINED.format('balance')}, "tiles.0: lines: show: the spec has no 'balance'. Its price is 'dual.balance'", id='line: a constraint by its name alone'),
+        pytest.param({'dashboards/mine.yaml': LINED.format('total')}, "tiles.0: lines: nothing says what total does with 'generator', and a line has one number at each place. Put it together, as {show: total, over: {generator: sum}}", id='line: a dimension left open'),
+        pytest.param({'dashboards/mine.yaml': LINED.format('{show: load, over: {generator: sum}}')}, "tiles.0: lines: load: over: load has no dimension 'generator'", id='line: a dimension the entry has not'),
+        pytest.param({'dashboards/mine.yaml': LINED.format('{show: emissions}')}, 'tiles.0: lines: emissions is in t and p in MW, and a chart has one axis. Give it a tile of its own', id='line: another unit'),
+        pytest.param({'dashboards/mine.yaml': LINED.format('{show: load, over: {scenario: sum}}')}, 'tiles.0: lines: load: scenarios are alternatives, so they do not add up', id='line: scenarios added up'),
+        pytest.param({'dashboards/mine.yaml': 'title: M\ntiles: [{title: T, show: load, mark: line, x: hour, color: scenario, at: {year: 2045, day: winter}, lines: [load]}]'}, "tiles.0: lines: nothing says what load does with 'scenario', and a line has one number at each place. Put it together, as {show: load, over: {scenario: mean}}", id='line: one for all scenarios'),
         pytest.param({'dashboards/mine.yaml': 'title: M\ntiles: [{title: T, show: load, mark: bar, duration: [hour]}]'}, "tiles.0: 'duration' is drawn as a line, so 'mark' is 'line' and not 'bar'", id='tile: a duration curve of bars'),
         pytest.param({'dashboards/mine.yaml': 'title: M\ntiles: [{title: T, show: load, mark: line, x: hour, duration: [hour]}]'}, 'tiles.0: how long a number lasts is drawn as x, so leave x out', id='tile: a duration curve with an x'),
         pytest.param({'dashboards/mine.yaml': 'title: M\ntiles: [{title: T, show: load, mark: line, color: day, duration: [hour, day]}]'}, "tiles.0: 'day' is sorted along 'duration', so it is on no channel and not in 'over'", id='tile: a duration curve with one of its own dimensions in colour'),

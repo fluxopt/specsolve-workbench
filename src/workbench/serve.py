@@ -36,7 +36,7 @@ from specsolve.errors import SpecsolveError
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 from starlette.types import Receive, Scope, Send
 
-from workbench import changes, dashboards, drafts, effects, entries, git, places, runs, saving, sql
+from workbench import changes, dashboards, drafts, effects, entries, git, places, redrawn, runs, saving, sql
 from workbench.agents import Agents
 from workbench.check import check
 from workbench.drafts import Draft
@@ -296,12 +296,9 @@ def _project(app: FastAPI, name: str, root: Path, folder: Path, queue: Queue, dr
     @app.get('/api/dashboards/{name}')
     def dashboard(name: str, request: Request) -> dict[str, Any]:
         asked = request.query_params.multi_items()
-        chosen = defaultdict(list)
-        for column, label in asked:
-            chosen[column].append(label)
 
         def work() -> dict[str, Any]:
-            found = dashboards.read(Project(root), name, chosen, runs=folder)
+            found = dashboards.read(Project(root), name, _chosen(asked), runs=folder)
             return found | {
                 'tiles': [_drawn(tile) for tile in found['tiles']],
                 'digest': saving.digest(Project(root), f'dashboards/{name}.yaml'),
@@ -379,6 +376,21 @@ def _project(app: FastAPI, name: str, root: Path, folder: Path, queue: Queue, dr
     def changed(since: Literal['HEAD', 'main'] = 'HEAD') -> dict[str, Any] | None:
         return changes.read(Project(root), folder, since)
 
+    @app.get('/api/changes/{since}/{name}')
+    def changed_board(since: Literal['HEAD', 'main'], name: str, request: Request) -> dict[str, Any]:
+        """The dashboard *name* as it was beside what it is, cut by the query as the dashboard itself is."""
+        commit = changes.compared(root, since)
+        if commit is None:
+            raise ProjectError('The project folder is not in a git repository, so there is nothing to compare it with')
+        asked = request.query_params.multi_items()
+
+        def work() -> dict[str, Any]:
+            found = redrawn.read(Project(root), folder, name, _chosen(asked), commit=commit)
+            sides = [{side: one[side] and _drawn(one[side]) for side in ('was', 'now')} for one in found['tiles']]
+            return found | {'tiles': [one | drawn for one, drawn in zip(found['tiles'], sides, strict=True)]}
+
+        return remembered(('changed', commit, name, *asked), work)
+
     @app.get('/api/model')
     def model_file() -> dict[str, str | None]:
         """``model.yaml`` as it stands. The digest is taken first, so a change in between is not saved over."""
@@ -409,6 +421,14 @@ def _page(app: FastAPI) -> None:
             return '<p>The page is not built. Run <code>npm ci && npm run build</code> in workbench/page.'
 
 
+def _chosen(asked: list[tuple[str, str]]) -> dict[str, list[str]]:
+    """The labels that a query names of each column."""
+    chosen = defaultdict(list)
+    for column, label in asked:
+        chosen[column].append(label)
+    return chosen
+
+
 def _job(job: Job) -> dict[str, Any]:
     """*job* as the page is told of it, without the folders of this machine."""
     return {name: value for name, value in asdict(job).items() if name not in ('root', 'runs')}
@@ -430,7 +450,10 @@ def _compared(project: Project, folder: Path, one: str, other: str) -> dict[str,
 
 
 def _drawn(tile: dict[str, Any]) -> dict[str, Any]:
-    return tile | table(tile['rows']) if 'rows' in tile else tile
+    if 'rows' not in tile:
+        return tile
+    crossed = {'crossed': [_drawn(line) for line in tile['crossed']]} if 'crossed' in tile else {}
+    return tile | table(tile['rows']) | crossed
 
 
 def table(rows: pl.DataFrame) -> dict[str, Any]:

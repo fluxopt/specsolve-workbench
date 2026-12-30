@@ -103,6 +103,35 @@ def test_an_axis_and_an_order_are_written_as_somebody_would(mine):
     assert kept(mine)[1].tile.axis == [None, 40_000]
 
 
+LINED = """\
+title: Mine
+tiles:
+  - title: What runs
+    show: p
+    mark: area
+    x: hour
+    color: generator
+    at: {scenario: base, year: 2045, day: winter}
+    lines: [load, {show: load, title: highest, over: {hour: max}}]   # what it has to meet
+"""
+
+
+def test_the_lines_of_a_tile_stay_as_they_were_written(mine):
+    """The page has nothing to make one with, so whatever it saves, it must not lose or rewrite one."""
+    file = mine / 'dashboards' / 'mine.yaml'
+    file.write_text(LINED)
+    (tile,) = Project(mine).dashboards['mine'].tiles
+    save(mine, [saving.Placed(was=0, tile=Tile.model_validate(tile.model_dump(mode='json')))])
+    assert file.read_text() == LINED
+    save(mine, [saving.Placed(was=0, tile=tile.model_copy(update={'title': 'Winter'}))])
+    assert file.read_text() == LINED.replace('What runs', 'Winter')
+    save(mine, [saving.Placed(was=0, tile=tile), saving.Placed(tile=tile)])
+    written = Project(mine).dashboards['mine'].tiles
+    assert [one.lines for one in written] == [tile.lines, tile.lines], 'a copy has them too'
+    save(mine, [saving.Placed(was=0, tile=tile.model_copy(update={'lines': []}))])
+    assert 'lines' not in file.read_text()
+
+
 def test_a_duration_curve_is_written_in_a_line(mine):
     curve = Tile(title='Load', show='load', mark='line', duration=['hour', 'day'], color='scenario', at={'year': 2030})
     save(mine, [*kept(mine), saving.Placed(tile=curve)])
