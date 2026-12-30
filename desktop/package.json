@@ -1,52 +1,16 @@
 {
   "name": "specsolve-workbench",
-  "productName": "Specsolve Workbench",
-  "version": "0.1.0",
-  "description": "Run a specsolve model from a project folder",
   "private": true,
   "type": "module",
-  "main": "main.mjs",
   "scripts": {
-    "start": "electron .",
+    "start": "tauri dev",
     "runtime": "uv run --no-project runtime.py",
-    "dist": "electron-builder --publish never",
-    "test": "playwright test"
-  },
-  "engines": {
-    "node": ">=22"
+    "dist": "tauri build --config tauri.dist.json",
+    "build": "tauri build --no-bundle --features webdriver --config tauri.dist.json",
+    "test": "node --test app.test.mjs"
   },
   "devDependencies": {
-    "@playwright/test": "1.63.0",
-    "electron": "^45.8.3",
-    "electron-builder": "^26.18.0"
-  },
-  "build": {
-    "appId": "com.github.fluxopt.specsolve-workbench",
-    "files": [
-      "main.mjs",
-      "preload.cjs"
-    ],
-    "extraResources": [
-      "runtime"
-    ],
-    "linux": {
-      "target": "deb",
-      "category": "Science",
-      "maintainer": "fluxopt <fluxopt@users.noreply.github.com>",
-      "executableName": "specsolve-workbench",
-      "syncDesktopName": true
-    },
-    "mac": {
-      "target": "dmg",
-      "category": "public.app-category.developer-tools"
-    },
-    "win": {
-      "target": "nsis"
-    },
-    "publish": null
-  },
-  "homepage": "https://github.com/fluxopt/specsolve-workbench",
-  "repository": "github:fluxopt/specsolve-workbench",
-  "desktopName": "specsolve-workbench.desktop",
-  "license": "MIT"
+    "@tauri-apps/cli": "^2.13.1",
+    "selenium-webdriver": "^4.55.0"
+  }
 }

@@ -26,9 +26,48 @@ COMMANDS = {
 }
 
 
+#: What is only there to develop with, to make windows of Python's own, or to put Python into another program.
+NOT_NEEDED = (
+    *('include', 'libs', 'share', 'tcl', 'Scripts', 'lib/libpython*', 'lib/pkgconfig'),
+    *('lib/*tcl*', 'lib/tk*', 'lib/thread*', 'lib/itcl*'),
+    *('**/idlelib', '**/tkinter', '**/turtledemo', '**/ensurepip', '**/site-packages/pip*'),
+)
+
+
 def uv(*command: object) -> str:
     done = subprocess.run(['uv', *map(str, command)], cwd=REPOSITORY, check=True, stdout=subprocess.PIPE, text=True)
     return done.stdout
+
+
+def remove(path: Path) -> None:
+    if path.is_dir() and not path.is_symlink():
+        shutil.rmtree(path)
+    else:
+        path.unlink(missing_ok=True)
+
+
+def trim() -> None:
+    """Leave out what never runs, and every link, since Tauri packs a copy of the file that a link is to."""
+    for pattern in NOT_NEEDED:
+        for path in list(RUNTIME.glob(pattern)):
+            remove(path)
+    if not WINDOWS:
+        python = (RUNTIME / 'bin' / 'python3').resolve().rename(RUNTIME / 'python3')
+        remove(RUNTIME / 'bin')
+        (RUNTIME / 'bin').mkdir()
+        python.rename(RUNTIME / 'bin' / 'python3')
+    for path in list(RUNTIME.rglob('*')):
+        if path.is_symlink():
+            remove(path)
+
+
+def sign(identity: str) -> None:
+    """Sign every program and library for macOS. Tauri signs its own program alone, and Apple wants all of them signed."""
+    kinds = {b'\xcf\xfa\xed\xfe', b'\xca\xfe\xba\xbe'}
+    files = [path for path in RUNTIME.rglob('*') if path.is_file() and path.read_bytes()[:4] in kinds]
+    how = ('--force', '--timestamp', '--options', 'runtime', '--sign', identity)
+    for start in range(0, len(files), 100):
+        subprocess.run(['codesign', *how, *files[start : start + 100]], check=True)
 
 
 def main() -> None:
@@ -60,6 +99,7 @@ def main() -> None:
         install = ('pip', 'install', '--quiet', '--python', program, '--break-system-packages', '--link-mode', 'copy')
         uv(*install, '--requirement', work / 'needs.txt')
         uv(*install, '--no-deps', wheel)
+    trim()
     for name, text in COMMANDS.items():
         if name.endswith('.cmd') == WINDOWS:
             (RUNTIME / name).write_text(text, newline='')
@@ -67,7 +107,9 @@ def main() -> None:
     # Nothing is written into the app once it is installed, or it would no longer be what was signed.
     compiled = [program, '-m', 'compileall', '-q', '-j', '0', '--invalidation-mode', 'unchecked-hash', RUNTIME]
     subprocess.run(compiled, check=False, stdout=subprocess.DEVNULL, env=os.environ | {'PYTHONNOUSERSITE': '1'})
-    subprocess.run([program, '-c', 'import workbench.cli'], check=True, cwd=HERE)
+    if identity := os.environ.get('APPLE_SIGNING_IDENTITY'):
+        sign(identity)
+    subprocess.run([program, '-B', '-c', 'import workbench.cli'], check=True, cwd=HERE)
 
 
 if __name__ == '__main__':

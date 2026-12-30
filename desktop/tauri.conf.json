@@ -1,0 +1,22 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "Specsolve Workbench",
+  "mainBinaryName": "specsolve-workbench",
+  "identifier": "io.github.fluxopt.specsolve-workbench",
+  "app": {
+    "windows": [],
+    "security": { "capabilities": [] }
+  },
+  "bundle": {
+    "active": true,
+    "targets": ["deb", "app", "dmg", "nsis"],
+    "category": "DeveloperTool",
+    "publisher": "fluxopt",
+    "homepage": "https://github.com/fluxopt/specsolve-workbench",
+    "license": "MIT",
+    "shortDescription": "Run a specsolve model from a project folder",
+    "longDescription": "Build, solve and compare the cases of an optimisation model, with its data and its charts in one folder.",
+    "icon": ["icons/32x32.png", "icons/128x128.png", "icons/128x128@2x.png", "icons/icon.icns", "icons/icon.ico"],
+    "macOS": { "minimumSystemVersion": "14.5" }
+  }
+}
