@@ -85,7 +85,7 @@ function Board({ name }: { name: string }) {
           )}
         </Menu>
         <Menu button="⋯" className="btn" name="More for this board">
-          {(close) => <button onClick={() => (close(), printPage(document.querySelector('.board-page')!))}>Print, or save as PDF</button>}
+          {(close) => <button onClick={() => (close(), printPage(now.title, document.querySelector('.board-page')!))}>Print, or save as PDF</button>}
         </Menu>
       </div>
       <Filters filters={data.filters} />

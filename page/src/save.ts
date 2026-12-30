@@ -1,5 +1,6 @@
 /** A tile as a file for somewhere else: its numbers as CSV, and what is on screen as a picture. */
 import type { Cell, Table } from './api'
+import { desktop } from './desktop'
 
 const quoted = (cell: Cell | undefined) => {
   const text = cell === null || cell === undefined ? '' : String(cell)
@@ -30,10 +31,11 @@ export async function savePicture(title: string, tile: HTMLElement) {
 }
 
 /** Print *part* of the page as it is on screen, on one sheet that is as large as it, and 8 px longer, since a browser that rounds would start a second. */
-export function printPage(part: HTMLElement) {
+export function printPage(title: string, part: HTMLElement) {
   const sheet = document.createElement('style')
   sheet.textContent = `@page { size: ${part.offsetWidth + 48}px ${part.offsetHeight + 56}px; margin: 24px; } @media print { .board-page { width: ${part.offsetWidth}px; } }`
   document.head.append(sheet)
+  if (desktop) return void desktop.pdf(named(title, 'pdf')).finally(() => sheet.remove())
   window.addEventListener('afterprint', () => sheet.remove(), { once: true })
   window.print()
 }

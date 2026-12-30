@@ -1,0 +1,74 @@
+"""Make ``runtime/``, the Python that is packed with the app, with the workbench and the locked version of all it needs.
+
+    npm run runtime
+
+It is a Python that runs from wherever it is copied to, for the system and the
+processor that this runs on.
+"""
+
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
+
+VERSION = '3.14'
+HERE = Path(__file__).parent
+REPOSITORY = HERE.parent
+RUNTIME = HERE / 'runtime'
+WINDOWS = sys.platform == 'win32'
+
+#: How a terminal, or an agent in a draft, calls the workbench of the app. What pip writes names the folder it was made in.
+COMMANDS = {
+    'workbench.cmd': '@"%~dp0python.exe" -m workbench.cli %*\r\n',
+    'bin/workbench': '#!/bin/sh\nexec "$(dirname "$0")/python3" -m workbench.cli "$@"\n',
+}
+
+
+def uv(*command: object) -> str:
+    done = subprocess.run(['uv', *map(str, command)], cwd=REPOSITORY, check=True, stdout=subprocess.PIPE, text=True)
+    return done.stdout
+
+
+def main() -> None:
+    if not (REPOSITORY / 'src' / 'workbench' / 'page' / 'index.html').is_file():
+        sys.exit('The page is not built. Build it first, with `npm run build` in page/')
+    shutil.rmtree(RUNTIME, ignore_errors=True)
+    with tempfile.TemporaryDirectory() as made:
+        work = Path(made)
+        uv('python', 'install', VERSION, '--install-dir', work / 'python', '--no-bin')
+        (python,) = (
+            one
+            for one in (work / 'python').iterdir()
+            if one.is_dir() and not one.is_symlink() and one.name.startswith('cpython')
+        )
+        shutil.copytree(python, RUNTIME, symlinks=True)
+        program = RUNTIME / ('python.exe' if WINDOWS else 'bin/python3')
+        uv(
+            'export',
+            '--frozen',
+            '--no-dev',
+            '--no-emit-project',
+            '--no-hashes',
+            '--quiet',
+            '--output-file',
+            work / 'needs.txt',
+        )
+        uv('build', '--wheel', '--quiet', '--out-dir', work / 'wheel')
+        (wheel,) = (work / 'wheel').glob('*.whl')
+        install = ('pip', 'install', '--quiet', '--python', program, '--break-system-packages', '--link-mode', 'copy')
+        uv(*install, '--requirement', work / 'needs.txt')
+        uv(*install, '--no-deps', wheel)
+    for name, text in COMMANDS.items():
+        if name.endswith('.cmd') == WINDOWS:
+            (RUNTIME / name).write_text(text, newline='')
+            (RUNTIME / name).chmod(0o755)
+    # Nothing is written into the app once it is installed, or it would no longer be what was signed.
+    compiled = [program, '-m', 'compileall', '-q', '-j', '0', '--invalidation-mode', 'unchecked-hash', RUNTIME]
+    subprocess.run(compiled, check=False, stdout=subprocess.DEVNULL, env=os.environ | {'PYTHONNOUSERSITE': '1'})
+    subprocess.run([program, '-c', 'import workbench.cli'], check=True, cwd=HERE)
+
+
+if __name__ == '__main__':
+    main()

@@ -1,0 +1,84 @@
+name: Desktop app
+
+# An installer for each system, from what each of them packs and tests for itself.
+on:
+  workflow_dispatch:
+  pull_request:
+    paths: [desktop/**, uv.lock, .github/workflows/desktop.yml]
+
+permissions:
+  contents: read
+
+jobs:
+  pack:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-latest
+            app: dist/linux-unpacked/specsolve-workbench
+          - os: macos-latest
+            app: dist/mac-arm64/Specsolve Workbench.app/Contents/MacOS/Specsolve Workbench
+          - os: windows-latest
+            app: dist/win-unpacked/Specsolve Workbench.exe
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    defaults:
+      run:
+        working-directory: desktop
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+        with:
+          enable-cache: true
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: '*/package-lock.json'
+      - run: npm ci && npm run build
+        working-directory: page
+      - run: npm ci
+      - run: npm run runtime
+      # Signed where the repository has a certificate, and notarized where it has an Apple ID too. A Mac with an
+      # Apple chip starts nothing without any signature, so without a certificate it gets one that names nobody.
+      - name: Pack the app
+        env:
+          MAC_CERTIFICATE: ${{ secrets.MAC_CERTIFICATE }}
+          MAC_CERTIFICATE_PASSWORD: ${{ secrets.MAC_CERTIFICATE_PASSWORD }}
+          MAC_APPLE_ID: ${{ secrets.APPLE_ID }}
+          MAC_APPLE_PASSWORD: ${{ secrets.APPLE_APP_SPECIFIC_PASSWORD }}
+          MAC_APPLE_TEAM: ${{ secrets.APPLE_TEAM_ID }}
+          WINDOWS_CERTIFICATE: ${{ secrets.WINDOWS_CERTIFICATE }}
+          WINDOWS_CERTIFICATE_PASSWORD: ${{ secrets.WINDOWS_CERTIFICATE_PASSWORD }}
+        run: |
+          options=()
+          if [ "$RUNNER_OS" = macOS ] && [ -z "$MAC_CERTIFICATE" ]; then
+            options+=(--config.mac.identity=-)
+          elif [ "$RUNNER_OS" = macOS ]; then
+            export CSC_LINK="$MAC_CERTIFICATE" CSC_KEY_PASSWORD="$MAC_CERTIFICATE_PASSWORD"
+            if [ -n "$MAC_APPLE_ID" ]; then
+              export APPLE_ID="$MAC_APPLE_ID" APPLE_APP_SPECIFIC_PASSWORD="$MAC_APPLE_PASSWORD" APPLE_TEAM_ID="$MAC_APPLE_TEAM"
+            fi
+          elif [ "$RUNNER_OS" = Windows ] && [ -n "$WINDOWS_CERTIFICATE" ]; then
+            export WIN_CSC_LINK="$WINDOWS_CERTIFICATE" WIN_CSC_KEY_PASSWORD="$WINDOWS_CERTIFICATE_PASSWORD"
+          fi
+          npm run dist -- "${options[@]}"
+      # Chromium's sandbox belongs to root where the installer puts it, and here nothing is installed.
+      - name: Hand the sandbox to root
+        if: runner.os == 'Linux'
+        run: sudo chown root:root dist/linux-unpacked/chrome-sandbox && sudo chmod 4755 dist/linux-unpacked/chrome-sandbox
+      - name: Test the packed app
+        run: $([ "$RUNNER_OS" = Linux ] && echo xvfb-run -a) npm test
+        env:
+          WORKBENCH_APP: ${{ github.workspace }}/desktop/${{ matrix.app }}
+      - uses: actions/upload-artifact@v4
+        with:
+          name: specsolve-workbench-${{ runner.os }}
+          path: |
+            desktop/dist/*.deb
+            desktop/dist/*.dmg
+            desktop/dist/*.exe
+          if-no-files-found: error
+          compression-level: 0

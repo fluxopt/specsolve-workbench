@@ -151,6 +151,34 @@ There are no users and no passwords. `serve` answers this machine alone unless
 save dashboards, scenarios and the model, and push a draft to `origin` as you. A page
 of another site that is open in the same browser can change nothing.
 
+## The app
+
+[`desktop/`](desktop) is the same page in a window of its own, for Linux, macOS and Windows.
+It brings its own Python with specsolve and the solver, so whoever installs it needs neither
+Python nor Node. It starts on the projects of the machine, *Choose…* opens the system's own
+window for a folder, and a board is printed to a PDF as large as the board. The server starts
+and ends with the window.
+
+```bash
+npm --prefix page ci && npm --prefix page run build
+cd desktop
+npm ci
+npm start               # over this repository, to work on it
+npm run runtime         # the Python that is packed with it
+npm run dist            # the installer for this system, in dist/
+```
+
+- *Settings…* in the first menu opens a file with the command for an [agent](#agents). It is
+  read when the app starts.
+- Data that Python makes has the packages of the app and no others. A project that needs more
+  is served from the command line, by a Python that has them.
+- The app is about 950 MB on disk and its installer 270 MB, most of which is Python and what it
+  needs. On Debian and Ubuntu, `sudo apt install ./dist/*.deb` installs it.
+- The [workflow](.github/workflows/desktop.yml) packs and tests it on each system. It signs the
+  app if the repository has the secrets `MAC_CERTIFICATE` and `WINDOWS_CERTIFICATE`, each with its
+  `_PASSWORD`, and Apple notarizes it with `APPLE_ID`, `APPLE_APP_SPECIFIC_PASSWORD` and
+  `APPLE_TEAM_ID`. Unsigned, macOS and Windows warn whoever opens it.
+
 ## Drafts
 
 A draft is a change beside the project. It has a copy of every file on a git branch of its
@@ -541,7 +569,12 @@ project:
 - a draft is started, changed, pushed and discarded, and an agent in it is followed, stopped
   and asked again;
 - a broken answer takes its own tile alone, and the page gets over a server that is away;
+- a new project is made and another folder opened, and each leads back to the list;
 - no page logs an error, or is wider than a phone.
+
+`npm test`, in `desktop/`, drives the app from its start to its end: it makes a project, solves
+it, prints a board, saves numbers, asks before what is not saved is lost, and leaves no server
+behind when it is killed.
 
 ## Not here yet
 
@@ -549,4 +582,3 @@ Users, an index for thousands of runs, an MCP server for agents that have no she
 way to bring a draft up to date once its branch has moved on. Merge that branch into the
 draft with git until then. Two processes that solve at once are safe for different questions,
 and the last one to finish wins where they ask the same.
-- a new project is made and another folder opened, and each leads back to the list;
