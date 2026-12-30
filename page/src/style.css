@@ -186,7 +186,10 @@ button.item:hover, a.item:hover { background: color-mix(in srgb, var(--ink) 6%, 
 .column > div:first-child { min-height: 22px; justify-content: space-between; }
 .column code { font-weight: 600; overflow: hidden; text-overflow: ellipsis; }
 .column .value { display: inline-flex; align-items: center; border-radius: 6px; padding: 3px 5px; margin-left: -5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.column > div:first-child .value { padding: 0 5px; margin: 0 -5px 0 0; color: var(--dim); font-size: 12.5px; flex: none; }
+.column > div > small { color: var(--dim); font-size: 12.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.column > .part { min-height: 24px; justify-content: space-between; }
+.column > .part small { color: var(--accent); }
+.pulling .pop { visibility: hidden; }
 .column .value::after { content: ''; flex: none; width: 5px; height: 5px; border: solid currentColor; border-width: 0 1.5px 1.5px 0; rotate: 45deg; margin: -3px 2px 0 7px; opacity: 0.7; }
 .column .value:hover, .beside button:hover:enabled, .column .off:hover { background: color-mix(in srgb, var(--ink) 8%, transparent); }
 .column.next { outline: 2px solid var(--accent); outline-offset: -1px; }
@@ -207,7 +210,7 @@ button.feature:hover { background: color-mix(in srgb, var(--fill) 86%, #000); }
 .unused .feature:hover { background: var(--wash); }
 .ways { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 8px 14px; padding: 7px; width: max-content; max-width: min(640px, calc(100vw - 28px)); }
 .ways > span { color: var(--dim); font-size: 13px; line-height: 32px; }
-.ways > div { display: flex; flex-wrap: wrap; gap: 5px; align-items: flex-start; }
+.ways > div { display: flex; flex-wrap: wrap; gap: 5px; }
 .ways > p { grid-column: 1 / -1; margin: 0; font-weight: 400; font-size: 13px; }
 .ways button { border: 1px solid var(--line); border-radius: 7px; padding: 4px 9px; min-height: 32px; text-align: left; }
 .ways button:hover:enabled { border-color: var(--accent); }
@@ -216,7 +219,24 @@ button.feature:hover { background: color-mix(in srgb, var(--fill) 86%, #000); }
 .ways button small { font-weight: 400; }
 .ways button > span { display: flex; align-items: center; gap: 6px; }
 .ways small.why { flex-basis: 100%; }
-.ways select { border: 1px solid var(--line); border-radius: 7px; padding: 4px 6px; min-height: 32px; max-width: 240px; background: var(--bg); color: inherit; }
+.ways small.odd { color: var(--amber); background: var(--amberwash); border-radius: 6px; padding: 4px 8px; }
+.ways > div { align-items: center; }
+.ways .value { margin: 0; padding: 4px 9px; max-width: 100%; }
+.ways .value > span { overflow: hidden; text-overflow: ellipsis; }
+.ways > div > label { display: flex; align-items: center; gap: 7px; color: var(--dim); margin-left: 3px; }
+.ways input:not([type='checkbox']) { background: var(--bg); padding: 4px 8px; }
+.list { width: min(320px, 100%); margin-right: max(0px, 100% - 320px); border: 1px solid var(--line); border-radius: 8px; padding: 5px; }
+.list > input { width: 100%; margin-bottom: 4px; }
+.list > div:last-child { max-height: 236px; overflow: auto; overscroll-behavior: contain; border-top: 1px solid var(--line); margin-top: 4px; padding-top: 4px; }
+.list p { margin: 6px 7px; }
+.list div:has(> label) { display: flex; align-items: center; border-radius: 6px; }
+.list div:has(> label):is(:hover, :focus-within) { background: var(--wash); }
+.list label { flex: 1; min-width: 0; display: flex; align-items: center; gap: 9px; padding: 5px 7px; cursor: pointer; }
+.list label span { overflow: hidden; text-overflow: ellipsis; }
+.list input[type='checkbox'] { width: 15px; height: 15px; margin: 0; flex: none; accent-color: var(--fill); }
+.list button { border: 0; min-height: 0; color: var(--accent); font-size: 12.5px; flex: none; }
+@media (hover: hover) { .list div:not(:hover, :focus-within) > label + button { opacity: 0; } }
+.ways select { border: 1px solid var(--line); border-radius: 7px; padding: 4px 6px; min-height: 32px; max-width: 190px; field-sizing: content; background: var(--bg); color: inherit; }
 .ways select:hover { border-color: var(--accent); }
 .ways select.on { background: var(--wash); border-color: var(--accent); color: var(--accent); font-weight: 600; }
 .held { display: flex; flex-wrap: wrap; gap: 8px 18px; align-items: center; margin: 12px 0 0; }

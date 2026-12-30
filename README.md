@@ -61,10 +61,11 @@ of are on the left. Tick two cases, and every chart compares them.
   and without a file. Each of its columns is a card, and what a chart has to show
   them with are the blue features: the X axis, colour and panels. Drag a feature to
   another column, and the two change places. The cards say what comes of it before
-  you let go, and no other column changes. A column without a feature shows the sum,
-  the average or one label of it, and a click on it offers all of that. A line under
-  the chart says what was done to the numbers. Beside it are the entry's maths, what
-  it is made from, and for an input the binding that made it.
+  you let go, and no other column changes. A click on a card asks up to three things:
+  which of its *Values* are drawn, *As* what, and how to *Aggregate* them. One value
+  alone leaves nothing else to ask, and what has a colour or a panel each is not
+  aggregated. A line under the chart says what was done to the numbers. Beside it are
+  the entry's maths, what it is made from, and for an input the binding that made it.
 - **Review** puts what a change writes beside what it does: the files that differ
   from the last commit or from `main`, and for each scenario they touch, the
   results before and after. Two cases compare the same way.

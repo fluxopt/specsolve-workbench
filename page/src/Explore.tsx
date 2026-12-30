@@ -1,5 +1,5 @@
 /** One entry of the model on screen: where each dimension goes, the chart, and what each case comes to. */
-import { lazy, Suspense, useMemo, useState } from 'react'
+import { lazy, Suspense, useMemo } from 'react'
 
 import { useDashboard, usePin, useProject, useSaveBoard, useTile, type Cell, type Row, type Shown, type Table, type Tile } from './api'
 import { TileChart } from './chart'
@@ -9,7 +9,7 @@ import { change, short } from './format'
 import { Menu, Problems, Segment, Whole } from './parts'
 import { go, link } from './place'
 import { isPart } from './steps'
-import { BLANK, choices, closer, isLong, kindOf, nameOf, onBoard, ranged, stepping, tileOf, type Scope, type View } from './view'
+import { BLANK, choices, closer, keeping, kindOf, nameOf, onBoard, stepping, tileOf, type Scope, type View } from './view'
 import { figuresIn, useWorkspace } from './workspace'
 
 /** KaTeX loads with the first maths that is shown. Where it does not load, the maths is there as it is written. */
@@ -39,18 +39,17 @@ export function Unsolved() {
 }
 
 function Explorer({ scope, view }: { scope: Scope; view: View }) {
-  const { setView, setKept, first } = useWorkspace()
+  const { setView, first } = useWorkspace()
   const moves = useMoves(scope, view)
   const { data, error, isPlaceholderData } = useTile(tileOf(view, scope))
   const { entry } = scope
   const kind = kindOf(entry)
-  const only = (dim: string, one: string) => setKept({ range: scope.range, keep: { ...scope.keep, [dim]: scope.keep[dim]?.length === 1 && scope.keep[dim][0] === one ? [] : [one] } })
+  const only = (dim: string, one: string) => moves.turn(view, keeping(scope, dim, scope.keep[dim]?.length === 1 && scope.keep[dim][0] === one ? scope.dims[dim]!.labels.map(String) : [one]))
   const alone = view.color && view.color !== 'scenario' && !stepping(view, scope, view.color).on
   const zoom = (first: Cell, last: Cell) => {
     const [next, kept] = closer(view, scope, view.x!, first, last)
-    setKept(kept, next)
+    moves.turn(next, { ...scope, ...kept })
   }
-  const long = entry.dims.filter((dim) => (isLong(scope, dim) || dim in scope.range) && !(dim in view.at))
   return (
     <>
       <div className="head">
@@ -87,13 +86,6 @@ function Explorer({ scope, view }: { scope: Scope; view: View }) {
         </Whole>
       ) : (
         <p className="note">Reading the runs…</p>
-      )}
-      {long.length > 0 && (
-        <div className="held">
-          {long.map((dim) => (
-            <Range key={dim} dim={dim} scope={scope} view={view} />
-          ))}
-        </div>
       )}
       <Figures />
     </>
@@ -134,47 +126,6 @@ function Alike({ shown, cases }: { shown: Shown; cases: string[] }) {
   const none = cases.filter((_, at) => said[at] === '[]')
   if (none.length) return <p className="note">{none.join(' and ')} {none.length === 1 ? 'has' : 'have'} no such entry.</p>
   return new Set(said).size === 1 ? <p className="note">{cases.join(' and ')} have the same numbers here.</p> : null
-}
-
-/** The part of a long scale that is looked at, by its first and its last label. */
-function Range({ dim, scope, view }: { dim: string; scope: Scope; view: View }) {
-  const { setKept } = useWorkspace()
-  const { kind, labels: all } = scope.dims[dim]!
-  const text = (one: string) => (kind === 'time' ? one.slice(0, 10) : one)
-  const [first, last] = [text(String(all[0])), text(String(all.at(-1)))]
-  const [from, to] = (scope.range[dim] ?? [first, last]).map(text) as [string, string]
-  const before = (a: string, b: string) => (kind === 'time' ? a < b : +a < +b)
-  const end = (name: string, on: string, pick: (one: string) => void) => <End key={name + on} name={`${dim}, ${name}`} kind={kind === 'time' ? 'date' : 'number'} on={on} first={first} last={last} pick={pick} />
-  const keep = (a: string, b: string) => setKept(ranged(scope, dim, a, b))
-  return (
-    <div className="pick" role="group" aria-label={`Part of ${dim}`}>
-      <span className="note">{dim}</span>
-      {end('from', from, (one) => keep(one, before(to, one) ? last : to))}
-      <span className="note">to</span>
-      {end('to', to, (one) => keep(before(one, from) ? first : from, one))}
-      {scope.range[dim] ? (
-        <button className="btn" onClick={() => keep(first, last)}>
-          Show all of it
-        </button>
-      ) : (
-        view.x === dim && (view.mark === 'line' || view.mark === 'area') && !isPart(stepping(view, scope, dim).on) && <span className="note hint">or drag over the chart</span>
-      )}
-    </div>
-  )
-}
-
-/** One end of a range. What is typed counts once it is on the scale, so that half a year is not a year. */
-function End({ name, kind, on, first, last, pick }: { name: string; kind: string; on: string; first: string; last: string; pick: (one: string) => void }) {
-  const [typed, setTyped] = useState(on)
-  const take = (input: HTMLInputElement) => input.value !== on && input.value !== '' && input.validity.valid && pick(input.value)
-  return (
-    <input
-      type={kind} aria-label={name} value={typed} min={first} max={last}
-      onChange={(event) => (setTyped(event.target.value), kind === 'date' && take(event.target))}
-      onBlur={(event) => take(event.target) || setTyped(on)}
-      onKeyDown={(event) => event.key === 'Enter' && take(event.currentTarget)}
-    /> // prettier-ignore
-  )
 }
 
 /** Keep the chart: in place of the tile it was opened from, on a board that is there, or on a new one. */

@@ -30,14 +30,15 @@ interface Workspace {
   chosen: string[]
   setCases: (cases: string[]) => void
   kept: Kept
-  /** Keep a part of every quantity, and draw it as the view is, or as *view* has it. */
-  setKept: (kept: Kept, view?: View | null) => void
+  /** Keep a part of every quantity, and draw it as the view is. */
+  setKept: (kept: Kept) => void
   entries: Entry[]
   dims: Record<string, Dimension>
   /** What the explorer is on, `null` before the model is read or where nothing is solved. */
   scope: Scope | null
   view: View | null
-  setView: (view: View, quietly?: boolean) => void
+  /** Draw *view*, of the cases and the labels there are, or of those of another scope. */
+  setView: (view: View, of?: Scope) => void
   /** The address of another entry, with the cases and the labels as they are. */
   to: (table: string, cases?: string[]) => string
   figures: (Table & { note: string }) | null
@@ -92,15 +93,15 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
   const against = answered.find((name) => name === wants.view?.against && cases.some((one) => one !== name)) ?? null
   const scope = entry && cases.length ? { entry, dims, cases: cases.filter((name) => name !== against), ...wants.kept } : null
   const view = scope && viewed(wants.view, against, scope)
-  const show = (next: View | null, kept: Kept, some = chosen, quietly = false) => {
+  const show = (next: View | null, kept: Kept, some = chosen) => {
     const from = place.asked.get('from')
-    go(link('explore', '', { ...asked(next, kept, some), ...(from && next?.show === view?.show && { from }) }), quietly)
+    go(link('explore', '', { ...asked(next, kept, some), ...(from && next?.show === view?.show && { from }) }))
   }
   const workspace: Workspace = {
     place, project: project.data, known, cases, first: cases.length > 1 ? cases[0]! : (answered.find((name) => name !== cases[0]) ?? null), chosen, setCases, entries: entries.data.entries, dims, scope, view, figures,
     kept: wants.kept,
-    setKept: (kept, next = view) => show(next, kept),
-    setView: (next, quietly) => show(next, wants.kept, chosen, quietly),
+    setKept: (kept) => show(view, kept),
+    setView: (next, of = scope!) => show(next, { keep: of.keep, range: of.range }, of.cases === scope!.cases ? chosen : [...of.cases, ...cases.filter((name) => name === against)]),
     to: (table, some = chosen) =>
       link('explore', '', asked({ show: table, mark: null, x: null, color: null, facet: null, sorted: [], at: view?.at ?? {}, over: {}, every: {}, against }, wants.kept, some)),
     await: (label) => void awaited.current.add(label),

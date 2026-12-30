@@ -370,6 +370,40 @@ export function held(view: View, dim: string, label: string, scope: Scope, left?
   return dim in next.at ? settled({ ...next, at: { ...next.at, [dim]: label } }, scope) : next
 }
 
+/** Whether *channel* has no dimension and could take one. */
+export const isFree = (view: View, channel: Channel) => view[channel] === null && !(channel === 'color' && view.mark === 'days') && !(channel === 'x' && view.sorted.length > 0)
+
+/** *view* with all of *dim* put together and off the chart, or `null` where that makes no sense, as for cases. */
+export const together = (view: View, dim: string, scope: Scope, left: Left = NOTHING): View | null =>
+  isJoined(scope, dim) ? moved(view, dim, left.over[dim] ?? scope.entry.usual[dim]?.how ?? 'mean', scope, left) : null
+
+/** *scope* with *some* of the labels of *dim* alone, which are all there are where nothing else is left out. */
+export function keeping(scope: Scope, dim: string, some: string[]): Scope {
+  if (dim === SCENARIO) return { ...scope, cases: some }
+  const { [dim]: _, ...keep } = scope.keep
+  const { [dim]: __, ...range } = scope.range
+  const every = scope.dims[dim]!.labels.map(String).filter((one) => some.includes(one))
+  return { ...scope, range, keep: every.length === scope.dims[dim]!.labels.length ? keep : { ...keep, [dim]: every } }
+}
+
+/**
+ * *view* in *next*, which is its scope with other labels of *dim*. What was one label alone has several now, so it goes
+ * back to *place*, where it was on the chart, if that is free. Else they are put together.
+ */
+export function several(view: View, dim: string, next: Scope, left: Left = NOTHING, place: Channel | null = null): View {
+  if (!(dim in view.at)) return settled(view, next)
+  if (place && isFree(view, place)) return moved(view, dim, place, next, left)
+  return together(view, dim, next, left) ?? moved(view, dim, isFree(view, 'color') ? 'color' : 'facet', next, left)
+}
+
+/** *view* with *some* labels of *dim* alone, and the scope that it has them in. One label alone takes *dim* off the chart. */
+export function chosen(view: View, dim: string, some: string[], scope: Scope, left: Left = NOTHING, place: Channel | null = null): [View, Scope] {
+  const isThere = some.length === 1 && labels(scope, dim).includes(some[0]!)
+  // A case that is not ticked joins those that are, because one alone would leave none to go on to.
+  const next = isThere ? scope : keeping(scope, dim, dim === SCENARIO && some.length === 1 ? [...scope.cases, ...some] : some)
+  return [some.length === 1 ? held(view, dim, some[0]!, next, left) : several(view, dim, next, left, place), next]
+}
+
 /** Whether *dim* is on the chart of *view*. */
 export const isDrawn = (view: View, dim: string) => [...across(view), view.color, view.facet].includes(dim)
 

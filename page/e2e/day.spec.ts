@@ -1,6 +1,6 @@
 import { expect, test, type APIRequestContext } from '@playwright/test'
 
-import { column, open, put, row } from './columns'
+import { column, open, step } from './columns'
 
 /** A year of hours by the parts of its days: what is usual at noon, on a Sunday, or in an evening of winter. */
 test.use({ baseURL: 'http://localhost:8766' })
@@ -19,7 +19,7 @@ test('hours run down and days across, and the pointer says the price of one hour
   await expect(page.locator('main')).toContainText('The average over bus (10) and each hour of each day')
   await expect(column(page, 'snapshot'), 'its days run across, and their hours down').toContainText(/daily average.*X axis.*Y axis/)
   await open(page, 'snapshot')
-  await expect(row(page, 'Steps of snapshot').getByRole('button'), 'none less than a day').toHaveText(['As it fits: day', 'Day', 'Week', 'Month', 'Quarter', 'Weekday'])
+  await expect(page.getByLabel('Steps of snapshot').locator('option'), 'none less than a day').toHaveText(['day, as it fits', 'day', 'week', 'month', 'quarter', 'weekday'])
   await page.keyboard.press('Escape')
   const rows = await rowsOf(request, { show: 'dual.balance', mark: 'cells', x: 'snapshot', y: 'snapshot.hour', every: { snapshot: 'day' }, over: { bus: 'mean' }, at: { scenario: 'base' } })
   expect(rows, '365 days of 24 hours').toHaveLength(8760)
@@ -37,23 +37,25 @@ test('hours run down and days across, and the pointer says the price of one hour
   const wide = await plot.locator('svg rect').evaluateAll((all) => all.map((one) => one.getBoundingClientRect()).filter((one) => one.height > 5).map(({ left, right }) => ({ left, right })))
   const plain = (Math.max(...wide.map((one) => one.right)) - Math.min(...wide.map((one) => one.left))) * 24
   expect(wide.reduce((sum, one) => sum + one.right - one.left, 0) / plain, 'thin cells have no gap between them').toBeCloseTo(1, 2)
-  await put(page, 'snapshot', 'Steps of snapshot', 'Week$')
+  await step(page, 'snapshot', 'week')
   await expect(page.locator('main')).toContainText('each hour of each week')
   await open(page, 'snapshot')
-  await expect(row(page, 'Steps of snapshot').getByRole('button').first(), 'the way back says where it leads').toHaveText('As it fits: day')
+  await expect(page.getByLabel('Steps of snapshot').locator('option').first(), 'the way back says where it leads').toHaveText('day, as it fits')
 })
 
 test('an average day is a line of 24 hours, that no drag looks closer at', async ({ page, request }) => {
   await page.goto('/#/explore?show=load&case=base')
-  await put(page, 'snapshot', 'Steps of snapshot', 'Hour of the day')
+  await step(page, 'snapshot', '.hour')
   await expect(column(page, 'snapshot')).toContainText('average by hour')
   await expect(page.locator('main')).toContainText('each hour of the day')
   await expect(page.locator('main figure svg text').filter({ hasText: /^12:00$/ })).toHaveCount(1)
-  await expect(page.getByText('or drag over the chart')).toHaveCount(0)
+  await open(page, 'snapshot')
+  await expect(page.getByText('drag over the chart')).toHaveCount(0)
+  await page.keyboard.press('Escape')
   await expect(page.locator('.zoom')).toHaveCount(0)
   const rows = await rowsOf(request, { show: 'load', mark: 'line', x: 'snapshot.hour', over: { bus: 'sum' }, at: { scenario: 'base' } })
   expect(rows.map((row) => row['snapshot.hour'])).toEqual(Array.from({ length: 24 }, (_, at) => at))
-  await put(page, 'snapshot', 'Steps of snapshot', 'Weekday')
+  await step(page, 'snapshot', '.weekday')
   await expect(page.locator('main figure svg text').filter({ hasText: /^(Mon|Sun)$/ }), 'from Monday to Sunday').toHaveText(['Mon', 'Sun'])
 })
 

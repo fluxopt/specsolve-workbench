@@ -1,6 +1,6 @@
 import { expect, test, type Page } from '@playwright/test'
 
-import { column, feature, open, pull, put, select } from './columns'
+import { column, feature, list, open, pull, put, row, select, values } from './columns'
 
 /** Every test fails on an error the page logs, whatever else it looks at. */
 test.beforeEach(({ page }) => {
@@ -27,7 +27,7 @@ test('a quantity is found, and turned by moving its dimensions', async ({ page }
   await expect(page.getByRole('heading', { name: 'total', level: 1 })).toBeVisible()
   await expect(column(page, 'scenario')).toContainText('Panels')
   await expect(page.locator('main figure')).toHaveCount(2)
-  await put(page, 'generator', 'Aggregate', 'Sum')
+  await put(page, 'generator', 'generator as', 'Not on the chart')
   await expect(column(page, 'generator')).toContainText('sum of all')
   await expect(page.getByRole('button', { name: 'Area', exact: true }), 'nothing is left to stack').toHaveCount(0)
   await put(page, 'scenario', 'scenario as', 'Colour')
@@ -79,7 +79,8 @@ test('once a feature is let go, the cards never show again what was there before
   const seen = await page.evaluate(() => (window as unknown as { seen: string[] }).seen)
   expect(seen.length, 'the preview ended').toBeGreaterThan(0)
   expect(seen.filter((one) => one.includes('Colour'))).toEqual([])
-  expect(await page.evaluate(() => document.getAnimations().length), 'nor is it pointed out what was seen already').toBe(0)
+  const flashes = () => document.getAnimations().filter(({ effect }) => (effect as KeyframeEffect).target?.closest('.column')).length
+  expect(await page.evaluate(flashes), 'nor is it pointed out what was seen already').toBe(0)
 })
 
 test('a pull that is given up, or ends beside the columns, does nothing', async ({ page }) => {
@@ -107,6 +108,8 @@ test('a press that ended elsewhere pulls nothing when the pointer is back', asyn
   expect(await cards(page)).toEqual(before)
   await page.mouse.down()
   await page.mouse.up()
+  await expect(page.locator('.pop'), 'a click is a click again').toHaveCount(1)
+  await page.keyboard.press('Escape')
   expect([page.url(), await cards(page)]).toEqual([url, before])
 })
 
@@ -133,7 +136,7 @@ test('the chart that was asked for comes back once it can be drawn', async ({ pa
   await page.goto(COLOURED)
   const mark = (name: string) => page.getByRole('group', { name: 'Draw as' }).getByRole('button', { name, exact: true })
   await expect(mark('Area')).toHaveAttribute('aria-pressed', 'true')
-  await put(page, 'day', 'Aggregate', 'Highest')
+  await put(page, 'day', 'Aggregate day', 'Highest')
   await expect(mark('Line')).toHaveAttribute('aria-pressed', 'true')
   await expect(page.locator('main')).toContainText('Area does not fit: highest and lowest values do not add up.')
   await select(page, 'day', 'summer')
@@ -143,34 +146,72 @@ test('the chart that was asked for comes back once it can be drawn', async ({ pa
 
 test('the menu of a column says what else a move changes, and has the keyboard', async ({ page }) => {
   await page.goto(COLOURED)
-  const opener = column(page, 'year').getByRole('button', { name: 'year: 2045' })
+  const opener = column(page, 'day').getByRole('button', { name: /^day: / })
   await opener.focus()
   await page.keyboard.press('Enter')
-  const ways = page.locator('.pop').getByRole('group', { name: 'year as' })
-  await expect(ways.getByRole('button')).toHaveText([/^X axis.*hour: sum of all$/, /^Colour.*generator: sum of all$/, /^Panels.*scenario: base$/])
-  await expect(ways.getByRole('button').first()).toBeFocused()
+  const ways = row(page, 'day as').getByRole('button')
+  await expect(ways).toHaveText([/^X axis.*hour: sum of all$/, /^Colour.*generator: sum of all$/, /^Panels.*scenario: base$/, 'Not on the chart'])
+  await expect(page.locator('.pop').getByRole('button').first()).toBeFocused()
+  await page.keyboard.press('Tab')
   await page.keyboard.press('Tab')
   await page.keyboard.press('Enter')
-  await expect(column(page, 'year')).toContainText('Colour')
-  await expect(column(page, 'year').getByRole('button', { name: 'year: Colour' }), 'and is where it was').toBeFocused()
+  await expect(ways.nth(1), 'the menu stays for the next choice').toHaveAttribute('aria-current', 'true')
+  await expect(ways.nth(1)).toBeFocused()
+  await page.keyboard.press('Escape')
+  await expect(column(page, 'day')).toHaveText(/Colour/)
+  await expect(opener, 'and is where it was').toBeFocused()
 })
 
-test('one label is chosen from a list, that the arrow keys go through', async ({ page }) => {
+test('a row of the menu is there only where it has something to decide', async ({ page }) => {
   await page.goto(COLOURED)
-  await select(page, 'generator', 'wind')
-  await expect(column(page, 'generator')).toContainText('wind')
-  await expect(page.locator('.pop'), 'it is chosen').toHaveCount(0)
-  await open(page, 'year')
-  const list = page.getByLabel('Select year', { exact: true })
-  await expect(list).toHaveValue('2045')
-  await list.press('ArrowUp')
-  await expect(list, 'the menu stays for the next key').toHaveValue('2040')
-  await expect(column(page, 'year')).toContainText('2040')
+  const rows = page.locator('.pop').getByRole('group')
+  const has = async (...names: string[]) => expect(rows).toHaveCount(names.length).then(async () => expect(await rows.evaluateAll((all) => all.map((one) => one.getAttribute('aria-label')))).toEqual(names))
+  await column(page, 'year').getByText('year', { exact: true }).click()
+  await has('Which year')
+  await list(page)
+  await values(page).getByText('2040').click()
+  await expect(column(page, 'year'), 'two years have to go somewhere').toContainText('sum of 2')
+  await has('Which year', 'year as', 'Aggregate year')
+  await row(page, 'year as').getByRole('button', { name: /^Colour/ }).click()
+  await has('Which year', 'year as')
+  await values(page).getByText('2045').click()
+  await has('Which year')
+  await expect(values(page).getByRole('checkbox', { name: '2040' }), 'one of them is always there').toBeDisabled()
+  await values(page).getByText('2030').click()
+  await expect(row(page, 'year as').getByRole('button', { name: /^Colour/ }), 'it goes back to where it was').toHaveAttribute('aria-current', 'true')
+  await values(page).getByText('All 4').click()
+  await expect(page).not.toHaveURL(/keep/)
   await page.keyboard.press('Escape')
+  await expect(page.locator('.pop')).toHaveCount(0)
+})
+
+test('some values are drawn, the card says which, and gives all of them back', async ({ page }) => {
+  await page.goto(COLOURED)
+  await open(page, 'generator')
+  await list(page)
+  await values(page).getByText('gas', { exact: true }).click()
+  await page.keyboard.press('Escape')
+  await expect(column(page, 'generator')).toContainText('only solar, wind')
+  await expect(page.getByRole('region', { name: 'Dimensions' }).getByRole('button', { name: 'wind' }), 'as the list on the left does').toHaveAttribute('aria-pressed', 'true')
+  await page.getByRole('button', { name: 'Show all of generator' }).click()
+  await expect(column(page, 'generator')).not.toContainText('only')
+  await expect(page).not.toHaveURL(/keep/)
+})
+
+test('cases are ticked in the menu too, and are never put together', async ({ page }) => {
+  await page.goto(COLOURED)
   await open(page, 'scenario')
-  await expect(page.locator('.pop').getByRole('button', { name: 'Sum' }), 'cases do not add up').toHaveCount(0)
-  await page.getByLabel('Select scenario', { exact: true }).selectOption('carbon_cap')
+  await expect(row(page, 'scenario as').getByRole('button')).toHaveCount(3)
+  await expect(row(page, 'scenario as')).toContainText('Cases are never put together. Choose one alone to take them off the chart.')
+  await list(page)
+  await values(page).getByText('cheap_solar', { exact: true }).click()
+  await expect(tick(page, 'cheap_solar')).toHaveAttribute('aria-pressed', 'true')
+  await expect(page.locator('main figure')).toHaveCount(3)
+  await page.keyboard.press('Escape')
+  await select(page, 'scenario', 'carbon_cap')
+  await expect(page.locator('main figure')).toHaveCount(1)
   await expect(column(page, 'scenario')).toContainText('carbon_cap')
+  await expect(tick(page, 'base'), 'the others stay ticked, one click away').toHaveAttribute('aria-pressed', 'true')
 })
 
 test.describe('by finger', () => {

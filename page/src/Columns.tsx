@@ -5,7 +5,8 @@ import type { How } from './api'
 import { label } from './format'
 import { Menu } from './parts'
 import { isPart, PARTS } from './steps'
-import { across, again, CHANNELS, drawnAs, held, isDrawn, isJoined, isLong, labels, marks, misfit, moved, SCENARIO, stepping, traded, usual, without, type Channel, type Drawn, type Left, type Scope, type View } from './view'
+import { narrowed, Values } from './Values'
+import { across, again, CHANNELS, chosen, drawnAs, held, isDrawn, isFree, isLong, keeping, kindOf, labels, marks, misfit, moved, SCENARIO, several, stepping, together, traded, settled, usual, without, type Channel, type Drawn, type Left, type Scope, type View } from './view'
 import { useWorkspace } from './workspace'
 
 export const MARKS: Record<Drawn, string> = { area: 'Area', line: 'Line', duration: 'Duration curve', bar: 'Bars', cells: 'Heat map', days: 'Hour by day', map: 'Map', table: 'Table' }
@@ -34,12 +35,16 @@ function stepped(view: View, scope: Scope, dim: string): string | null {
 }
 
 /** What *dim* shows while it is off the chart. */
-const shows = (view: View, dim: string) => (view.over[dim] ? `${HOW[view.over[dim]].toLowerCase()} of all` : label(view.at[dim] ?? null))
+function shows(view: View, scope: Scope, dim: string): string {
+  const some = labels(scope, dim)
+  if (!view.over[dim] || some.length === 1) return label(view.at[dim] ?? some[0])
+  return `${HOW[view.over[dim]].toLowerCase()} of ${some.length < scope.dims[dim]!.labels.length ? some.length.toLocaleString('en') : 'all'}`
+}
 
 /** All that *dim* is in *view*, in a few words. */
 function said(view: View, scope: Scope, dim: string): string {
   const channel = channelOf(view, dim)
-  return channel ? [feature(view, channel), stepped(view, scope, dim)].filter(Boolean).join(', ') : shows(view, dim)
+  return channel ? [feature(view, channel), stepped(view, scope, dim)].filter(Boolean).join(', ') : shows(view, scope, dim)
 }
 
 const known = (view: View, { entry, cases }: Scope) => [...entry.dims, ...(cases.length > 1 || isDrawn(view, SCENARIO) ? [SCENARIO] : [])]
@@ -50,11 +55,15 @@ const known = (view: View, { entry, cases }: Scope) => [...entry.dims, ...(cases
  */
 export function useMoves(scope: Scope, view: View) {
   const { setView } = useWorkspace()
-  const before = useRef<Left & { show: string }>({ show: '', at: {}, over: {} })
+  const before = useRef<Left & { show: string; /** Where each column was when it was last on the chart. */ place: Record<string, Channel | null> }>({ show: '', at: {}, over: {}, place: {} })
   useEffect(() => {
-    if (before.current.show !== view.show) Object.assign(before.current, { show: view.show, at: {}, over: {} })
-    const { at, over } = before.current
-    for (const dim of known(view, scope).filter((one) => !isDrawn(view, one))) {
+    if (before.current.show !== view.show) Object.assign(before.current, { show: view.show, at: {}, over: {}, place: {} })
+    const { at, over, place } = before.current
+    for (const dim of known(view, scope)) {
+      if (isDrawn(view, dim)) {
+        place[dim] = channelOf(view, dim)
+        continue
+      }
       delete at[dim]
       delete over[dim]
       if (view.over[dim]) over[dim] = view.over[dim]
@@ -65,16 +74,17 @@ export function useMoves(scope: Scope, view: View) {
   const asked = useRef<{ show: string; mark: Drawn; became: Drawn } | null>(null)
   const isOurs = asked.current?.show === view.show && asked.current.became === view.mark && !marks(view, scope).includes(asked.current.mark)
   const wanted = isOurs ? asked.current!.mark : view.mark!
-  const go = (next: View, mark: Drawn) => {
+  const go = (next: View, mark: Drawn, of = scope) => {
     asked.current = { show: next.show, mark, became: next.mark! }
-    setView(next)
+    setView(next, of)
   }
   return {
-    left: before.current as Left,
+    left: before.current,
     wanted,
     /** Why the chart that was asked for is not the one there is. */
     misfit: wanted === view.mark ? null : `${MARKS[wanted]} does not fit: ${misfit(wanted, view, scope)}.`,
-    turn: (next: View) => go(again(next, wanted, scope), wanted),
+    /** Draw *next*, of the labels that *of* has, which are those there are now where nothing is said. */
+    turn: (next: View, of = scope) => go(again(settled(next, of), wanted, of), wanted, of),
     draw: (mark: Drawn) => go(drawnAs(view, mark, scope, before.current), mark),
   }
 }
@@ -157,7 +167,7 @@ export function Columns({ scope, view: now, moves }: { scope: Scope; view: View;
   }
 
   const dims = known(now, scope)
-  const unused = (of: View) => CHANNELS.filter((one) => of[one] === null && !(one === 'color' && of.mark === 'days') && !(one === 'x' && of.sorted.length))
+  const unused = (of: View) => CHANNELS.filter((one) => isFree(of, one))
   // Where a feature finds a column its place stays, so that nothing moves under the pointer.
   const free = [...unused(view), ...Array<null>(Math.max(0, unused(now).length - unused(view).length)).fill(null)]
   return (
@@ -208,25 +218,22 @@ function Card({ dim, scope, view, moves, isNext, isPulled, isOpen }: Shown) {
       {sign}
     </button>
   )
-  const ways = (close: () => void) => <Ways dim={dim} scope={scope} view={view} moves={moves} close={close} />
+  const part = dim in view.at ? null : narrowed(scope, dim)
   return (
     <div className={['column', channel && 'drawn', isNext && 'next', isOpen && 'open'].filter(Boolean).join(' ')} data-dim={dim} role="group" aria-label={`Column ${dim}`} ref={now}>
       <div>
         <code title={scope.dims[dim]?.description}>{dim}</code>
-        {steps && (
-          <Menu button={steps} className="value" name={`${dim}, ${steps}`}>
-            {ways}
-          </Menu>
-        )}
+        {steps && <small>{steps}</small>}
       </div>
       <div>
         <Menu
-          button={channel ? <><Grip /><Icon of={feature(view, channel)} />{feature(view, channel)}</> : shows(view, dim)}
+          button={channel ? <><Grip /><Icon of={feature(view, channel)} />{feature(view, channel)}</> : shows(view, scope, dim)}
           className={channel ? 'feature' : 'value'}
-          name={`${dim}: ${channel ? feature(view, channel) : shows(view, dim)}`}
+          name={`${dim}: ${text}`}
           title={channel ? 'Drag it to another column, or click' : undefined}
+          on={now}
         >
-          {ways}
+          {() => <Ways dim={dim} scope={scope} view={view} moves={moves} />}
         </Menu>
         {view.mark === 'days' && view.x === dim && (
           <span className="feature" title="The hour of the day">
@@ -245,6 +252,14 @@ function Card({ dim, scope, view, moves, isNext, isPulled, isOpen }: Shown) {
           </span>
         )}
       </div>
+      {part && (
+        <div className="part">
+          <small title={part}>{part}</small>
+          <button className="off" aria-label={`Show all of ${dim}`} title={`Show all of ${dim}`} onClick={() => turn(view, keeping(scope, dim, scope.dims[dim]!.labels.map(String)))}>
+            ×
+          </button>
+        </div>
+      )}
     </div>
   ) // prettier-ignore
 }
@@ -253,56 +268,39 @@ function Card({ dim, scope, view, moves, isNext, isPulled, isOpen }: Shown) {
 const besides = (view: View, next: View, dim: string, scope: Scope) =>
   known(view, scope).filter((other) => other !== dim && said(next, scope, other) !== said(view, scope, other)).map((other) => `${other}: ${said(next, scope, other)}`).join(', ') // prettier-ignore
 
-/** All that can be done with a column, a row for each kind of thing. */
-function Ways({ dim, scope, view, moves, close }: { dim: string; scope: Scope; view: View; moves: Moves; close: () => void }) {
+/**
+ * All that can be decided about a column: which of its values, what shows them, and how they are put together. A row is
+ * there only where it has something to decide, so one value alone has none but the first.
+ */
+function Ways({ dim, scope, view, moves }: { dim: string; scope: Scope; view: View; moves: Moves }) {
   const { turn, left, wanted } = moves
+  const { known: cases } = useWorkspace()
   const channel = channelOf(view, dim)
-  const maths = isJoined(scope, dim) ? scope.entry.usual[dim] : undefined
   const some = labels(scope, dim)
-  const to = (next: View) => () => (close(), turn(next))
+  const every = dim === SCENARIO ? cases.filter((one) => one.run?.status === 'optimal' && one.name !== view.against).map((one) => one.name) : scope.dims[dim]!.labels.map(String)
+  const isOne = channel === null && (dim in view.at || some.length === 1)
+  const off = together(view, dim, scope, left)
   const other = (next: View) => besides(view, again(next, wanted, scope), dim, scope)
-  const one = view.at[dim] ?? left.at[dim] ?? usual(scope, dim)
-  const { on, of, room, whole } = stepping(view, scope, dim)
-  const every = (step: string | null) => {
-    const { [dim]: _, ...others } = view.every
-    return to({ ...view, every: step === null ? others : { ...others, [dim]: step } })
-  }
-  const auto = channel ? stepping({ ...view, every: {} }, scope, dim).on : null
-  const step = (every: string) => PARTS[every]?.words ?? (Number(every) ? `${every} ${dim}s` : every.charAt(0).toUpperCase() + every.slice(1))
-  const heir = isAlone(view, dim) ? held(view, dim, one, scope, left).x : dim
+  const heir = isAlone(view, dim) ? (off ?? held(view, dim, usual(scope, dim), scope, left)).x : dim
   return (
     <div className="ways">
-      <Way title="As" name={`${dim} as`}>
-        {CHANNELS.map((one) => {
-          const next = channel === one ? view : moved(view, dim, one, scope, left)
-          return <Option key={one} words={feature(view, one)} on={channel === one} pick={to(next)} small={channel === one ? '' : other(next)} icon />
-        })}
+      <Way title="Values" name={`Which ${dim}`}>
+        <Values
+          dim={dim} every={every} scope={scope} view={view}
+          choose={(some) => turn(...chosen(view, dim, some, scope, left, left.place[dim]))}
+          cut={(next) => turn(several(view, dim, next, left, left.place[dim]), next)}
+        />
       </Way>
-      {channel && stepped(view, scope, dim) && (
-        <>
-          <Way title="In steps of" name={`Steps of ${dim}`}>
-            <Option words={auto ? `As it fits: ${step(auto.every).toLowerCase()}` : 'As it fits: all'} on={!view.every[dim]} pick={every(null)} />
-            {whole && <Option words={`All ${some.length.toLocaleString('en')}`} on={view.every[dim] === '1'} pick={every('1')} tooMany={some.length > room} />}
-            {of.map((one) => (
-              <Option key={one.every} words={step(one.every)} on={view.every[dim] === one.every} pick={every(one.every)} tooMany={one.points > room} />
-            ))}
-          </Way>
-          {on && (
-            <Way title="Each step shows" name={`What is drawn of each step of ${dim}`}>
-              {HOWS.map(([how, words]) => (
-                <Option key={how} words={words} on={(view.over[dim] ?? 'mean') === how} pick={to({ ...view, over: { ...view.over, [dim]: how } })} />
-              ))}
-            </Way>
-          )}
-        </>
+      {!isOne && (
+        <Way title="As" name={`${dim} as`} note={off ? undefined : `${dim === SCENARIO ? 'Cases' : 'Terms'} are never put together. Choose one alone to take them off the chart.`}>
+          {CHANNELS.map((one) => {
+            const next = channel === one ? view : moved(view, dim, one, scope, left)
+            return <Option key={one} words={feature(view, one)} on={channel === one} pick={() => turn(next)} small={channel === one ? '' : other(next)} icon />
+          })}
+          {off && <Option words="Not on the chart" on={channel === null} pick={() => channel && turn(off)} small={channel ? other(off) : ''} />}
+        </Way>
       )}
-      <Way title={isJoined(scope, dim) ? 'Aggregate' : 'Or'} note={maths?.why && `${HOW[maths.how]} is usual: ${maths.why}.`}>
-        {isJoined(scope, dim) &&
-          HOWS.map(([how, words]) => (
-            <Option key={how} words={words} on={!channel && view.over[dim] === how} pick={to(moved(view, dim, how, scope, left))} usual={maths?.how === how} />
-          ))}
-        <One dim={dim} of={some} on={view.at[dim]} pick={(one, isDone) => (isDone && close(), turn(held(view, dim, one, scope, left)))} />
-      </Way>
+      {!isOne && (channel === null || stepped(view, scope, dim)) && <Aggregate dim={dim} scope={scope} view={view} moves={moves} />}
       {heir !== dim && (
         <p>
           Something has to run across. If {dim} leaves the chart, {heir} takes its place.
@@ -312,28 +310,57 @@ function Ways({ dim, scope, view, moves, close }: { dim: string; scope: Scope; v
   ) // prettier-ignore
 }
 
-/** One label of a column, out of two or of thousands. The browser's own list finds one by its first letters, and a phone has its own way to show it. */
-function One({ dim, of, on, pick }: { dim: string; of: string[]; on: string | undefined; pick: (one: string, isDone: boolean) => void }) {
-  // The arrow keys go through the labels one by one, so the menu stays for them.
-  const byKey = useRef(false)
+/** How the values of a column become one number, or on the chart one for each of its steps. */
+function Aggregate({ dim, scope, view, moves: { turn, left } }: { dim: string; scope: Scope; view: View; moves: Moves }) {
+  const channel = channelOf(view, dim)
+  const maths = scope.entry.usual[dim]
+  const { on, of, room, whole } = stepping(view, scope, dim)
+  const how = view.over[dim] ?? 'mean'
+  const isPut = channel === null || on !== null
+  // The page under the chart warns of it too, once it is drawn. A price is what the server leaves out of that.
+  const isOdd = isPut && how === 'sum' && maths?.how === 'mean' && kindOf(scope.entry) !== 'dual'
+  const note = isOdd ? `A sum is unusual here: ${maths.why}, so an average is usually meant.` : channel === null && maths?.why ? `${HOW[maths.how]} is usual: ${maths.why}.` : undefined
   return (
-    <select
-      className={on === undefined ? undefined : 'on'} aria-label={`Select ${dim}`} value={on ?? ''}
-      onPointerDown={() => (byKey.current = false)} onKeyDown={() => (byKey.current = true)} onChange={(event) => pick(event.target.value, !byKey.current)}
-    >
-      {on === undefined && <option value="" disabled hidden>Select {dim}</option>}
-      {of.map((one) => <option key={one} value={one}>{label(one)}</option>)}
-    </select>
+    <Way title="Aggregate" name={`Aggregate ${dim}`} note={note} isOdd={isOdd}>
+      {isPut &&
+        HOWS.map(([one, words]) => (
+          <Option
+            key={one} words={words} on={how === one} usual={channel === null && maths?.how === one}
+            pick={() => turn(channel === null ? moved(view, dim, one, scope, left) : { ...view, over: { ...view.over, [dim]: one } })}
+          />
+        ))}
+      {channel && <Steps dim={dim} scope={scope} view={view} turn={turn} of={of} on={on !== null} room={room} whole={whole} />}
+    </Way>
   ) // prettier-ignore
 }
 
-function Way({ title, name = title, note, children }: { title: string; name?: string; note?: string; children: ReactNode }) {
+/** The steps that a long scale is drawn in, or that each of its labels is. */
+function Steps({ dim, scope, view, turn, of, on, room, whole }: { dim: string; scope: Scope; view: View; turn: Moves['turn']; on: boolean } & Pick<ReturnType<typeof stepping>, 'of' | 'room' | 'whole'>) {
+  const { [dim]: set, ...others } = view.every
+  const all = labels(scope, dim).length
+  const auto = stepping({ ...view, every: others }, scope, dim).on
+  const words = (every: string) => PARTS[every]?.words.toLowerCase() ?? (Number(every) ? `${every} ${dim}s` : every)
+  const pick = (every: string) => turn({ ...view, every: every ? { ...others, [dim]: every } : others })
+  const many = (isTooMany: boolean) => (isTooMany ? ' (too many to draw)' : '')
+  return (
+    <label>
+      {on && 'of each'}
+      <select aria-label={`Steps of ${dim}`} className={set ? 'on' : undefined} value={set ?? ''} onChange={(event) => pick(event.target.value)}>
+        <option value="">{auto ? `${words(auto.every)}, as it fits` : `nothing, all ${all.toLocaleString('en')} fit`}</option>
+        {whole && <option value="1" disabled={all > room}>nothing, all {all.toLocaleString('en')}{many(all > room)}</option>}
+        {of.map((one) => <option key={one.every} value={one.every} disabled={one.points > room}>{words(one.every)}{many(one.points > room)}</option>)}
+      </select>
+    </label>
+  ) // prettier-ignore
+}
+
+function Way({ title, name, note, isOdd, children }: { title: string; name: string; note?: string; isOdd?: boolean; children: ReactNode }) {
   return (
     <>
       <span>{title}</span>
       <div role="group" aria-label={name}>
         {children}
-        {note && <small className="why">{note}</small>}
+        {note && <small className={isOdd ? 'why odd' : 'why'}>{note}</small>}
       </div>
     </>
   )
@@ -347,10 +374,9 @@ interface Choice {
   small?: string
   icon?: boolean
   usual?: boolean
-  tooMany?: boolean
 }
-const Option = ({ words, on, pick, small, icon, usual, tooMany }: Choice) => (
-  <button aria-current={on || undefined} disabled={tooMany} title={tooMany ? 'There is room for them once you look closer' : undefined} onClick={pick}>
+const Option = ({ words, on, pick, small, icon, usual }: Choice) => (
+  <button aria-current={on || undefined} onClick={pick}>
     <span>
       {icon && <Icon of={words} />}
       {words}

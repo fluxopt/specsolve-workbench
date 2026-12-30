@@ -2,7 +2,7 @@ import { expect, test, type APIRequestContext } from '@playwright/test'
 
 import type { Dimension, Entry, How } from '../src/api'
 import { moment, stepOf } from '../src/steps'
-import { again, arranged, asked, CHANNELS, choices, closer, drawnAs, isJoined, labels, lasting, marks, moved, onBoard, ranged, settled, stacks, stepping, tileOf, traded, viewIn, viewOf, withTerms, without, type Scope, type View } from '../src/view'
+import { again, arranged, asked, CHANNELS, choices, chosen, closer, drawnAs, isJoined, labels, lasting, marks, moved, onBoard, ranged, settled, stacks, stepping, tileOf, traded, viewIn, viewOf, withTerms, without, type Scope, type View } from '../src/view'
 import { params } from '../src/place'
 
 /** The same numbers on every run, so that a failure can be repeated. */
@@ -155,6 +155,25 @@ test('the chart that was asked for is back once the steps that did not suit it a
   const peaks = settled({ ...arranged(P), over: { hour: 'max' }, every: { hour: '6' } }, P)
   expect([peaks.mark, again(peaks, 'area', P).mark], 'peaks do not stack').toEqual(['line', 'line'])
   expect(again({ ...peaks, every: { hour: '1' } }, 'area', P)).toMatchObject({ mark: 'area', over: {} })
+})
+
+test('one value takes a column off the chart, and several bring it back to where it was', () => {
+  const [one, same] = chosen(arranged(P), 'generator', ['gas'], P)
+  expect([one.color, one.at, same.keep]).toEqual([null, { year: '2045', generator: 'gas' }, {}])
+  const [two, kept] = chosen(one, 'generator', ['wind', 'solar'], P, undefined, 'color')
+  expect([two.color, kept.keep], 'in the order that they always have').toEqual(['generator', { generator: ['solar', 'wind'] }])
+  const [put, all] = chosen({ ...one, color: 'year', at: { generator: 'gas' } }, 'generator', ['solar', 'wind', 'gas'], kept, undefined, 'color')
+  expect([put.color, put.over, all.keep], 'where another one is there now, they are put together').toEqual(['year', { generator: 'sum' }, {}])
+  const [cases, of] = chosen(arranged(P), 'scenario', ['third'], P)
+  expect([cases.at.scenario, of.cases], 'a case that was not ticked joins the others').toEqual(['third', ['base', 'other', 'third']])
+})
+
+test('a number goes in steps that all have as many labels', () => {
+  const spaced = (gap: number): Scope => ({ ...P, dims: { ...DIMS, hour: { ...DIMS.hour!, labels: Array.from({ length: 200 }, (_, at) => at * gap) } } })
+  const steps = (gap: number) => stepping(arranged(spaced(gap)), spaced(gap), 'hour').of.map(({ every }) => every)
+  expect(steps(1)).toEqual(['2', '3', '4', '6', '12', '24', '48', '168'])
+  expect(steps(3), 'six hours are two labels, and four are none').toEqual(['6', '12', '24', '48', '168'])
+  expect(steps(5), 'a step of six would have two labels here and one there').toEqual(['10', '15', '20', '30', '60', '120', '240', '840'])
 })
 
 test('two dimensions trade places, on the chart and off it', () => {

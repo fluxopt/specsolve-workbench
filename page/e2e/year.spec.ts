@@ -1,6 +1,6 @@
 import { expect, test, type Page } from '@playwright/test'
 
-import { column, open, put, row, select } from './columns'
+import { column, list, open, put, row, step as stepIn, values } from './columns'
 
 /** A model of real size: 8,760 hours in ten regions. */
 test.use({ baseURL: 'http://localhost:8766' })
@@ -9,10 +9,9 @@ test.beforeEach(({ page }) => {
   page.on('pageerror', (error) => expect.soft(error.message, 'an uncaught error on the page').toBe(''))
 })
 
-const part = (page: Page) => page.getByRole('group', { name: 'Part of snapshot' })
 const steps = (page: Page) => column(page, 'snapshot')
-const step = (page: Page, words: string) => put(page, 'snapshot', 'Steps of snapshot', words)
-const draw = (page: Page, words: string) => put(page, 'snapshot', 'What is drawn of each step of snapshot', words)
+const step = (page: Page, every: string) => stepIn(page, 'snapshot', every)
+const draw = (page: Page, words: string) => put(page, 'snapshot', 'Aggregate snapshot', words)
 /** Drag over the first chart, from one share of its width to another. */
 async function drag(page: Page, from: number, to: number) {
   const box = (await page.locator('.zoom').first().boundingBox())!
@@ -40,16 +39,19 @@ test('a drag looks closer in finer steps, Back undoes it, and a button shows all
   await page.goBack()
   await expect(steps(page)).toContainText('daily average')
   await page.goForward()
-  await part(page).getByRole('button', { name: 'Show all of it' }).click()
+  await expect(steps(page)).toContainText(/only 2030-0\d-\d\d to 2030-0\d-\d\d/)
+  await page.getByRole('button', { name: 'Show all of snapshot' }).click()
   await expect(page).not.toHaveURL(/range/)
 })
 
 test('a range is typed too, and cuts the next quantity alike', async ({ page }) => {
   await page.goto('/#/explore?show=load&case=base')
+  await open(page, 'snapshot')
   await page.getByLabel('snapshot, from').fill('2030-06-01')
   await expect(page).toHaveURL(/range.snapshot=2030-06-01&range.snapshot=2030-12-31/)
   await page.getByLabel('snapshot, to').fill('2030-06-02')
   await expect(page.locator('main')).toContainText('At snapshot 2030-06-01 to 2030-06-02.')
+  await page.keyboard.press('Escape')
   await page.getByRole('region', { name: 'Decisions' }).getByRole('link', { name: /^shed/ }).click()
   await expect(page.getByRole('heading', { name: 'shed', level: 1 })).toBeVisible()
   await expect(page.locator('main')).toContainText('At snapshot 2030-06-01 to 2030-06-02.')
@@ -59,7 +61,7 @@ test('power added up over time is energy, and an average is still power', async 
   await page.goto('/#/explore?show=p&case=base')
   const unit = page.locator('main figure svg text').filter({ hasText: /^MWh?$/ })
   await expect(unit).toHaveText('MW')
-  await step(page, 'Month')
+  await step(page, 'month')
   await draw(page, 'Sum')
   await expect(steps(page)).toContainText('monthly sum')
   await expect(unit).toHaveText('MWh')
@@ -71,37 +73,92 @@ test('power added up over time is energy, and an average is still power', async 
 
 test('the menu says what is usual and why, and the page what makes a sum doubtful', async ({ page }) => {
   await page.goto('/#/explore?show=level&case=base')
-  await step(page, 'Week$')
+  await step(page, 'week')
   await draw(page, 'Sum')
   await expect(page.locator('.mind').first()).toHaveText('level is a stock along snapshot, so its average over snapshot is usually what is meant, and not a sum.')
   await open(page, 'snapshot')
-  await expect(row(page, 'Aggregate').getByRole('button', { name: 'Average usual' })).toBeVisible()
-  await expect(row(page, 'Aggregate')).toContainText('Average is usual: a stock along snapshot.')
+  const aggregate = row(page, 'Aggregate snapshot')
+  await expect(aggregate.locator('.odd')).toHaveText('A sum is unusual here: a stock along snapshot, so an average is usually meant.')
+  await row(page, 'snapshot as').getByRole('button', { name: 'Not on the chart' }).click()
+  await expect(aggregate.getByRole('button', { name: 'Average usual' })).toHaveAttribute('aria-current', 'true')
+  await expect(aggregate).toContainText('Average is usual: a stock along snapshot.')
+  await expect(aggregate.locator('.odd')).toHaveCount(0)
 })
 
 test('steps too fine to draw are named, and cannot be taken before a closer look', async ({ page }) => {
   await page.goto('/#/explore?show=p&mark=line&x=snapshot&color=bus&facet=tech&at.scenario=base&case=base')
-  const all = row(page, 'Steps of snapshot').getByRole('button', { name: /^All / })
+  const all = page.getByLabel('Steps of snapshot').locator('option[value="1"]')
   await open(page, 'snapshot')
-  await expect(all).toHaveText('All 8,760')
-  await expect(all).toHaveAttribute('title', 'There is room for them once you look closer')
-  await expect(all).toBeDisabled()
+  await expect(all).toHaveText('nothing, all 8,760 (too many to draw)')
+  await expect(all).toHaveAttribute('disabled', '')
   await page.keyboard.press('Escape')
   await drag(page, 0.4, 0.43)
   await open(page, 'snapshot')
-  await expect(all, 'ten days of forty lines').toBeEnabled()
+  await expect(all, 'ten days of forty lines').not.toHaveAttribute('disabled')
 })
 
-test('one hour of 8,760 is found in the same list as one of two cases', async ({ page }) => {
+test('one hour of 8,760 is looked at alone, and all of them again', async ({ page }) => {
   await page.goto('/#/explore?show=p&case=base&case=dear_gas')
   await open(page, 'snapshot')
-  await expect(page.getByLabel('Select snapshot', { exact: true }).locator('option:not([hidden])')).toHaveCount(8760)
+  const one = page.getByLabel('Only one snapshot')
+  await expect(one.locator('option:not([hidden])')).toHaveCount(8760)
+  await one.focus()
+  await one.selectOption('2030-06-01T14:00:00')
+  await expect(page.locator('.pop').getByRole('group'), 'one alone has nothing else to decide').toHaveCount(1)
+  await expect(one, 'and the arrow keys go on from it').toBeFocused()
   await page.keyboard.press('Escape')
-  await select(page, 'snapshot', '2030-06-01T14:00:00')
   await expect(column(page, 'snapshot')).toContainText('2030-06-01')
   await expect(page).toHaveURL(/at.snapshot=2030-06-01T14/)
   await column(page, 'snapshot').getByRole('button', { name: 'Next snapshot' }).click()
   await expect(page).toHaveURL(/at.snapshot=2030-06-01T15/)
+  await open(page, 'snapshot')
+  await page.locator('.pop').getByRole('button', { name: 'All 8,760' }).click()
+  await expect(row(page, 'snapshot as').getByRole('button', { name: 'Not on the chart' })).toHaveAttribute('aria-current', 'true')
+  await expect(column(page, 'snapshot')).toContainText('sum of all')
+})
+
+test('the chart that was asked for is back once a shorter range leaves nothing to aggregate', async ({ page }) => {
+  await page.goto('/#/explore?show=p&mark=area&x=snapshot&color=tech&facet=scenario&over.bus=sum&case=base&case=dear_gas')
+  const mark = (name: string) => page.getByRole('group', { name: 'Draw as' }).getByRole('button', { name, exact: true })
+  await draw(page, 'Highest')
+  await expect(mark('Line'), 'peaks do not stack').toHaveAttribute('aria-pressed', 'true')
+  await open(page, 'snapshot')
+  await page.getByLabel('snapshot, to').fill('2030-01-03')
+  await expect(steps(page)).toContainText('all 72')
+  await expect(mark('Area')).toHaveAttribute('aria-pressed', 'true')
+  await expect(row(page, 'Aggregate snapshot').getByRole('button')).toHaveCount(0)
+})
+
+test('few that are left out are named, and not the many that are drawn', async ({ page }) => {
+  await page.goto('/#/explore?show=p&case=base&case=dear_gas')
+  await open(page, 'bus')
+  await list(page)
+  await values(page).getByText('Bode', { exact: true }).click()
+  await expect(page.locator('.pop').getByRole('button', { name: /^Values of bus/ })).toHaveText('9 of 10: all but Bode')
+  await expect(steps(page).locator('..')).toContainText('sum of 9')
+  await expect(page.locator('main')).toContainText('Added up over bus (9 of 10)')
+})
+
+test('some of many regions are found by typing, and the list is the same for 200', async ({ page }) => {
+  const names = Array.from({ length: 200 }, (_, at) => `region ${at + 1}`)
+  await page.route('**/api/entries', async (route) => {
+    const response = await route.fetch()
+    const body = (await response.json()) as { dimensions: { name: string; labels: string[] }[] }
+    const bus = body.dimensions.find((dim) => dim.name === 'bus')!
+    bus.labels = [...bus.labels, ...names]
+    await route.fulfill({ response, json: body })
+  })
+  await page.goto('/#/explore?show=p&case=base&case=dear_gas')
+  await open(page, 'bus')
+  await list(page)
+  await expect(page.getByLabel('Find values')).toBeFocused()
+  await page.keyboard.type('region 12')
+  await expect(values(page).getByRole('checkbox')).toHaveCount(12)
+  await expect(values(page)).toContainText('All 11 found')
+  await values(page).getByRole('button', { name: /^only these/ }).click()
+  await expect(page.locator('.pop').getByRole('button', { name: /^Values of bus/ })).toHaveText('11 of 210: region 12, region 120, region 121 and 8 more')
+  await expect(page).toHaveURL(/keep.bus=region%2012&|keep.bus=region\+12&/)
+  await page.unrouteAll({ behavior: 'ignoreErrors' })
 })
 
 test('a closer look goes on a board as it is on screen', async ({ page, request }) => {
