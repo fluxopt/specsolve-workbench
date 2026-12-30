@@ -15,12 +15,14 @@ Everything here is a text file or a table, so the folder is what a team versions
 
 from __future__ import annotations
 
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Iterator, Mapping
+from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import date
 from functools import cached_property
 from pathlib import Path
 from typing import Annotated, Any, Literal, Self
+from uuid import uuid4
 
 import mathspec
 import yaml
@@ -58,6 +60,21 @@ class ProjectError(Exception):
     def __init__(self, *problems: str) -> None:
         super().__init__('\n'.join(problems))
         self.problems = list(problems)
+
+
+@contextmanager
+def whole(file: Path) -> Iterator[Path]:
+    """Where to write what *file* is to hold. It takes its place at the end, so a reader finds all of it or nothing.
+
+    Every call has a name of its own, because the threads of a server write one
+    file at the same time.
+    """
+    part = file.with_name(f'.{file.name}.{uuid4().hex}')
+    try:
+        yield part
+        part.replace(file)
+    finally:
+        part.unlink(missing_ok=True)
 
 
 def parsed(named: str, read: Callable[[], Spec]) -> Spec:

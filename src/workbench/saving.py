@@ -10,7 +10,6 @@ from __future__ import annotations
 
 import hashlib
 import io
-import os
 import re
 import threading
 from datetime import date, datetime
@@ -23,7 +22,7 @@ from ruamel.yaml import YAML
 from ruamel.yaml.comments import CommentedMap, CommentedSeq
 from ruamel.yaml.scalarstring import LiteralScalarString
 
-from workbench.project import Dashboard, Project, ProjectError, Scenario, Tile, parsed
+from workbench.project import Dashboard, Project, ProjectError, Scenario, Tile, parsed, whole
 
 #: Held from reading a file's digest to writing the file, so that of two changes at once the second is refused.
 SAVING = threading.Lock()
@@ -170,11 +169,9 @@ def _write(file: Path, yaml: YAML, written: CommentedMap, model: type[BaseModel]
 
 
 def _put(file: Path, text: str) -> None:
-    """*text* at *file*, renamed into place, so that nobody reads half of it."""
     file.parent.mkdir(exist_ok=True)
-    part = file.with_name(f'.{file.name}.{os.getpid()}')
-    part.write_text(text)
-    part.replace(file)
+    with whole(file) as part:
+        part.write_text(text)
 
 
 def _set(node: CommentedMap, key: str, value: Any, after: str | None = None) -> None:
