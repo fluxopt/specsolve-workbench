@@ -67,11 +67,8 @@ def main() -> None:
     with tempfile.TemporaryDirectory() as made:
         work = Path(made)
         uv('python', 'install', VERSION, '--install-dir', work / 'python', '--no-bin')
-        (python,) = (
-            one
-            for one in (work / 'python').iterdir()
-            if one.is_dir() and not one.is_symlink() and one.name.startswith('cpython')
-        )
+        # It is there under the name of its minor version too, by a link, or on Windows by a junction.
+        (python,) = {one.resolve() for one in (work / 'python').glob('cpython*')}
         shutil.copytree(python, RUNTIME, symlinks=True)
         program = RUNTIME / ('python.exe' if WINDOWS else 'bin/python3')
         uv(
