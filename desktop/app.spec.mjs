@@ -30,7 +30,7 @@ test.beforeAll(async () => {
 })
 test.afterAll(() => {
   if (running) process.kill(running, 'SIGKILL')
-  rmSync(work, { recursive: true, force: true, maxRetries: 10 })
+  rmSync(work, { recursive: true, force: true, maxRetries: 20 })
 })
 
 /** Have the system's window for a file or a folder answer at once with *path*. */
@@ -60,6 +60,7 @@ test('it solves, with what is packed in it', async () => {
   const solved = () => existsSync(runs) && readdirSync(runs).filter((name) => name.endsWith('.json')).length
   await expect.poll(solved, { message: 'every case has a run', timeout: 90_000 }).toBe(5)
   await expect(page.locator('.board-page svg').first()).toBeVisible()
+  await expect(page.getByRole('link', { name: 'All that differs' }), 'the board grows until each case is compared').toHaveCount(4, { timeout: 60_000 })
 })
 
 test('a board is a PDF of one page, as large as the board', async () => {
