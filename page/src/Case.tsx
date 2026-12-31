@@ -1,9 +1,9 @@
 /** One case up close, and what else to solve. */
-import { useState } from 'react'
+import { useState, type ReactNode } from 'react'
 
-import { useLabels, useSolve, type Select } from './api'
+import { useSolve, useSolving, type Axis, type Select } from './api'
 import { label as shown, short, took, when } from './format'
-import { Badge, Dialog, Problems, Segment } from './parts'
+import { Badge, Dialog, Problems } from './parts'
 import { link } from './place'
 import { asking, figuresIn, isAnswered, useWorkspace, type Case } from './workspace'
 
@@ -74,53 +74,53 @@ export function CaseDialog({ of, close }: { of: Case; close: () => void }) {
   )
 }
 
-const WAYS = [['one', 'As one'], ['each', 'Each on its own']] as const
+/** How many labels are there without a click on their dimension. */
+const SHORT = 12
 
-/** The model to solve, all of it or some labels of its dimensions. What is compared can be solved as one or label by label. */
+/** The model to solve. Every dimension is solved whole, at the labels that are picked, or label by label. */
 export function SolveDialog({ close }: { close: () => void }) {
-  const { project, await: awaits } = useWorkspace()
-  const { by } = project
-  const { data: labels, error } = useLabels()
+  const { await: awaits } = useWorkspace()
+  const { data, error } = useSolving()
   const [select, setSelect] = useState<Select>({})
-  const [way, setWay] = useState<(typeof WAYS)[number][0]>('one')
+  const [each, setEach] = useState<string[]>([])
   const solve = useSolve()
-  const { [by]: compared, ...others } = labels ?? {}
-  const some = select[by] ?? compared ?? []
-  const each = way === 'each' && some.length > 1
+  const { labels = {}, over = null } = data ?? {}
+  const dims = [...new Set([...Object.keys(labels), ...(over ? [over.dim] : [])])]
+  const some = (dim: string) => select[dim] ?? labels[dim]!
   const pick = (dim: string, one: string) => {
     const { [dim]: before = [], ...rest } = select
-    const next = labels![dim]!.filter((other) => before.includes(other) !== (other === one))
-    setSelect(next.length === 0 || next.length === labels![dim]!.length ? rest : { ...rest, [dim]: next })
+    const next = labels[dim]!.filter((other) => before.includes(other) !== (other === one))
+    setSelect(next.length === 0 || next.length === labels[dim]!.length ? rest : { ...rest, [dim]: next })
   }
   const all = (dim: string) => setSelect(({ [dim]: _, ...rest }) => rest)
+  const split = (dim: string) => setEach(each.includes(dim) ? each.filter((one) => one !== dim) : [...each, dim])
+  const asked = each.reduce((found, dim) => found.flatMap((one) => some(dim).map((label) => ({ ...one, [dim]: [label] }))), [select])
   const submit = async () => {
-    const jobs = await solve.mutateAsync(each ? some.map((one) => ({ ...select, [by]: [one] })) : [select])
+    const jobs = await solve.mutateAsync(asked)
     for (const job of jobs) awaits(job)
     close()
   }
-  const part = (dim: string) => <Part key={dim} dim={dim} labels={labels![dim]!} on={select[dim] ?? []} pick={(one) => pick(dim, one)} all={() => all(dim)} />
   return (
     <Dialog title="Solve" close={close}>
       {error && <Problems error={error} />}
-      {!labels && !error && <p className="note">Reading the data…</p>}
+      {!data && !error && <p className="note">Reading the data…</p>}
       <form className="solve" onSubmit={(event) => (event.preventDefault(), void submit().catch(() => undefined))}>
-        {compared && part(by)}
-        {some.length > 1 && (
-          <div>
-            <Segment of={WAYS} on={way} pick={setWay} name="How to solve them" />
-            <p className="note">{each ? 'One solve after another, each with an answer of its own.' : 'One solve for all of them. If one has no solution, then none of them has.'}</p>
-          </div>
-        )}
-        {Object.keys(others).length > 0 && (
-          <details open={!compared}>
-            <summary>Only a part of the model</summary>
-            {Object.keys(others).map(part)}
-          </details>
-        )}
+        {dims.map((dim) => (
+          <Part key={dim} dim={dim} labels={labels[dim] ?? []} on={select[dim] ?? []} pick={(one) => pick(dim, one)} all={() => all(dim)}>
+            {over?.dim === dim ? (
+              <Along over={over} />
+            ) : (
+              <label>
+                <input type="checkbox" checked={each.includes(dim)} onChange={() => split(dim)} /> each on its own
+              </label>
+            )}
+          </Part>
+        ))}
+        {data && <p className="note">{asked.length > 1 ? `${asked.length} solves one after another, each with an answer of its own.` : 'One solve. If a part of it has no solution, then none of it has.'}</p>}
         {solve.error && <Problems error={solve.error} />}
         <div className="act">
-          <button className="btn go" disabled={!labels || solve.isPending}>
-            Solve{each && ` ${some.length} times`}
+          <button className="btn go" disabled={!data || solve.isPending}>
+            Solve{asked.length > 1 && ` ${asked.length} times`}
           </button>
         </div>
       </form>
@@ -128,19 +128,46 @@ export function SolveDialog({ close }: { close: () => void }) {
   )
 }
 
+interface Parts {
+  dim: string
+  labels: string[]
+  on: string[]
+  pick: (label: string) => void
+  all: () => void
+  /** How its labels are solved. */
+  children: ReactNode
+}
 /** One dimension: all of it, or the labels that are picked. */
-function Part({ dim, labels, on, pick, all }: { dim: string; labels: string[]; on: string[]; pick: (label: string) => void; all: () => void }) {
+function Part({ dim, labels, on, pick, all, children }: Parts) {
   return (
-    <div className="pick" role="group" aria-label={dim}>
-      <span className="note">{dim}</span>
-      <button type="button" className="toggle" aria-pressed={on.length === 0} onClick={all}>
-        All
-      </button>
-      {labels.map((one) => (
-        <button key={one} type="button" className="toggle" aria-pressed={on.includes(one)} onClick={() => pick(one)}>
-          {shown(one)}
-        </button>
-      ))}
-    </div>
+    <details open={labels.length <= SHORT} role="group" aria-label={dim}>
+      <summary>
+        {dim} {labels.length > 0 && <small>{on.length ? `${on.length} of ${labels.length}` : `all ${labels.length}`}</small>}
+      </summary>
+      <div className="pick">
+        {labels.length > 0 && (
+          <button type="button" className="toggle" aria-pressed={on.length === 0} onClick={all}>
+            All
+          </button>
+        )}
+        {labels.map((one) => (
+          <button key={one} type="button" className="toggle" aria-pressed={on.includes(one)} onClick={() => pick(one)}>
+            {shown(one)}
+          </button>
+        ))}
+        {children}
+      </div>
+    </details>
+  )
+}
+
+/** How the model itself goes along a dimension, which is up to its file and the same for every solve. */
+function Along({ over: { each, horizon, lookahead, carry } }: { over: Axis }) {
+  const steps = each === 'label' ? 'one label after another' : `in windows of ${[horizon].flat().join(', ')}${lookahead ? ` that look ${lookahead} ahead` : ''}`
+  const taken = Object.entries(carry ?? {}).map(([parameter, variable]) => `${parameter} is ${variable} of the one before`)
+  return (
+    <span className="note">
+      {[steps, ...taken].join(', ')} <a href={link('model', '', { as: 'files', file: 'solve.yaml' })}>solve.yaml</a>
+    </span>
   )
 }

@@ -42,7 +42,7 @@ export function Model() {
           <Segment of={ways} on={as} pick={(one) => say('as', one)} name="Show the model as" />
         </div>
       </div>
-      {as === 'files' ? <Files on={place.asked.get('file')} pick={(one) => say('file', one)} /> : <Solved of={of} as={as} />}
+      {as === 'files' ? <Files on={place.asked.get('file')} pick={(one) => say('file', one)} /> : models.length > 0 ? <Solved of={of} as={as} /> : <p className="note">No archive is read yet.</p>}
     </>
   )
 }

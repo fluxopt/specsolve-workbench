@@ -26,6 +26,8 @@ def check(project: Project, folder: Path) -> list[str]:
     if not project.solves and not given:
         return runs.nothing(folder).problems
     try:
+        if project.solves and (amiss := _axis(project)):
+            return amiss
         unread, _ = set(bindings.files(project)), project.dashboards
         unmeasured, prices = set(project.units.root), set()
         problems = [*places.check(project), *_compared(project)]
@@ -58,12 +60,30 @@ def check(project: Project, folder: Path) -> list[str]:
     ]
 
 
+def _axis(project: Project) -> list[str]:
+    """What the axis of ``solve.yaml`` names that the model has not. Every binding would look wrong as well, so this comes first."""
+    over, spec = project.solving.over, project.spec
+    if over is None:
+        return []
+    dim, carry, found = over['dim'], over.get('carry', {}), []
+    if over['each'] == 'label' and dim in spec.dimensions:
+        found.append(
+            f"each: label goes along a dimension that the model does not declare, and it declares '{dim}'. "
+            f"'workbench run --each {dim}' solves the labels of one that it does"
+        )
+    if over['each'] == 'window' and dim not in spec.dimensions:
+        found.append(f"each: window goes along a dimension that the model declares, and it declares no '{dim}'")
+    found += [f"carry: the model declares no parameter '{one}'" for one in carry if one not in spec.parameters]
+    found += [f"carry: the model declares no variable '{one}'" for one in carry.values() if one not in spec.variables]
+    return [f'solve.yaml: over: {one}' for one in found]
+
+
 def _compared(project: Project) -> list[str]:
     """What keeps the dimension under ``compare`` from telling any case from another."""
     dim = project.by
     if dim == RUN or not project.solves:
         return []
-    names = [*project.spec.dimensions, *filter(None, [bindings.sliced(project.solving.sweep)])]
+    names = [*project.spec.dimensions, *filter(None, [bindings.sliced(project.solving.over)])]
     if dim in names:
         return []
     return [f"dashboards/overview.yaml: compare: model.yaml has no dimension '{dim}'. It has: {', '.join(names)}"]
@@ -73,7 +93,7 @@ def _solving(project: Project) -> tuple[Model, dict[str, pl.Schema], list[str]]:
     """What the project is solved by, the columns of its sources, and what is wrong with the bindings that make them."""
     bound = bindings.Bindings(project)
     problems = bound.check()
-    return Model(project.spec.to_yaml(), project.solving.sweep), bound.schemas, problems
+    return Model(project.spec.to_yaml(), project.solving.over), bound.schemas, problems
 
 
 def _solved(archive: Path) -> tuple[Model, dict[str, pl.Schema], list[str]]:

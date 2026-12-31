@@ -87,7 +87,7 @@ def test_a_draft_is_served_like_the_project(server, home):
     assert 'root' not in job and client.get('/api/jobs').json() == [], 'the project does not see the solves of a draft'
     until(lambda: client.get(f'{draft}/jobs').json()[0]['state'] == 'done')
     assert [one['scenario'] for one in client.get(f'{draft}/figures').json()['rows']] == ['base', 'new']
-    assert 'new' not in client.get('/api/labels').json()['scenario'], 'the project stays as it is'
+    assert 'new' not in client.get('/api/solving').json()['labels']['scenario'], 'the project stays as it is'
     (one,) = client.get('/api/drafts').json()['drafts']
     assert (len(one['commits']), one['files'], one['base']) == (1, [], 'main'), 'a save is a commit'
 

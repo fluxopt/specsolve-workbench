@@ -51,6 +51,15 @@ export interface Listed {
   given: boolean
 }
 export type Status = Listed & { state: 'current' | 'changed' | 'unsolved' | 'given' | 'refused'; problems?: string[] }
+/** What a solve goes along, as `EachLabel` or `EachWindow` of specsolve writes it. */
+export interface Axis {
+  each: 'label' | 'window'
+  dim: string
+  /** The variable that each parameter is taken from, in the solve before. */
+  carry?: Record<string, string>
+  horizon?: number | number[]
+  lookahead?: number
+}
 export interface Job {
   id: number
   select: Select
@@ -350,7 +359,7 @@ export const useStatus = () => useQuery({ queryKey: ['status'], queryFn: () => c
 /** Every case, before anybody has asked whether its run is still the answer, which takes longer. */
 export const useCases = () => useQuery({ queryKey: ['cases'], queryFn: () => call<Listed[]>('cases') })
 /** What can be selected to solve, by dimension. */
-export const useLabels = () => useQuery({ queryKey: ['labels'], queryFn: () => call<Record<string, string[]>>('labels') })
+export const useSolving = () => useQuery({ queryKey: ['solving'], queryFn: () => call<{ labels: Record<string, string[]>; over: Axis | null }>('solving') })
 
 export const waiting = (job: Job) => job.state === 'queued' || job.state === 'running'
 

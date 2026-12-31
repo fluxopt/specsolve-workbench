@@ -78,7 +78,7 @@ class Bindings:
 
     def __init__(self, project: Project) -> None:
         self.project, self.spec = project, project.spec
-        self.files, self.slices = files(project), sliced(project.solving.sweep)
+        self.files, self.slices = files(project), sliced(project.solving.over)
         self.schemas: dict[str, pl.Schema] = {}
         self._con = raw(project)
 

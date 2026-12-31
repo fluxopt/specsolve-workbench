@@ -90,7 +90,7 @@ def test_a_dimension_called_term_keeps_its_name():
 def test_what_a_sweep_hands_on_is_in_no_run(solved):
     """Of ``total == existing + build``, a run has no ``existing`` but the first."""
     project, _ = solved
-    refused = terms.refused(project.spec, project.solving.sweep)
+    refused = terms.refused(project.spec, project.solving.over)
     assert "'accumulate' reads 'existing', which each year takes from the one before it" in refused['accumulate']
     assert 'accumulate' not in terms.refused(project.spec), 'as one solve it would be a balance'
     assert 'balance' not in refused

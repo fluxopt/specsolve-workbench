@@ -127,6 +127,15 @@ def test_a_program_reads_every_command_as_json(dispatch, tmp_path: Path, capsys)
     assert 'p: 130 -> 182, added up' in capsys.readouterr().out, 'a person reads it on one line'
 
 
+def test_each_label_of_several_dimensions_is_solved_with_each_of_the_others(dispatch, capsys):
+    project = dispatch({})
+    main(
+        ['run', '--project', str(project.root), '--json', '--each', 'unit', '--each', 'scenario', 'scenario=base,peak']
+    )
+    found = [(one['select']['unit'], one['select']['scenario']) for one in json.loads(capsys.readouterr().out)]
+    assert found == [(['coal'], ['base']), (['coal'], ['peak']), (['gas'], ['base']), (['gas'], ['peak'])]
+
+
 @pytest.mark.parametrize(
     ('command', 'message'),
     [

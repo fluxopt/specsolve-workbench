@@ -11,7 +11,7 @@ workbench check                    # every problem in every file, without a solv
 workbench status                   # which cases a change has touched: current, changed or unsolved
 workbench run                      # solve the model, all of it as one; what is solved is read back
 workbench run scenario=cheap_solar # only this label of a dimension, or several as scenario=base,cheap_solar
-workbench run --each scenario      # every label of it on its own, one after another
+workbench run --each scenario      # every label of a dimension on its own; --each again for a second one
 workbench review --branch          # what your change does to each case it touches, before and now
 workbench compare base cheap_solar # what two cases were given otherwise, and what comes of it
 workbench query headline           # a view, or one SELECT in quotes
@@ -38,7 +38,7 @@ other dimension can be compared the same way.
 | File | What it is | When to change it |
 |---|---|---|
 | `model.yaml` | the spec, in the language of mathspec | the maths changes |
-| `solve.yaml` | how it is solved, where that is not in one go by highs: `sweep`, an axis of specsolve, and `solver` | another sweep or solver option |
+| `solve.yaml` | the arguments of `specsolve.solve_over`, where the model is not one solve by highs: `over`, `solver_name`, `solver_options` | another axis, another carry, a solver option |
 | `data/` | raw tables, csv or parquet | other numbers, or one more scenario; say where they are from |
 | `bindings/<name>.sql` | the query that makes one input of the spec from `raw.<file>` | an input is new, or is made in another way |
 | `places/<dimension>.sql` | where its labels are: the label, `lon`, `lat` | a map |

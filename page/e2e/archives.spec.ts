@@ -41,7 +41,16 @@ test('one that cannot be read says why, and leaves the others alone', async ({ p
 })
 
 test('the model is the one that an archive was solved with, and there is no file of it to edit', async ({ page }) => {
+  let go = () => {}
+  const held = new Promise<void>((done) => (go = done))
+  for (const of of ['cases', 'status'])
+    await page.route(`**/api/${of}`, async (route) => {
+      await held
+      await route.continue()
+    })
   await page.goto('/#/model')
+  await expect(page.locator('main'), 'it does not ask for the model that the folder lacks').toContainText('No archive is read yet.')
+  go()
   await expect(page.locator('main')).toContainText('The spec that this archive was solved with.')
   await expect(page.locator('main')).toContainText('what to take along')
   await expect(page.getByRole('group', { name: 'Show the model as' }).getByRole('button')).toHaveText(['Maths', 'YAML'])

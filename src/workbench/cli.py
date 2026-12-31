@@ -3,7 +3,7 @@
 workbench check                              every binding, view and dashboard held to the spec, nothing solved
 workbench run                                solve the model, all of it as one
 workbench run scenario=base                  one label of a dimension, or several as scenario=base,high
-workbench run --each scenario                every label of it on its own
+workbench run --each scenario                every label of a dimension on its own
 workbench status                             which cases have changed since they were solved
 workbench inputs cost scenario=base          what a binding returns
 workbench query headline                     a view, or one SELECT in quotes
@@ -22,6 +22,7 @@ import inspect
 import json
 import shlex
 import sys
+from itertools import product
 from pathlib import Path
 from typing import Any
 
@@ -69,7 +70,11 @@ def _parser() -> argparse.ArgumentParser:
     command('status', _status, 'say which cases have changed since they were solved')
     run = command('run', _run, 'solve the model as one, or read back the run that already answers it')
     run.add_argument(
-        '--each', metavar='dimension', help='solve every label of a dimension, or those selected, on its own'
+        '--each',
+        metavar='dimension',
+        action='append',
+        default=[],
+        help='solve every label of a dimension, or those selected, on its own. More than once for several dimensions',
     )
     inputs = command('inputs', _inputs, 'print what a binding returns')
     inputs.add_argument('name', help='a parameter, a dimension or a relation of the spec')
@@ -195,9 +200,9 @@ def _guide(project: Project, _: Path, args: argparse.Namespace) -> str:
 
 def _run(project: Project, folder: Path, args: argparse.Namespace) -> list[dict[str, Any]]:
     select, done = runs.selected(args.select), []
-    labels = select.get(args.each) or _labels(project, args.each) if args.each else []
-    for one in [{args.each: [label]} for label in labels] or [{}]:
-        asked = select | one
+    each = {dim: select.get(dim) or _labels(project, dim) for dim in args.each}
+    for labels in product(*each.values()):
+        asked = select | {dim: [label] for dim, label in zip(each, labels, strict=True)}
         run, solved = runs.run(project, asked, runs=folder)
         done.append({'select': asked, 'run': run.run, 'status': run.status, 'solved': solved})
         if not args.json:

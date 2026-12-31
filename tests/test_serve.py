@@ -51,7 +51,7 @@ def states(client: TestClient) -> dict[str, str]:
     'path',
     [
         'project', 'check', 'status', 'cases', 'jobs', 'dashboards/pathway', 'dashboards/dispatch?year=2045',
-        'compare?one=base&other=no_new_gas', 'model/no_new_gas', 'files', 'files/model.yaml', 'files/data/scenario.csv', 'labels', 'entries', 'figures', 'changes', 'changes?since=main',
+        'compare?one=base&other=no_new_gas', 'model/no_new_gas', 'files', 'files/model.yaml', 'files/data/scenario.csv', 'solving', 'entries', 'figures', 'changes', 'changes?since=main',
         'dashboards/overview', 'differences', 'differences?case=nope',
     ],
 )  # fmt: skip
@@ -139,11 +139,13 @@ def test_a_row_added_to_a_table_is_one_more_scenario(fresh):
     saved = client.put('/api/files/data/scenario.csv', json=read | {'text': read['text'] + '6,mine,high,0.6,none'})
     assert saved.is_success
     assert states(client)['mine'] == 'unsolved'
-    assert client.get('/api/labels').json()['scenario'][-1] == 'mine', 'and can be chosen to solve'
+    assert client.get('/api/solving').json()['labels']['scenario'][-1] == 'mine', 'and can be chosen to solve'
 
 
 def test_what_can_be_chosen_to_solve_is_every_dimension_with_labels_enough_to_read(client):
-    assert client.get('/api/labels').json() == {
+    found = client.get('/api/solving').json()
+    assert found['over'] == {'each': 'label', 'dim': 'year', 'carry': {'existing': 'total'}}, "the file's own axis"
+    assert found['labels'] == {
         'scenario': ['base', 'carbon_cap', 'cheap_solar', 'high_demand', 'no_new_gas'],
         'generator': ['solar', 'wind', 'gas'],
         'day': ['winter', 'shoulder', 'summer'],

@@ -148,7 +148,7 @@ def models(project: Project, runs: Path) -> dict[str, Model]:
     found, refused = {}, []
     if project.solves:
         try:
-            found['model.yaml'] = Model(project.spec.to_yaml(), project.solving.sweep)
+            found['model.yaml'] = Model(project.spec.to_yaml(), project.solving.over)
         except ProjectError as error:
             refused += error.problems
     for one in every(runs):

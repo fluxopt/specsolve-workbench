@@ -22,7 +22,7 @@ same ones as a person.
 cd projects/pathway
 
 uv run workbench check                              # hold everything to the spec, solve nothing
-uv run workbench run                                # the whole model, all scenarios as one solve
+uv run workbench run                                # the whole model, as one solve
 uv run workbench run scenario=base                  # only that label of a dimension
 uv run workbench query headline                     # a view over the answers
 uv run workbench compare base cheap_solar           # what two cases ask differently, and what comes of it
@@ -98,10 +98,10 @@ the line they start on, to copy to another board or to hand to an agent. Of a ti
 not saved yet it has what a save would write. The menu of the board prints all of it on one
 sheet, which the browser also saves as a PDF.
 
-*Solve…* solves the model, all of it or the labels you pick of any dimension. Scenarios are
-solved as one or each on its own, and the answers join the cases. To try something else, add
-a row to a table in *Files*. The address of the page has all that is on screen, so a link
-shows somebody else the same view.
+*Solve…* solves the model, all of it or the labels you pick of any dimension, as one solve or
+label by label. The answers join the cases. To try something else, add a row to a table in
+*Files*. The address of the page has all that is on screen, so a link shows somebody else the
+same view.
 
 A year of hours is drawn in steps that fit the screen, such as the average of each
 day, and the chart says which. Drag over a part of it to look closer, or type its first and
@@ -296,29 +296,44 @@ dimension the same way, such as `compare: region`. Without `compare`, each run i
 
 ### Solving
 
-`workbench run` solves the model as it stands. A dimension and its labels solve that part of it:
+Every dimension is solved the same way: whole, at the labels you name, or label by label.
 
 ```bash
-uv run workbench run                                      # all scenarios, as one solve
-uv run workbench run scenario=base,carbon_cap             # two of them, as one solve
-uv run workbench run --each scenario                      # every one of them on its own
-uv run workbench run scenario=base year=2030,2035         # a part of the years too
+uv run workbench run                                      # all of the model, as one solve
+uv run workbench run year=2030,2035                       # two of the years
+uv run workbench run scenario=base year=2030              # a part of two dimensions
+uv run workbench run --each scenario                      # a solve for each scenario
+uv run workbench run --each scenario --each day year=2030 # and for each day of each of them
 ```
 
-- Scenarios that share no variable and no limit have the same answer together and alone.
-- Solved as one, they take one start and one run on disk. If one of them has no solution, then
-  none has.
-- Solved on its own, a large scenario needs less memory, and a change to one leaves the runs of
-  the others as they are.
+*Solve…* in the page has the same choices.
 
-`solve.yaml` is for a model that is not solved at once, or not by HiGHS as it comes:
+- Labels that share no variable and no limit have the same answer as one solve and label by
+  label. Others do not: a battery that carries energy from one hour to the next has another
+  answer if each hour is solved on its own.
+- As one solve, the labels take one start and one run on disk. If one of them has no solution,
+  then none has.
+- Label by label, a large model needs less memory, and a change to the data of one label leaves
+  the runs of the others as they are.
+
+`solve.yaml` is for what belongs to the model and not to a single solve. It has the arguments
+of `specsolve.solve_over`, by their own names. Leave it out where the model is solved at once by
+HiGHS:
 
 ```yaml
-sweep: {each: label, dim: year, carry: {existing: total}}
-solver: {name: highs, options: {time_limit: 600}}
+over: {each: label, dim: year, carry: {existing: total}}
+solver_name: highs
+solver_options: {time_limit: 600}
 ```
 
-`sweep` cuts the model into several solves, as `specsolve.solve_over` takes it.
+| `over` | is | goes along |
+|---|---|---|
+| `{each: label, dim: …}` | `EachLabel` | a dimension that the data has and the model does not declare |
+| `{each: window, dim: …, horizon: 168, lookahead: 24}` | `EachWindow` | a dimension that the model declares as `ordered` |
+
+Both take `carry`, which hands a variable of one solve to a parameter of the next. Here each year
+starts with the plants that the one before it left standing, which `--each year` would not know.
+All of its solves are one run. `check` holds the axis to the model, and *Solve…* shows it.
 
 ### Places
 
@@ -575,7 +590,7 @@ names a column the model no longer has is found before anything is solved.
 
 `uv run pytest`:
 
-- 122 mistakes in a project folder are each named by their file, before a solve;
+- 129 mistakes in a project folder are each named by their file, before a solve;
 - what a tile puts together is what a plain loop over the archive's rows makes of it,
   for 320 tiles drawn at random over eight entries, and for 100 duration curves; some of
   the tiles are the change from another case;
@@ -603,7 +618,7 @@ names a column the model no longer has is found before anything is solved.
 project:
 
 - the page opens on what each case costs and why, and each number there opens as its chart;
-- a label that is picked is solved and compared, a part of the model is solved as one, and a
+- a label that is picked is solved and compared, any dimension is solved label by label, and a
   row that is added to a data file is one more case; a chart goes on a new board, and the
   review shows the file; a changed case is beside what it was, and so is a changed chart,
   each over the results of its time;

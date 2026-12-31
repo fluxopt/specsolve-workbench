@@ -49,7 +49,7 @@ from specsolve.errors import SpecsolveError
 from workbench import bindings, git
 from workbench.memory import ASKING, Memory
 from workbench.nature import loaded
-from workbench.project import RUN, Project, ProjectError, Solver, Solving, parsed, whole
+from workbench.project import RUN, Project, ProjectError, Solving, parsed, whole
 
 #: Where the drafts of a project are, below its folder of runs.
 DRAFTS = '.drafts'
@@ -264,23 +264,31 @@ class Question:
 
 def ask(project: Project, select: Select | None = None) -> Question:
     """What the project asks now, from the files as they are, all of it or at the labels of *select*. Nothing is solved."""
-    spec, select = project.spec, {dim: list(labels) for dim, labels in (select or {}).items()}
-    sources = bindings.cut(spec, sources_of(project), select)
+    spec, tables = project.spec, sources_of(project)
+    sources = bindings.cut(spec, tables, select or {})
+    select = _in_order(spec, tables, select or {})
     digests = {name: digest(table, bindings.columns(spec)[name]) for name, table in sources.items()}
-    name = question(spec, digests, project.solving.sweep, project.solving.solver)
+    name = question(spec, digests, project.solving)
     return Question(name, spec, select, sources, digests)
 
 
 def checked(project: Project, select: Select) -> dict[str, list[str]]:
-    """*select* as `ask` takes it, once every label is one that there is. No other table is made for that where the model declares each dimension.
+    """*select* as `ask` has it, once every label is one that there is. No other table is made for that where the model declares each dimension.
 
     Raises:
         ProjectError: A dimension or a label that there is none of.
     """
-    spec, select = project.spec, {dim: list(labels) for dim, labels in select.items()}
+    spec = project.spec
     declared = select.keys() <= spec.dimensions.keys()
-    bindings.cut(spec, bindings.Bindings(project).resolve([*select]) if declared else sources_of(project), select)
-    return select
+    sources = bindings.Bindings(project).resolve([*select]) if declared else sources_of(project)
+    bindings.cut(spec, sources, select)
+    return _in_order(spec, sources, select)
+
+
+def _in_order(spec: Spec, sources: Mapping[str, pl.DataFrame], select: Select) -> dict[str, list[str]]:
+    """*select* with its dimensions as the spec lists them and its labels as they come, so that one selection has one name, however it was typed."""
+    dims = sorted(select, key=lambda dim: [*spec.dimensions, dim].index(dim))
+    return {dim: [one for one in bindings.order(spec, sources, dim) or [] if one in select[dim]] for dim in dims}
 
 
 def sources_of(project: Project) -> dict[str, pl.DataFrame]:
@@ -319,9 +327,9 @@ def labels(project: Project) -> dict[str, list[str]]:
     """
     if not project.solves:
         return {}
-    spec, sources, sweep = project.spec, sources_of(project), project.solving.sweep
+    spec, sources, over = project.spec, sources_of(project), project.solving.over
     named = [name for name, one in spec.dimensions.items() if not one.alias and not one.over]
-    found = {dim: bindings.order(spec, sources, dim) or [] for dim in [*named, *([sweep['dim']] if sweep else [])]}
+    found = {dim: bindings.order(spec, sources, dim) or [] for dim in [*named, *([over['dim']] if over else [])]}
     return {dim: some for dim, some in found.items() if 1 < len(some) <= FEW}
 
 
@@ -497,9 +505,9 @@ def digest(table: pl.DataFrame, needed: Mapping[str, str]) -> str:
     return hashlib.sha256(text.encode()).hexdigest()[:16]
 
 
-def question(spec: Spec, digests: Mapping[str, str], sweep: Mapping[str, Any] | None, solver: Solver) -> str:
+def question(spec: Spec, digests: Mapping[str, str], solving: Solving) -> str:
     """The digest a run is named by. How an archive is laid out is no part of it, so a new layout keeps the name."""
-    asked = [spec.to_yaml(canonical=True), dict(digests), sweep, solver.model_dump()]
+    asked = [spec.to_yaml(canonical=True), dict(digests), solving.model_dump()]
     return hashlib.sha256(json.dumps(asked, sort_keys=True).encode()).hexdigest()[:12]
 
 
@@ -740,20 +748,20 @@ def _solve(asking: Question, solving: Solving, runs: Path) -> str | None:
     process, so that whoever kills the process can tell what to clear.
     """
     runs.mkdir(parents=True, exist_ok=True)
-    spec, sources, sweep, solver = asking.spec, asking.sources, solving.sweep, solving.solver
-    how = {'solver_name': solver.name, 'solver_options': solver.options or None}
+    spec, sources, over = asking.spec, asking.sources, solving.over
+    how = {'solver_name': solving.solver_name, 'solver_options': solving.solver_options}
     with tempfile.TemporaryDirectory(dir=runs, prefix=scratch_prefix(os.getpid())) as scratch:
         archive = Path(scratch) / asking.name
         try:
-            if sweep:
-                sps.solve_over(spec, sources, sweep, archive=archive, **how)
+            if over:
+                sps.solve_over(spec, sources, over, archive=archive, **how)
             else:
                 sps.solve(spec, sources, archive=archive, **how)
         except SpecsolveError:
             # A sweep that carries stops at a slice without a solution, and archives how that slice ended.
-            if not sweep or not any(archive.glob('answer/record/*.parquet')) or _opened(archive).status == 'optimal':
+            if not over or not any(archive.glob('answer/record/*.parquet')) or _opened(archive).status == 'optimal':
                 raise
-        conflict = _conflict(spec, sources, sweep, archive, how) if _opened(archive).status == 'infeasible' else None
+        conflict = _conflict(spec, sources, over, archive, how) if _opened(archive).status == 'infeasible' else None
         shutil.rmtree(runs / asking.name, ignore_errors=True)
         archive.rename(runs / asking.name)
     return conflict
@@ -765,17 +773,17 @@ def scratch_prefix(pid: int) -> str:
 
 
 def _conflict(
-    spec: Spec, sources: dict[str, pl.DataFrame], sweep: dict[str, Any] | None, archive: Path, how: dict[str, Any]
+    spec: Spec, sources: dict[str, pl.DataFrame], over: dict[str, Any] | None, archive: Path, how: dict[str, Any]
 ) -> str:
     """The constraints and bounds that exclude each other, in the first slice that has no solution."""
-    if sweep:
+    if over:
         solved = sps.scan_archive(archive)
         key = solved.records.filter(pl.col('termination_condition') == 'infeasible')[solved.key_name][0]
-        model = sps.build_slice(spec, sources, sweep, key, sweep=solved)
+        model = sps.build_slice(spec, sources, over, key, sweep=solved)
     else:
         model = sps.build(spec, sources)
     model.solve(**how)
-    where = f'{sweep["dim"]} {key}:\n' if sweep else ''
+    where = f'{over["dim"]} {key}:\n' if over else ''
     try:
         return f'{where}{model.infeasible_subsystem()}'
     except SpecsolveError as error:

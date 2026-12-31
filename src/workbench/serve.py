@@ -271,10 +271,11 @@ def _project(app: FastAPI, name: str, root: Path, folder: Path, queue: Queue, dr
     def checked() -> list[str]:
         return checks.recall(root, DRAWING, runs.state(folder), lambda: check(Project(root), folder))
 
-    @app.get('/api/labels')
-    def labels() -> dict[str, list[str]]:
-        """What can be selected to solve, by dimension."""
-        return runs.labels(Project(root))
+    @app.get('/api/solving')
+    def solving() -> dict[str, Any]:
+        """What can be selected to solve, by dimension, and the axis that a solve goes along."""
+        project = Project(root)
+        return {'labels': runs.labels(project), 'over': project.solving.over if project.solves else None}
 
     @app.get('/api/status')
     def status() -> list[dict[str, Any]]:

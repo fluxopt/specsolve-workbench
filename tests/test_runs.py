@@ -35,6 +35,26 @@ def test_two_selections_with_one_question_are_one_run(dispatch, tmp_path: Path):
     assert set(named.asked) == {'scenario=base', 'scenario=base unit=coal,gas'}, 'the run lists everyone who asked'
 
 
+def test_a_model_is_solved_in_windows_as_specsolve_cuts_them(dispatch, tmp_path: Path):
+    """No hour is tied to another here, so windows of one hour have the numbers of one solve."""
+    windows = {'solve.yaml': 'over: {each: window, dim: time, horizon: 1, lookahead: 0}'}
+    found = []
+    for name, files in {'whole': {}, 'windows': windows}.items():
+        project = dispatch(files)
+        run(project, only('base', 'peak'), runs=tmp_path / name)
+        found.append(query(project, 'from p order by scenario, time, unit', runs=tmp_path / name))
+        assert query(project, "from solves where scenario = 'base'", runs=tmp_path / name).height == len(found)
+    assert_frame_equal(*found, abs_tol=1e-6)
+
+
+def test_a_selection_has_one_name_however_it_was_typed(dispatch, tmp_path: Path):
+    """One run was two cases, by the order that its dimensions and their labels were typed in."""
+    project, folder = dispatch({}), tmp_path / 'runs'
+    for words in (['scenario=base', 'time=2030-01-01 00:00:00', 'unit=coal,gas'], ['unit=gas,coal', 'time=2030-01-01 00:00:00', 'scenario=base']):  # fmt: skip
+        run(project, runs.selected(words), runs=folder)
+    assert list(runs.cases(project, folder)) == ['base time=2030-01-01 00:00:00 unit=coal,gas']
+
+
 @pytest.mark.parametrize(
     'select',
     [
@@ -127,7 +147,7 @@ def test_a_file_that_is_not_written_to_the_end_leaves_the_one_before(tmp_path: P
         pytest.param({'model.yaml': None}, False, id='refused: no spec'),
         pytest.param({'data/demand.csv': 'time,mw\n2030-01-01 00:00:00,40\n2030-01-01 01:00:00,91\n'}, False, id='another value'),
         pytest.param({'bindings/unit.sql': 'select unit from raw.units order by unit desc'}, False, id='labels in another order'),
-        pytest.param({'solve.yaml': 'solver: {options: {time_limit: 60.0}}'}, False, id='another solver option'),
+        pytest.param({'solve.yaml': 'solver_options: {time_limit: 60.0}'}, False, id='another solver option'),
     ],
 )  # fmt: skip
 def test_the_name_follows_the_question(dispatch, tmp_path: Path, files: dict, same: bool):

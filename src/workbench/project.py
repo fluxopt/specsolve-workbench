@@ -28,6 +28,7 @@ from typing import Annotated, Any, Literal, Self
 from uuid import uuid4
 
 import mathspec
+import specsolve as sps
 import yaml
 from mathspec.errors import MathSpecError
 from mathspec.spec import Spec
@@ -44,6 +45,7 @@ from pydantic import (
     StringConstraints,
     Tag,
     ValidationError,
+    field_validator,
     model_validator,
 )
 
@@ -121,21 +123,31 @@ class _File(BaseModel):
     model_config = ConfigDict(extra='forbid', frozen=True)
 
 
-class Solver(_File):
-    """Which solver runs, and the options it gets."""
-
-    name: str = 'highs'
-    options: dict[str, Any] = {}
-
-
 class Solving(_File):
-    """``solve.yaml``: how the workbench solves the model.
+    """``solve.yaml``: what specsolve solves the model with, by the names of its own arguments.
 
-    ``sweep`` is a specsolve axis as plain data; without one, a run is a single solve.
+    ``over`` is an axis of ``specsolve.solve_over`` as plain data, which is
+    ``each: label`` with the fields of ``EachLabel``, or ``each: window`` with
+    those of ``EachWindow``. Without one, a run is a single solve.
     """
 
-    sweep: dict[str, Any] | None = None
-    solver: Solver = Field(default_factory=Solver)
+    over: dict[str, Any] | None = None
+    solver_name: str = 'highs'
+    solver_options: dict[str, Any] | None = None
+
+    @field_validator('over')
+    @classmethod
+    def _is_an_axis(cls, over: dict[str, Any] | None) -> dict[str, Any] | None:
+        if over is None:
+            return None
+        kinds, fields = {'label': sps.EachLabel, 'window': sps.EachWindow}, dict(over)
+        kind = kinds.get(fields.pop('each', None))
+        if kind is None:
+            raise ValueError("write each: label for specsolve's EachLabel, or each: window for its EachWindow")
+        try:
+            return kind(**fields).to_dict()
+        except TypeError as error:
+            raise ValueError(str(error).replace('.__init__()', '')) from error
 
 
 Finite = Annotated[StrictFloat, Field(allow_inf_nan=False)]
