@@ -212,11 +212,12 @@ def _serve(project: Project | None, folder: Path | None, args: argparse.Namespac
             'This folder is no project, and whoever reaches this machine is not to choose which project it runs. '
             'Name one with --project'
         )
-    agent = shlex.split(args.agent) if args.agent else None
+    agent = _words(args.agent, windows=os.name == 'nt') if args.agent else None
     hosts = ['localhost', '127.0.0.1'] if here else None
     sockets = _listening(args.host, args.port)
     app = create_app(project and project.root, folder, hosts, agent, others=here)
-    address = f'http://{args.host}:{sockets[0].getsockname()[1]}'
+    host = f'[{args.host}]' if ':' in args.host else args.host
+    address = f'http://{host}:{sockets[0].getsockname()[1]}'
     server = uvicorn.Server(uvicorn.Config(app, log_level='warning', timeout_graceful_shutdown=5))
     if args.stop_with_stdin:
         threading.Thread(target=_stopping, args=(server,), daemon=True).start()
@@ -225,6 +226,15 @@ def _serve(project: Project | None, folder: Path | None, args: argparse.Namespac
         webbrowser.open(address)
     with suppress(KeyboardInterrupt):
         server.run(sockets)
+
+
+def _words(command: str, *, windows: bool) -> list[str]:
+    """The words of *command*, as a shell tells them apart. On Windows, a backslash is part of a path and no escape."""
+    words = shlex.shlex(command, posix=True, punctuation_chars=False)
+    words.whitespace_split, words.commenters = True, ''
+    if windows:
+        words.escape = ''
+    return list(words)
 
 
 def _listening(host: str, port: int) -> list[socket.socket]:

@@ -93,6 +93,18 @@ test('the numbers of a tile are a file where somebody says', async () => {
   await expect.poll(() => existsSync(file) && readFileSync(file, 'utf8').split('\r\n').length).toBeGreaterThan(2)
 })
 
+test('to start it again brings its window back', async () => {
+  const done = await app.evaluate(({ app, BrowserWindow }) => {
+    const [window] = BrowserWindow.getAllWindows()
+    const done = []
+    Object.assign(window, { isMinimized: () => true, restore: () => done.push('restore'), focus: () => done.push('focus') })
+    app.emit('second-instance')
+    for (const own of ['isMinimized', 'restore', 'focus']) delete window[own]
+    return done
+  })
+  expect(done, 'a window that is minimized stays so when it is only focused').toEqual(['restore', 'focus'])
+})
+
 test('what is not saved is asked for before the window goes', async () => {
   const [window] = await app.windows()
   await page.getByLabel('Description of the board').fill('Something else')

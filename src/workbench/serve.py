@@ -192,7 +192,7 @@ def _projects(app: FastAPI, first: Path | None, queue: Queue, agents: Agents) ->
         return {'name': root.name, 'path': str(root), 'at': at(root), 'key': projects.key(root)}
 
     if first:
-        with suppress(OSError):  # a home that cannot be written to is no reason not to serve
+        with suppress(ProjectError):  # a home that cannot be written to is no reason not to serve
             projects.opened(first)
 
     @app.get('/api/projects')
@@ -225,16 +225,23 @@ def _projects(app: FastAPI, first: Path | None, queue: Queue, agents: Agents) ->
         app.mount('/projects/assets', StaticFiles(directory=PAGE / 'assets'))
         app.add_api_route('/projects/', lambda: FileResponse(PAGE / 'index.html'), include_in_schema=False)
 
-    def allowed(key: str) -> Path:
-        """The folder of the project *key*, which somebody else may have put another in the place of since it was opened."""
+    def allowed(key: str, *, visited: bool) -> Path:
+        """The folder of the project *key*, which somebody else may have put another in the place of since it was opened.
+
+        Whoever comes to its page has *visited* it, and it is then the last one that was opened.
+        """
         root = projects.find(key)
         projects.ours(root)
+        if visited:
+            with suppress(ProjectError):
+                projects.opened(root)
         return root
 
     async def over(scope: Scope, receive: Receive, send: Send) -> None:
         """The app over one project, made when it is first asked for."""
         try:
-            root = await run_in_threadpool(allowed, scope['path_params']['key'])
+            visited = scope['path'] == f'{scope["root_path"]}/'
+            root = await run_in_threadpool(allowed, scope['path_params']['key'], visited=visited)
         except ProjectError as error:
             return await _missing(error, scope, receive, send, '<a href="../">To the projects</a>')
         if root not in apps:

@@ -674,7 +674,7 @@ names a column the model no longer has is found before anything is solved.
 - requests at the same time do not read each other's answers, a cancelled solve
   leaves nothing behind, and a query that takes too long is stopped;
 - every example is a project without a problem once it is copied, no folder of another user
-  is opened, and a server that other machines reach opens none.
+  is opened and none that they have put Python in, and a server that other machines reach opens none.
 
 `npm run test`, in `page/`, drives the built page in a browser, over a copy of each
 project:

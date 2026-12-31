@@ -57,7 +57,11 @@ def held(root: Path, runs: Path) -> None:
 
 
 def opened(root: Path) -> None:
-    """Put *root* first among the projects that are known."""
+    """Put *root* first among the projects that are known.
+
+    Raises:
+        ProjectError: The list cannot be written.
+    """
     _keep(lambda before: [root, *(one for one in before if one != root)][:MOST])
 
 
@@ -85,30 +89,34 @@ def find(named: str) -> Path:
 
 
 def ours(root: Path) -> None:
-    """Hold on to a folder that somebody else on this machine has made.
+    """Hold on to a folder that somebody else on this machine has made, or has put Python in.
 
     To open a project is to run it: its sources may be Python, and git does
     what the settings of its repository say. Everybody on a shared machine can
     ask a server on it to open a folder, and none may have it run their own.
+    What they put in a folder of ours that they may write to is theirs as well.
 
     Raises:
-        ProjectError: The folder belongs to another user.
+        ProjectError: The folder, or what runs in it, belongs to another user.
     """
-    if not _mine(root):
-        raise ProjectError(
-            f'{root} belongs to another user of this machine, and to open a project is to run what is in it. '
-            f"If you trust it, start with it: workbench serve --project '{root}'"
-        )
+    sources = root / 'sources'
+    for one in (root, sources, *sources.glob('*.py')):
+        if one.exists() and not _mine(one):
+            raise ProjectError(
+                f'{one} belongs to another user of this machine, and to open a project is to run what is in it. '
+                f"If you trust it, start with it: workbench serve --project '{root}'"
+            )
 
 
-def _mine(root: Path) -> bool:
+def _mine(path: Path) -> bool:
+    """Whether *path* is of the user that runs this, and where it is a link, what it leads to as well."""
     if sys.platform != 'win32':
-        return root.stat().st_uid == os.getuid()
+        return {path.stat().st_uid, path.lstat().st_uid} == {os.getuid()}
     import ctypes
 
     system, owner, about, mine = ctypes.WinDLL('advapi32'), ctypes.c_void_p(), ctypes.c_void_p(), ctypes.c_int()
     a_file, its_owner, administrators = 1, 1, 26
-    asked = (ctypes.c_wchar_p(str(root)), a_file, its_owner, ctypes.byref(owner), None, None, None, ctypes.byref(about))
+    asked = (ctypes.c_wchar_p(str(path)), a_file, its_owner, ctypes.byref(owner), None, None, None, ctypes.byref(about))
     if error := system.GetNamedSecurityInfoW(*asked):
         raise ctypes.WinError(error)
     try:
@@ -143,11 +151,13 @@ def new(folder: Path, example: str) -> Project:
         shutil.copytree(
             _examples() / example, folder, dirs_exist_ok=True, ignore=shutil.ignore_patterns('runs', '__pycache__')
         )
+        (folder / '.gitignore').write_text(
+            '# What `workbench solve` writes.\nruns/\n__pycache__/\n', encoding='utf-8', newline='\n'
+        )
     except OSError as error:
-        raise ProjectError(f'{folder} cannot be written: {error.strerror}') from error
-    (folder / '.gitignore').write_text(
-        '# What `workbench solve` writes.\nruns/\n__pycache__/\n', encoding='utf-8', newline='\n'
-    )
+        # The folder was empty, so all that is in it is of this copy, and would be in the way of the next.
+        shutil.rmtree(folder, ignore_errors=True)
+        raise ProjectError(f'{folder} cannot be written: {_why(error)}') from error
     project = Project(folder)
     if git.here() and git.asked(project.root, 'rev-parse', '--git-dir') is None:
         with suppress(ProjectError):
@@ -155,6 +165,11 @@ def new(folder: Path, example: str) -> Project:
             git.told(project.root, 'add', '--all')
             git.told(project.root, *git.who(project.root), 'commit', '--quiet', '--message', f'Start from {example}')
     return project
+
+
+def _why(error: OSError) -> str:
+    """What the system says of *error*, or of the first file where a copy failed at several."""
+    return error.args[0][0][-1] if isinstance(error, shutil.Error) else error.strerror or str(error)
 
 
 def _examples() -> Path:
@@ -180,8 +195,12 @@ def _list() -> Path:
 
 
 def _keep(change: Callable[[list[Path]], list[Path]]) -> None:
-    with _CHANGING:
-        file, now = _list(), change(known())
-        file.parent.mkdir(parents=True, exist_ok=True)
-        with whole(file) as part:
-            part.write_text(json.dumps([str(one) for one in now], indent=1), encoding='utf-8')
+    file = _list()
+    try:
+        with _CHANGING:
+            now = change(known())
+            file.parent.mkdir(parents=True, exist_ok=True)
+            with whole(file) as part:
+                part.write_text(json.dumps([str(one) for one in now], indent=1), encoding='utf-8')
+    except OSError as error:
+        raise ProjectError(f'The list of projects cannot be written, which is {file}: {_why(error)}') from error

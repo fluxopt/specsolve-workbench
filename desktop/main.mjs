@@ -135,7 +135,11 @@ async function main() {
   menu()
   const { address, ended } = await serve()
   open(address)
-  app.on('second-instance', () => BrowserWindow.getAllWindows()[0]?.focus())
+  app.on('second-instance', () => {
+    const [window] = BrowserWindow.getAllWindows()
+    if (window?.isMinimized()) window.restore()
+    window?.focus()
+  })
   await ended
 }
 

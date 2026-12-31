@@ -18,7 +18,7 @@ from fastapi.testclient import TestClient
 
 from workbench import Project, ProjectError, drafts, projects
 from workbench.check import check
-from workbench.cli import _listening, main
+from workbench.cli import _listening, _words, main
 from workbench.serve import PAGE, create_app
 
 
@@ -127,6 +127,20 @@ def test_nobody_puts_a_project_of_theirs_in_the_place_of_one_that_was_opened(
     assert refused.status_code == 422 and 'belongs to another user' in refused.json()['problems'][0]
 
 
+@pytest.mark.parametrize('theirs', ['sources', 'sources/planted.py'])
+def test_nobody_puts_python_of_theirs_in_a_project_of_ours(server, home, monkeypatch: pytest.MonkeyPatch, theirs: str):
+    """The folder alone was asked for its owner, and one that others may write to, such as a drop box, ran what they put in."""
+    (home.root / 'sources' / 'planted.py').write_text('')
+    there = server.post('/api/projects', json={'path': str(home.root)}).json()['at']
+    monkeypatch.setattr(projects, '_mine', lambda path: path != home.root / theirs)
+    for refused in (
+        server.post('/api/projects', json={'path': str(home.root)}),
+        server.get(f'/{there}api/check'),
+    ):
+        assert refused.status_code == 422
+        assert f'{home.root / theirs} belongs to another user' in refused.json()['problems'][0]
+
+
 @pytest.mark.skipif(sys.platform != 'win32', reason='another system tells the owner by a number')
 def test_windows_tells_a_folder_of_ours_from_one_of_the_system(tmp_path: Path):
     projects.ours(tmp_path)
@@ -168,6 +182,39 @@ def test_a_home_that_cannot_be_written_keeps_no_project_from_being_served(home, 
     (machine / 'projects.json').mkdir()
     with TestClient(create_app(home.root, home.root / 'runs', others=True), base_url='http://localhost') as client:
         assert client.get('/api/project').json()['name'] == 'dispatch'
+
+
+def test_the_project_that_was_visited_last_is_the_first_on_the_list(server, tmp_path: Path):
+    """It stayed where it was, as only the form to open a folder moved one up."""
+    one = server.post('/api/projects', json={'path': str(tmp_path / 'one'), 'example': 'trade'}).json()
+    server.post('/api/projects', json={'path': str(tmp_path / 'two'), 'example': 'trade'})
+    listed = lambda: [known['name'] for known in server.get('/api/projects').json()['projects']]  # noqa: E731
+    server.get(f'/{one["at"]}api/project')
+    assert listed() == ['two', 'one'], 'what a page asks for is no visit'
+    server.get(f'/{one["at"]}')
+    assert listed() == ['one', 'two'], 'the page of one was opened after that of two'
+
+
+def test_a_copy_that_fails_says_why_and_is_not_in_the_way(server, tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    """It said "cannot be written: None", and left what it had copied, so that the next was refused."""
+
+    def full(example: Path, folder: Path, **_: object) -> None:
+        folder.mkdir()
+        (folder / 'solve.yaml').write_text('')
+        raise shutil.Error([(str(example / 'spec.yaml'), str(folder / 'spec.yaml'), 'No space left on device')])
+
+    monkeypatch.setattr(shutil, 'copytree', full)
+    refused = server.post('/api/projects', json={'path': str(tmp_path / 'one'), 'example': 'trade'})
+    assert refused.status_code == 422 and 'No space left on device' in refused.json()['problems'][0]
+    assert not (tmp_path / 'one').exists(), 'nothing is left of it'
+
+
+def test_a_list_that_cannot_be_written_says_so(server, home, machine: Path):
+    """It was an error of the server without a word."""
+    (machine / 'projects.json').mkdir()
+    refused = server.post('/api/projects', json={'path': str(home.root)})
+    assert refused.status_code == 422
+    assert refused.json()['problems'][0].startswith('The list of projects cannot be written, which is')
 
 
 def test_a_new_project_in_a_repository_is_part_of_it(home):
@@ -255,6 +302,31 @@ def test_a_name_that_has_an_address_twice_is_served_there_once(monkeypatch: pyte
     monkeypatch.setattr(socket, 'getaddrinfo', lambda *_, **__: [address, address])
     (one,) = _listening('localhost', 0)
     one.close()
+
+
+@pytest.mark.parametrize(
+    ('command', 'windows', 'words'),
+    [
+        pytest.param('claude -p "a b"', False, ['claude', '-p', 'a b'], id='quotes'),
+        pytest.param(r'my\ agent -p #1', False, ['my agent', '-p', '#1'], id='an escape'),
+        pytest.param(r'C:\Users\me\agent.exe -p', True, [r'C:\Users\me\agent.exe', '-p'], id='a path of Windows'),
+        pytest.param(
+            r'"C:\My Files\a.exe" --may="x y"', True, [r'C:\My Files\a.exe', '--may=x y'], id='one with a space'
+        ),
+    ],
+)
+def test_the_command_of_an_agent_is_read_as_its_system_writes_it(command: str, windows: bool, words: list[str]):
+    """A path of Windows lost its backslashes, so the agent was not found."""
+    assert _words(command, windows=windows) == words
+
+
+def test_the_address_of_an_ipv6_host_is_one_a_browser_takes(
+    home, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+):
+    monkeypatch.setattr('workbench.cli._listening', lambda *_: [socket.create_server(('127.0.0.1', 0))])
+    monkeypatch.setattr('uvicorn.Server.run', lambda _, sockets: [one.close() for one in sockets])
+    main(['serve', '--project', str(home.root), '--host', '::1', '--port', '0'])
+    assert capsys.readouterr().out.startswith('http://[::1]:')
 
 
 def test_a_port_that_is_taken_says_so(home):
