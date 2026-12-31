@@ -5,12 +5,14 @@ import os
 import shutil
 import subprocess
 import sys
+import time
 import urllib.request
 from collections.abc import Iterator
 from pathlib import Path
 
+import httpx
 import pytest
-from conftest import PATHWAY, git
+from conftest import PATHWAY, ask, git
 from fastapi.testclient import TestClient
 
 from workbench import Project, ProjectError, drafts, projects
@@ -187,6 +189,26 @@ def test_a_program_that_starts_it_is_told_where_it_is_and_stops_it(tmp_path: Pat
             assert json.load(answer)['projects'] == []
         process.stdin.close()
         assert process.wait(timeout=20) == 0
+    finally:
+        process.kill()
+
+
+def test_a_server_that_waits_for_its_input_to_close_solves_and_reviews(home):
+    """On Windows, what it started waited for that input too, so the app never solved anything."""
+    ask(home.root, peak={'demand': 1.2})
+    process = subprocess.Popen(
+        [sys.executable, '-m', 'workbench.cli', 'serve', '--project', home.root, '--port', '0', '--stop-with-stdin'],
+        stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True,
+    )  # fmt: skip
+    try:
+        with httpx.Client(base_url=process.stdout.readline().strip(), timeout=60, trust_env=False) as client:
+            assert client.post('/api/jobs', json={'select': {}}).json()['state'] == 'queued'
+            until = time.monotonic() + 60
+            while (state := client.get('/api/jobs').json()[0]['state']) in ('queued', 'running'):
+                assert time.monotonic() < until, 'the solve does not end'
+                time.sleep(0.1)
+            assert state == 'done'
+            assert [one['path'] for one in client.get('/api/changes').json()['files']] == ['data/scenario.csv']
     finally:
         process.kill()
 

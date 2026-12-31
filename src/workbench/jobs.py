@@ -114,7 +114,7 @@ class Queue:
                 name = uuid4().hex
                 process = self._process = subprocess.Popen(
                     self._command(job), env=os.environ | {SOLVE: name},
-                    stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+                    stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
                 )  # fmt: skip
             out, err = process.communicate()
             with self._changed:
@@ -133,7 +133,11 @@ class Queue:
         return next((job for job in self.jobs if job.state == 'queued'), None)
 
     def _command(self, job: Job) -> list[str]:
-        """The command line of *job*."""
+        """The command line of *job*.
+
+        It gets no input. On Windows it would not even start with that of a
+        server that waits for its own to close.
+        """
         folders = ['--project', str(job.root), '--runs', str(job.runs)]
         return [sys.executable, '-m', 'workbench.cli', 'solve', *folders, '--json', '--', *typed(job.select)]
 
