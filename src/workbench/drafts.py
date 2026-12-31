@@ -30,8 +30,6 @@ from workbench.check import check
 from workbench.memory import DRAWING
 from workbench.project import Project, ProjectError
 
-#: Who a commit is by, where git does not know who works here.
-SOMEBODY = ('-c', 'user.name=workbench', '-c', 'user.email=workbench@localhost')
 #: A file is meant by its name. Without this, git 2.56 takes ``n?w.yaml`` for ``new.yaml`` as well.
 NAMED = '--literal-pathspecs'
 #: How many entries that move a pull request names for each case.
@@ -101,9 +99,10 @@ def start(project: Project, folder: Path, name: str, about: str = '', *, along: 
 
     Raises:
         ProjectError: A name that is taken or no name, a project that is in no
-            repository or on no branch, or what git refuses.
+            repository or on no branch, a machine without git, or what git refuses.
     """
     root = project.root
+    git.told(root, '--version')
     if not re.fullmatch(r'\w[\w-]*', name):
         raise ProjectError(f"'{name}' cannot be the name of a draft. Use letters, digits, - and _")
     if runs.home_of(folder) != folder:
@@ -195,9 +194,8 @@ def commit(draft: Draft, message: str, *files: str) -> bool:
     changed = [file for file in changes.paths(draft.root, 'HEAD') if not files or file in files]
     if not changed:
         return False
-    who = () if git.asked(draft.root, 'var', 'GIT_COMMITTER_IDENT') else SOMEBODY
     git.told(draft.root, NAMED, 'add', '--all', '--', *changed)
-    git.told(draft.root, NAMED, *who, 'commit', '--quiet', '--message', message, '--', *changed)
+    git.told(draft.root, NAMED, *git.who(draft.root), 'commit', '--quiet', '--message', message, '--', *changed)
     return True
 
 
@@ -313,7 +311,9 @@ def _gh(root: Path, *command: str) -> Any:
     """What GitHub answers, asked with the ``gh`` of whoever runs this, who is signed in there."""
     if shutil.which('gh') is None:
         raise ProjectError("The pull request was not opened, because GitHub's gh is not installed here")
-    done = subprocess.run(['gh', 'api', *command], cwd=root, capture_output=True, text=True, stdin=subprocess.DEVNULL)
+    done = subprocess.run(
+        ['gh', 'api', *command], cwd=root, capture_output=True, encoding='utf-8', stdin=subprocess.DEVNULL
+    )
     if done.returncode:
         raise ProjectError(f'The pull request was not opened. gh says: {done.stderr.strip() or done.stdout.strip()}')
     return json.loads(done.stdout)

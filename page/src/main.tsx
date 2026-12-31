@@ -12,7 +12,8 @@ import { Details, Explore } from './Explore'
 import { took } from './format'
 import { Model } from './Model'
 import { Menu, Problems, Whole } from './parts'
-import { back, DRAFT, go, link, TABS, type Tab } from './place'
+import { back, DRAFT, go, link, LIST, TABS, type Tab } from './place'
+import { Projects } from './Projects'
 import { Review } from './Review'
 import { Sql } from './Sql'
 import { SolveAll, Tree } from './Tree'
@@ -161,15 +162,20 @@ function Checked() {
   return <Problems error={data.join('\n')} />
 }
 
-if (!window.location.hash) go(link('boards'), true)
+if (LIST) document.title = 'Projects · workbench'
+else if (!window.location.hash) go(link('boards'), true)
 createRoot(document.getElementById('root')!).render(
   <StrictMode>
     <QueryClientProvider client={client}>
       <Away />
       <Whole of={null} what="The page" className="whole">
-        <WorkspaceProvider>
-          <App />
-        </WorkspaceProvider>
+        {LIST ? (
+          <Projects />
+        ) : (
+          <WorkspaceProvider>
+            <App />
+          </WorkspaceProvider>
+        )}
       </Whole>
     </QueryClientProvider>
   </StrictMode>,

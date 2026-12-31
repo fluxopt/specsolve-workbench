@@ -4,7 +4,7 @@ import { useState } from 'react'
 import { useAsk, useChanges, useCommit, useDraftHere, useDrafts, useDropDraft, usePropose, useSolve, useStartDraft, useStop, type Beside, type Task } from './api'
 import { took, when } from './format'
 import { Dialog, Menu, Problems, Words } from './parts'
-import { DRAFT, HOME, link } from './place'
+import { DRAFT, HOME, link, TOP } from './place'
 import { asking, useWorkspace } from './workspace'
 
 const counted = (count: number, what: string) => `${count} ${what}${count === 1 ? '' : 's'}`
@@ -42,9 +42,14 @@ export function Switcher() {
               </a>
             ))}
             {error && <Problems error={error} />}
-            <button onClick={() => (close(), setStarting(true))}>
-              New draft… <small>change something beside the project</small>
+            <button disabled={data?.git === false} onClick={() => (close(), setStarting(true))}>
+              New draft… <small>{data?.git === false ? 'needs git, which is not installed here' : 'change something beside the project'}</small>
             </button>
+            {data?.others && (
+              <a href={`${TOP}projects/`}>
+                Other projects… <small>open one, or make a new one</small>
+              </a>
+            )}
           </>
         )}
       </Menu>

@@ -258,7 +258,7 @@ def test_what_a_killed_solve_wrote_is_cleared(fresh, tmp_path: Path):
     (root / 'sources' / 'existing.sql').unlink()
     (root / 'sources' / 'existing.py').write_text(
         'import os, pathlib, time\n\ndef existing(raw):\n'
-        f'    pathlib.Path({str(tmp_path / "runs")!r}, f".solving-{{os.getpid()}}-x").mkdir(parents=True)\n'
+        f'    pathlib.Path({str(tmp_path / "runs")!r}, f".solving-{{os.environ["WORKBENCH_SOLVE"]}}-x").mkdir(parents=True)\n'
         '    time.sleep(600)\n'
     )
     job = client.post('/api/jobs', json=ALONE['base']).json()['id']

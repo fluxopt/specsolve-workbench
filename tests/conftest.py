@@ -1,6 +1,7 @@
 import os
 import shutil
 import subprocess
+import sys
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
@@ -65,7 +66,7 @@ def write(root: Path, files: dict[str, str | None]) -> Project:
         if text is None:
             file.unlink(missing_ok=True)
         else:
-            file.write_text(text)
+            file.write_text(text, encoding='utf-8')
     return Project(root)
 
 
@@ -100,7 +101,16 @@ def only(*scenarios: str) -> dict[str, list[str]]:
 def git(root: Path, *command: str) -> str:
     """What git prints in *root*, where it has to succeed."""
     who = ['-c', 'user.name=t', '-c', 'user.email=t@t', '-c', 'commit.gpgsign=false']
-    return subprocess.run(['git', *who, *command], cwd=root, check=True, capture_output=True, text=True).stdout.strip()
+    done = subprocess.run(['git', *who, *command], cwd=root, check=True, capture_output=True, encoding='utf-8')
+    return done.stdout.strip()
+
+
+@pytest.fixture(autouse=True)
+def machine(tmp_path_factory: pytest.TempPathFactory, monkeypatch: pytest.MonkeyPatch) -> Path:
+    """The folder with the list of projects that were opened, which is not that of whoever runs the tests."""
+    place = tmp_path_factory.mktemp('machine')
+    monkeypatch.setenv('WORKBENCH_HOME', str(place))
+    return place
 
 
 @pytest.fixture
@@ -149,9 +159,15 @@ esac
 """
 
 
+#: What a test is marked with that asks something of the system which Windows has another way for, or none.
+unix = pytest.mark.skipif(sys.platform == 'win32', reason='Windows has no such thing')
+
+
 @pytest.fixture
 def gh(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     """Where what ``gh`` was asked is written down, a word a line."""
+    if sys.platform == 'win32':
+        pytest.skip('the stand-in for gh is a script of a Unix shell')
     (tmp_path / 'bin').mkdir()
     (tmp_path / 'bin' / 'gh').write_text(GH)
     (tmp_path / 'bin' / 'gh').chmod(0o755)

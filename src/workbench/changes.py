@@ -188,7 +188,9 @@ def _remember(project: Project, old: Project, runs: Path, commit: str) -> None:
 @contextmanager
 def committed(root: Path, commit: str) -> Iterator[Project | None]:
     """The project folder as it was at *commit*, for as long as it is asked, or ``None`` where it was no project yet."""
-    packed = subprocess.run(['git', 'archive', '--format=tar', commit, '.'], cwd=root, capture_output=True)
+    packed = subprocess.run(
+        ['git', 'archive', '--format=tar', commit, '.'], cwd=root, stdin=subprocess.DEVNULL, capture_output=True
+    )
     with tempfile.TemporaryDirectory(prefix='workbench-') as folder:
         old = None
         if not packed.returncode:

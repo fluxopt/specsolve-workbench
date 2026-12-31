@@ -230,7 +230,7 @@ def _entries(project: Project, model: Model) -> Iterator[Entry]:
     built = spec.program
     for name, one in spec.parameters.items():
         file = files.get(name)
-        text = file.read_text() if file and file.suffix in source.MADE else None
+        text = file.read_text(encoding='utf-8') if file and file.suffix in source.MADE else None
         yield Entry(
             f'source.{name}',
             [*source.labels(spec, one.dims)],

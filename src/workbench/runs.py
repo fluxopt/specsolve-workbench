@@ -53,6 +53,8 @@ from workbench.project import RUN, Project, ProjectError, Solving, parsed, whole
 
 #: Where the drafts of a project are, below its folder of runs.
 DRAFTS = '.drafts'
+#: The environment variable by which whoever starts a solve names it.
+SOLVE = 'WORKBENCH_SOLVE'
 #: What the one record of an archive that is no sweep would lose, which is the time zone.
 AT = {'solved_at': pl.Datetime('us', 'UTC')}
 #: What a selection of nothing is called, which is the whole model.
@@ -188,7 +190,11 @@ def solve(project: Project, select: Select | None = None, *, runs: Path) -> tupl
     if known is None:
         conflict = _archived(asking, project.solving, runs)
         files = source.files(project)
-        texts = {name: files[name].read_text() for name in asking.sources if files[name].suffix in source.MADE}
+        texts = {
+            name: files[name].read_text(encoding='utf-8')
+            for name in asking.sources
+            if files[name].suffix in source.MADE
+        }
         ended = _opened(runs / asking.name)
         known = Run(asking.name, ended.status, ended.answered, conflict, asking.digests, texts)
     asked = Asked(asking.select, datetime.now(UTC).isoformat(timespec='milliseconds'), commit(project.root))
@@ -224,7 +230,7 @@ def note(runs: Path, one: Run, label: str, asked: Asked) -> Run:
     one = replace(one, asked=one.asked | {label: asked})
     said = {name: value for name, value in asdict(one).items() if name not in ('status', 'answered')}
     with whole(runs / f'{one.run}.json') as file:
-        file.write_text(json.dumps(said, indent=1))
+        file.write_text(json.dumps(said, indent=1), encoding='utf-8')
     return one
 
 
@@ -538,7 +544,7 @@ def _read(archive: Path) -> Run:
         at = found.at.isoformat(timespec='milliseconds')
         return Run(archive.name, found.status, found.answered, asked={archive.name: Asked({}, at, None)})
     try:
-        known = json.loads(record.read_text())
+        known = json.loads(record.read_text(encoding='utf-8'))
         asked = {label: Asked(**one) for label, one in known['asked'].items()}
         return Run(**known | {'status': found.status, 'answered': found.answered, 'asked': asked})
     except (TypeError, KeyError, ValueError) as error:
@@ -610,13 +616,16 @@ class Model:
     def of(cls, archive: Path) -> Model:
         """What *archive* was solved by."""
         axis = archive / 'axis.json'
-        return cls((archive / 'spec.yaml').read_text(), json.loads(axis.read_text()) if axis.is_file() else None)
+        return cls(
+            (archive / 'spec.yaml').read_text(encoding='utf-8'),
+            json.loads(axis.read_text(encoding='utf-8')) if axis.is_file() else None,
+        )
 
 
 def key(archive: Path) -> str | None:
     """The column that tells the solves of *archive* apart, where it is a sweep."""
     sweep = archive / 'answer' / 'sweep.json'
-    return json.loads(sweep.read_text())['key_name'] if sweep.is_file() else None
+    return json.loads(sweep.read_text(encoding='utf-8'))['key_name'] if sweep.is_file() else None
 
 
 def last(one: Run) -> Asked:
@@ -729,13 +738,13 @@ def _archived(asking: Question, solving: Solving, runs: Path) -> str | None:
     Solved in a folder beside it and renamed once whole, so a run that was
     interrupted leaves nothing a reader could take for an answer. One already
     there has no ``<name>.json`` beside it, so it is the rest of a run that
-    stopped in between, and is replaced. The folder beside it names this
-    process, so that whoever kills the process can tell what to clear.
+    stopped in between, and is replaced. The folder beside it has the name that
+    ``SOLVE`` gives this solve, so that whoever kills it can tell what to clear.
     """
     runs.mkdir(parents=True, exist_ok=True)
     spec, sources, over = asking.spec, asking.sources, solving.over
     how = {'solver_name': solving.solver_name, 'solver_options': solving.solver_options}
-    with tempfile.TemporaryDirectory(dir=runs, prefix=scratch_prefix(os.getpid())) as scratch:
+    with tempfile.TemporaryDirectory(dir=runs, prefix=scratch_prefix(os.environ.get(SOLVE, ''))) as scratch:
         archive = Path(scratch) / asking.name
         try:
             if over:
@@ -752,9 +761,9 @@ def _archived(asking: Question, solving: Solving, runs: Path) -> str | None:
     return conflict
 
 
-def scratch_prefix(pid: int) -> str:
-    """How the folder that process *pid* solves in starts."""
-    return f'.solving-{pid}-'
+def scratch_prefix(name: str) -> str:
+    """How the folder that the solve *name* writes in starts."""
+    return f'.solving-{name}-'
 
 
 def _conflict(

@@ -77,7 +77,7 @@ textarea.lede { display: block; width: 100%; min-height: 0; border: 0; backgroun
 .btn.go:disabled { opacity: 0.45; }
 .btn.count { background: var(--amberwash); color: var(--amber); border-color: transparent; font-weight: 600; }
 .plain { color: var(--accent); font-weight: 550; }
-select, textarea, input:not([type='range'], [type='checkbox'], .title) { border: 1px solid var(--line); border-radius: 7px; padding: 5px 10px; min-height: 32px; background: var(--side); max-width: 100%; }
+select, textarea, input:not([type='range'], [type='checkbox'], [type='radio'], .title) { border: 1px solid var(--line); border-radius: 7px; padding: 5px 10px; min-height: 32px; background: var(--side); max-width: 100%; }
 textarea { width: 100%; padding: 9px 11px; resize: vertical; line-height: 1.5; }
 input[type='range'] { accent-color: var(--fill); width: 200px; }
 .title { width: 100%; font: inherit; font-weight: 650; border: 1px solid transparent; border-radius: 6px; background: none; padding: 2px 6px; margin-left: -7px; }
@@ -392,6 +392,22 @@ th.text { text-align: left; }
 .agent form { display: flex; flex-wrap: wrap; gap: 8px; align-items: end; margin-top: 10px; }
 .agent form textarea { flex: 1 1 320px; width: auto; field-sizing: content; }
 .panel textarea, .fields textarea { font: inherit; }
+
+/* The projects of this machine */
+.start { grid-row: 1 / -1; max-width: 1000px; margin: 0 auto; width: 100%; overflow-y: auto; }
+.start .lede, .start .known { margin: 8px 0 20px; }
+.start .panel { padding: 16px 18px; align-self: start; }
+.known { list-style: none; padding: 0; border: 1px solid var(--line); border-radius: 10px; }
+.known li { display: flex; align-items: center; padding-right: 8px; }
+.known li + li { border-top: 1px solid var(--line); }
+.known a { flex: 1; min-width: 0; padding: 9px 14px; overflow-wrap: anywhere; }
+.known a small { display: block; color: var(--dim); }
+.known li:hover { background: var(--side); }
+.known button { padding: 6px 9px; color: var(--dim); }
+.fields fieldset { border: 0; padding: 0; margin: 0; display: grid; gap: 8px; min-width: 0; }
+.fields legend { padding: 0; margin-bottom: 4px; }
+.folder { display: flex; gap: 8px; }
+.folder input { flex: 1; min-width: 0; }
 
 /* Dialogs */
 .fields { display: grid; gap: 12px; margin-top: 12px; }

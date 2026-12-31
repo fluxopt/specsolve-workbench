@@ -162,7 +162,7 @@ def parts(archive: Path, name: str, sweep: Mapping[str, Any] | None = None) -> l
     Raises:
         ProjectError: As :func:`of`.
     """
-    spec = nature.loaded((archive / 'spec.yaml').read_text())
+    spec = nature.loaded((archive / 'spec.yaml').read_text(encoding='utf-8'))
     found = []
     for term in of(spec, name, sweep):
         labels = _labels(archive, spec, term.by) if term.by else []
@@ -191,7 +191,7 @@ def kept(runs: Path, run: str, name: str, sweep: Mapping[str, Any] | None = None
 
 def _worked_out(answer: Any, archive: Path, name: str, sweep: Mapping[str, Any] | None) -> pl.DataFrame:
     """A row for each term wherever the constraint has one, a term with no value of its own there being a zero."""
-    spec, found = nature.loaded((archive / 'spec.yaml').read_text()), parts(archive, name, sweep)
+    spec, found = nature.loaded((archive / 'spec.yaml').read_text(encoding='utf-8')), parts(archive, name, sweep)
     rule, where = spec.program.constraints[name], spec.constraints[name].where
     there = answer.evaluate(f'({spelled(rule.lhs)}) - ({spelled(rule.rhs)})').rename({'value': 'left'})
     if where is not None:

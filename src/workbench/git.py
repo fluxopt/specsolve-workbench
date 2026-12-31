@@ -3,29 +3,45 @@
 from __future__ import annotations
 
 import os
+import shutil
 import subprocess
 from pathlib import Path
 
 from workbench.project import ProjectError
 
+#: Who a commit is by, where git does not know who works here.
+SOMEBODY = ('-c', 'user.name=workbench', '-c', 'user.email=workbench@localhost')
+
+
+def here() -> bool:
+    """Whether git is installed. Without it, all but the drafts and the review of a change works."""
+    return shutil.which('git') is not None
+
 
 def asked(root: Path, *command: str) -> str | None:
-    """What git prints in *root*, or ``None`` where it refuses, such as outside a repository."""
-    done = _run(root, command)
-    return None if done.returncode else done.stdout.decode(errors='replace').strip('\n')
+    """What git prints in *root*, or ``None`` where it refuses, such as outside a repository, or is not installed."""
+    done = _run(root, command) if here() else None
+    return None if done is None or done.returncode else done.stdout.decode(errors='replace').strip('\n')
 
 
 def told(root: Path, *command: str) -> str:
     """What git says to somebody at a terminal while it does *command* in *root*.
 
     Raises:
-        ProjectError: What git says where it refuses.
+        ProjectError: What git says where it refuses, or that it is not installed.
     """
+    if not here():
+        raise ProjectError('git is not installed here. Install it from https://git-scm.com, and start this again')
     done = _run(root, command)
     said = (done.stderr + done.stdout).decode(errors='replace').strip()
     if done.returncode:
         raise ProjectError(f'git says: {said or f"exit status {done.returncode}"}')
     return said
+
+
+def who(root: Path) -> tuple[str, ...]:
+    """What a commit in *root* has to say of who made it: nothing, unless git does not know who works there."""
+    return () if asked(root, 'var', 'GIT_COMMITTER_IDENT') else SOMEBODY
 
 
 def names(root: Path, *command: str) -> list[str]:
@@ -34,8 +50,16 @@ def names(root: Path, *command: str) -> list[str]:
 
 
 def _run(root: Path, command: tuple[str, ...]) -> subprocess.CompletedProcess[bytes]:
-    """In a session of its own, so that a password it wants is a refusal and no question that nobody sees."""
+    """In a session of its own, so that a password it wants is a refusal and no question that nobody sees.
+
+    What git warns of the ends of lines on Windows would stand in front of why it refuses.
+    """
     quiet = os.environ | {'GIT_TERMINAL_PROMPT': '0'}
     return subprocess.run(
-        ['git', *command], cwd=root, env=quiet, stdin=subprocess.DEVNULL, capture_output=True, start_new_session=True
+        ['git', '-c', 'core.safecrlf=false', *command],
+        cwd=root,
+        env=quiet,
+        stdin=subprocess.DEVNULL,
+        capture_output=True,
+        start_new_session=True,
     )

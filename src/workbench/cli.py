@@ -12,16 +12,23 @@ workbench review                             what has changed since the last com
 workbench draft new cheaper                  a copy of the project on a branch of its own, to change something in
 workbench draft propose --title "…"          a pull request of it, with what it does to the results
 workbench serve                              the page, at http://localhost:8000
+workbench new my-study                       a project to begin with, as a copy of an example
 workbench guide                              what an agent has to know to work in a project folder
 """
 
 from __future__ import annotations
 
 import argparse
+import errno
 import inspect
 import json
+import os
 import shlex
+import socket
 import sys
+import threading
+import webbrowser
+from contextlib import suppress
 from pathlib import Path
 from typing import Any
 
@@ -29,7 +36,7 @@ import polars as pl
 import uvicorn
 from specsolve.errors import SpecsolveError
 
-from workbench import changes, drafts, effects, maths, runs, sql, warehouse
+from workbench import changes, drafts, effects, maths, projects, runs, sql, warehouse
 from workbench.check import check
 from workbench.project import Project, ProjectError, Tile
 from workbench.serve import create_app
@@ -39,11 +46,7 @@ def main(argv: list[str] | None = None) -> None:
     """Run one command. Exits 1 on a problem, after printing each on a line of its own."""
     args = _parser().parse_args(argv)
     try:
-        project = Project(args.project)
-        folder = (args.runs or project.root / 'runs').resolve()
-        if args.command is not _guide and not ((project.root / 'spec.yaml').is_file() or folder.is_dir()):
-            raise ProjectError(f'{project.root} has no spec.yaml to solve, and {folder} is no folder of runs')
-        found = args.command(project, folder, args)
+        found = args.command(*_folders(args), args)
     except (ProjectError, SpecsolveError) as error:
         sys.exit(str(error))
     if args.json:
@@ -52,9 +55,21 @@ def main(argv: list[str] | None = None) -> None:
         sys.exit(1)
 
 
+def _folders(args: argparse.Namespace) -> tuple[Project | None, Path | None]:
+    """The project and its folder of runs, or neither for a command that can do without one."""
+    project = Project(args.project or Path())
+    folder = (args.runs or project.root / 'runs').resolve()
+    anywhere = args.command is _serve and not args.project and not projects.there(project.root, folder)
+    if args.command is _new or anywhere:
+        return None, None
+    if args.command is not _guide:
+        projects.held(project.root, folder)
+    return project, folder
+
+
 def _parser() -> argparse.ArgumentParser:
     shared = argparse.ArgumentParser(add_help=False)
-    shared.add_argument('--project', type=Path, default=Path(), help='the project folder; this folder by default')
+    shared.add_argument('--project', type=Path, help='the project folder; this folder by default')
     shared.add_argument('--runs', type=Path, help="the folder of runs; the project's runs/ by default")
     shared.add_argument('--json', action='store_true', help='print the result as JSON, for a program to read')
     parser = argparse.ArgumentParser(prog='workbench', description='Run a specsolve model from a project folder.')
@@ -96,9 +111,16 @@ def _parser() -> argparse.ArgumentParser:
     drop = command('drop', _drop, 'remove a draft, its branch and its runs', draft)
     drop.add_argument('name')
     drop.add_argument('--lost', action='store_true', help='even where it has work that is nowhere else')
-    serve = command('serve', _serve, 'serve the page')
+    new = command('new', _new, 'make a project as a copy of an example, and print its folder')
+    new.add_argument('folder', type=Path, help='where; a folder that is not there yet, or an empty one')
+    new.add_argument('--example', default='pathway', help=f'which: {", ".join(projects.examples())}')
+    serve = command('serve', _serve, 'serve the page of the project, or where this folder is none, of any project')
     serve.add_argument('--host', default='localhost', help='who can reach it: localhost, or 0.0.0.0 for the network')
-    serve.add_argument('--port', type=int, default=8000)
+    serve.add_argument('--port', type=int, default=8000, help='where; 0 takes one that is free')
+    serve.add_argument('--open', action='store_true', help='open the page in the browser')
+    serve.add_argument(
+        '--stop-with-stdin', action='store_true', help='stop once the standard input closes, for a program that runs it'
+    )
     serve.add_argument(
         '--agent', help="a command that works on a task it reads, such as 'claude -p'; this machine only"
     )
@@ -170,23 +192,110 @@ def _drop(project: Project, folder: Path, args: argparse.Namespace) -> None:
     drafts.drop(project, drafts.find(project, folder, args.name), lost=args.lost)
 
 
-def _serve(project: Project, folder: Path, args: argparse.Namespace) -> None:
-    """Serve the page. Bound to this machine, it answers to this machine's names alone."""
-    here = ['localhost', '127.0.0.1']
-    if args.agent and args.host not in here:
+def _new(_: None, __: None, args: argparse.Namespace) -> dict[str, str]:
+    root = projects.new(args.folder, args.example).root
+    if not args.json:
+        print(root)
+    return {'path': str(root)}
+
+
+def _serve(project: Project | None, folder: Path | None, args: argparse.Namespace) -> None:
+    """Serve the page. Bound to this machine, it answers to this machine's names alone, and opens other projects too."""
+    here = args.host in ('localhost', '127.0.0.1')
+    if args.agent and not here:
         raise ProjectError(
             'An agent may do on this machine whatever its command allows, and there are no users to tell who asks. '
             'So --agent goes with --host localhost alone'
         )
-    agent = shlex.split(args.agent) if args.agent else None
-    app = create_app(project.root, folder, here if args.host in here else None, agent)
-    print(f'http://{args.host}:{args.port}')
-    uvicorn.run(app, host=args.host, port=args.port, log_level='warning')
+    if project is None and not here:
+        raise ProjectError(
+            'This folder is no project, and whoever reaches this machine is not to choose which project it runs. '
+            'Name one with --project'
+        )
+    agent = _words(args.agent, windows=os.name == 'nt') if args.agent else None
+    hosts = ['localhost', '127.0.0.1'] if here else None
+    sockets = _listening(args.host, args.port)
+    app = create_app(project and project.root, folder, hosts, agent, others=here)
+    host = f'[{args.host}]' if ':' in args.host else args.host
+    address = f'http://{host}:{sockets[0].getsockname()[1]}'
+    server = uvicorn.Server(uvicorn.Config(app, log_level='warning', timeout_graceful_shutdown=5))
+    if args.stop_with_stdin:
+        threading.Thread(target=_stopping, args=(server,), daemon=True).start()
+    print(address, flush=True)
+    if args.open:
+        webbrowser.open(address)
+    with suppress(KeyboardInterrupt):
+        server.run(sockets)
+
+
+def _words(command: str, *, windows: bool) -> list[str]:
+    """The words of *command*, as a shell tells them apart. On Windows, a backslash is part of a path and no escape."""
+    words = shlex.shlex(command, posix=True, punctuation_chars=False)
+    words.whitespace_split, words.commenters = True, ''
+    if windows:
+        words.escape = ''
+    return list(words)
+
+
+def _listening(host: str, port: int) -> list[socket.socket]:
+    """A socket for each address of *host*, all of them at one port, which is a free one where *port* is 0.
+
+    They take connections from here on, so the page can be asked for before the server has started.
+
+    Raises:
+        ProjectError: Something else is at that port, or there is no such host.
+    """
+    found: list[socket.socket] = []
+    problem = None
+    try:
+        addresses = socket.getaddrinfo(host, port, type=socket.SOCK_STREAM)
+    except OSError as error:
+        raise ProjectError(f"There is no host '{host}': {error.strerror}") from error
+    # A name that is in the file of hosts twice has the same address twice.
+    for family, kind, _, _, address in dict.fromkeys(addresses):
+        try:
+            found.append(_bound(family, kind, (address[0], port, *address[2:])))
+            port = found[0].getsockname()[1]
+        except OSError as error:
+            # A name may have an address of a kind that this machine has turned off, such as ::1.
+            if error.errno not in (errno.EADDRNOTAVAIL, errno.EAFNOSUPPORT):
+                problem = error
+    if problem or not found:
+        for one in found:
+            one.close()
+        said = problem.strerror if problem else 'this machine has no such address'
+        raise ProjectError(
+            f'Nothing can be served at {host}:{port}: {said}. '
+            'Choose another port with --port, or 0 for one that is free'
+        )
+    return found
+
+
+def _bound(family: int, kind: int, address: tuple[Any, ...]) -> socket.socket:
+    one = socket.socket(family, kind)
+    try:
+        if os.name == 'posix':
+            one.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        if family == socket.AF_INET6:
+            one.setsockopt(socket.IPPROTO_IPV6, socket.IPV6_V6ONLY, 1)
+        one.bind(address)
+        one.listen()
+    except OSError:
+        one.close()
+        raise
+    return one
+
+
+def _stopping(server: uvicorn.Server) -> None:
+    """Stop *server* once whoever started it closes its input, which they also do by ending."""
+    while os.read(0, 4096):
+        pass
+    server.should_exit = True
 
 
 def _guide(project: Project, _: Path, args: argparse.Namespace) -> str:
     """The guide, with what a tile is as the class that reads one says it."""
-    text = f'{Path(__file__).with_name("guide.md").read_text()}{inspect.getdoc(Tile)}'
+    text = f'{Path(__file__).with_name("guide.md").read_text(encoding="utf-8")}{inspect.getdoc(Tile)}'
     if not args.json:
         print(text)
     return text

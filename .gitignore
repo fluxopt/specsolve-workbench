@@ -10,4 +10,8 @@ runs/
 # The page: dependencies, the build the server serves, and what its browser tests leave.
 page/node_modules/
 page/test-results/
+# The app: dependencies, the Python that is packed with it, the packed app, and what its tests leave.
+desktop/node_modules/
+desktop/runtime/
+desktop/test-results/
 src/workbench/page/

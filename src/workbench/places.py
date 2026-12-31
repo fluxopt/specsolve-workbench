@@ -77,7 +77,7 @@ def read(project: Project, column: str) -> dict[str, tuple[float, float]]:
         raise ProjectError(NOWHERE.format(column))
     con = source.raw(project)
     try:
-        rows = con.sql(sql.statement(con, known[column].read_text())).pl()
+        rows = con.sql(sql.statement(con, known[column].read_text(encoding='utf-8'))).pl()
     except duckdb.Error as error:
         raise ProjectError(f'{where}: {str(error).splitlines()[0]}') from error
     if wrong := _wrong(rows, column):

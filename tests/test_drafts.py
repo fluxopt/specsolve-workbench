@@ -6,7 +6,7 @@ import shutil
 from pathlib import Path
 
 import pytest
-from conftest import ask, git, only
+from conftest import ask, git, only, unix
 
 import workbench.git
 from workbench import Project, ProjectError, changes, drafts, runs, solve
@@ -173,6 +173,7 @@ def test_a_draft_of_a_repository_without_a_remote_is_no_pull_request(home):
         drafts.propose(draft, 'New')
 
 
+@unix
 def test_a_branch_is_pushed_where_gh_is_not_installed(home, tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     (tmp_path / 'bin').mkdir()
     (tmp_path / 'bin' / 'git').symlink_to(shutil.which('git'))
@@ -226,6 +227,7 @@ def test_work_that_is_nowhere_else_is_not_dropped_unasked(home):
     assert git(home.root, 'branch', '--list') == '* main'
 
 
+@unix
 @pytest.mark.parametrize('known', [pytest.param(False, id='new files'), pytest.param(True, id='files that git knows')])
 def test_a_commit_has_the_files_it_names_alone(home, known: bool):
     draft = drafts.start(home, folder(home), 'one')
@@ -263,6 +265,7 @@ def test_a_commit_is_made_where_git_does_not_know_who_works_here(home, monkeypat
     assert git(draft.root, 'log', '-1', '--format=%an <%ae>') == 'workbench <workbench@localhost>'
 
 
+@unix
 def test_git_has_nobody_to_ask(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     """A password that git asked for on the terminal of the server held up a page that never saw the question."""
     monkeypatch.setenv('GIT_TERMINAL_PROMPT', '1')

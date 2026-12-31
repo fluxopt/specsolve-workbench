@@ -149,7 +149,7 @@ class Sources:
         return READERS[file.suffix][1](file, **typed).unnest(cs.struct())
 
     def _sql(self, name: str, limit: str) -> pl.LazyFrame:
-        query = sql.statement(self._con, self.files[name].read_text())
+        query = sql.statement(self._con, self.files[name].read_text(encoding='utf-8'))
         if name in self.spec.dimensions and not re.search(r'\border\s+by\b', query, re.IGNORECASE):
             raise duckdb.InvalidInputException(
                 "The rows of a dimension are its labels in order, so the query needs an 'order by'"

@@ -9,6 +9,7 @@ before: what was solved is in ``runs/``.
 from __future__ import annotations
 
 import json
+import os
 import shutil
 import subprocess
 import sys
@@ -16,9 +17,10 @@ import threading
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
+from uuid import uuid4
 
 from workbench.project import Project
-from workbench.runs import Select, checked, said, scratch_prefix, typed
+from workbench.runs import SOLVE, Select, checked, said, scratch_prefix, typed
 
 
 @dataclass
@@ -109,14 +111,16 @@ class Queue:
                     return
                 job = self._next()
                 job.state, job.started = 'running', _now()
+                name = uuid4().hex
                 process = self._process = subprocess.Popen(
-                    self._command(job), stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True
-                )
+                    self._command(job), env=os.environ | {SOLVE: name},
+                    stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+                )  # fmt: skip
             out, err = process.communicate()
             with self._changed:
                 self._process = None
-                if process.returncode and process.returncode < 0:
-                    self._clear(job.runs, process.pid)
+                if process.returncode:
+                    self._clear(job.runs, name)
                 if job.state == 'cancelled':
                     continue
                 if process.returncode == 0:
@@ -129,13 +133,17 @@ class Queue:
         return next((job for job in self.jobs if job.state == 'queued'), None)
 
     def _command(self, job: Job) -> list[str]:
-        """The command line of *job*."""
+        """The command line of *job*.
+
+        It gets no input. On Windows it would not even start with that of a
+        server that waits for its own to close.
+        """
         folders = ['--project', str(job.root), '--runs', str(job.runs)]
         return [sys.executable, '-m', 'workbench.cli', 'solve', *folders, '--json', '--', *typed(job.select)]
 
-    def _clear(self, runs: Path, pid: int) -> None:
-        """Remove what a killed solve had written so far, which it could not remove itself."""
-        for left in runs.glob(f'{scratch_prefix(pid)}*'):
+    def _clear(self, runs: Path, name: str) -> None:
+        """Remove what the solve *name* had written before it was killed, which it could not remove itself."""
+        for left in runs.glob(f'{scratch_prefix(name)}*'):
             shutil.rmtree(left, ignore_errors=True)
 
 

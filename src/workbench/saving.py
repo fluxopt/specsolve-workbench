@@ -95,10 +95,14 @@ def shown(project: Project, name: str, sketch: Board) -> dict[str, Any]:
         ProjectError: As :func:`dashboard`.
     """
     file, text = _file(project, 'dashboards', name), _board(project, name, sketch)
-    before = YAML(typ='safe').load(file.read_text()) or {} if file.is_file() else {}
+    before = YAML(typ='safe').load(file.read_text(encoding='utf-8')) or {} if file.is_file() else {}
     model = board(name)
     saved = 'tiles' in before and model.model_validate(YAML(typ='safe').load(text)) == model.model_validate(before)
-    return {'tiles': _apart(file.read_text() if saved else text), 'there': file.is_file(), 'saved': saved}
+    return {
+        'tiles': _apart(file.read_text(encoding='utf-8') if saved else text),
+        'there': file.is_file(),
+        'saved': saved,
+    }
 
 
 def _apart(text: str) -> list[dict[str, Any]]:
@@ -136,7 +140,7 @@ def _board(project: Project, name: str, sketch: Board) -> str:
             if file.is_file() else f'dashboards/{name}.yaml is not there any more'
         )  # fmt: skip
     yaml = _yaml()
-    written = (yaml.load(file.read_text()) if file.is_file() else None) or CommentedMap()
+    written = (yaml.load(file.read_text(encoding='utf-8')) if file.is_file() else None) or CommentedMap()
     before, filters = written.get('tiles', CommentedSeq()), sketch.filters
     if 'tiles' not in written and file.is_file():
         filters = written.get('filters', project.overview.filters)
@@ -165,7 +169,7 @@ def solving(project: Project, asked: Arguments) -> None:
     if problems := misfits(project.spec, now.over):
         raise ProjectError(*problems)
     yaml = _yaml()
-    written = (yaml.load(file.read_text()) if file.is_file() else None) or CommentedMap()
+    written = (yaml.load(file.read_text(encoding='utf-8')) if file.is_file() else None) or CommentedMap()
     _merge(written, now.model_dump(exclude_defaults=True))
     _put(file, _dumped(file, yaml, written, Solving))
 
@@ -194,7 +198,7 @@ def text(project: Project, name: str) -> dict[str, str | None]:
         ProjectError: It is none of :func:`files`.
     """
     file = _typed(project, name)
-    return {'digest': digest(project, name), 'text': file.read_text() if file.is_file() else ''}
+    return {'digest': digest(project, name), 'text': file.read_text(encoding='utf-8') if file.is_file() else ''}
 
 
 def write(project: Project, name: str, typed: Text) -> None:
@@ -270,7 +274,7 @@ def _dumped(file: Path, yaml: YAML, written: CommentedMap, model: type[BaseModel
 def _put(file: Path, text: str) -> None:
     file.parent.mkdir(exist_ok=True)
     with whole(file) as part:
-        part.write_text(text)
+        part.write_text(text, encoding='utf-8', newline='\n')
 
 
 def _set(node: CommentedMap, key: str, value: Any, after: str | None = None, *, first: bool = False) -> None:

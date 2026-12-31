@@ -116,7 +116,7 @@ def choices(project: Project) -> list[dict[str, Any]]:
         ProjectError: As :func:`workbench.runs.ask`.
     """
     spec, tables, over = project.spec, runs.sources_of(project), project.solving.over
-    written = yaml.safe_load((project.root / 'spec.yaml').read_text()).get('dimensions') or {}
+    written = yaml.safe_load((project.root / 'spec.yaml').read_text(encoding='utf-8')).get('dimensions') or {}
     found = []
     for dim in sorted(named(spec), key=[*written, *named(spec)].index):
         labels, ordered = source.order(spec, tables, dim) or [], spec.program.dimensions[dim].ordered

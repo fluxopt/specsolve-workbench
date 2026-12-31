@@ -69,7 +69,15 @@ npm --prefix page run build
 uv run workbench serve --project projects/pathway
 ```
 
-It is then at <http://localhost:8000>. The cases and everything the model is made
+It is then at <http://localhost:8000>. *Other projects* in the menu at the top left has
+the projects that were opened on this machine. There you open any other folder that has a
+`spec.yaml`, or archives in `runs/`, or make a new project as a copy of an example. `workbench
+serve` in a folder without a project starts there, and `workbench new my-study` makes one from
+the command line. To open a project is to run it, because its sources may be Python, so open
+what you trust.
+A server that other machines reach, with `--host`, has the project it was started with alone.
+
+The cases and everything the model is made
 of are on the left. Tick two cases, and every chart compares them.
 
 - **Boards** are the dashboards of the project, and the page starts on the first of
@@ -170,10 +178,39 @@ There are no users and no passwords. `serve` answers this machine alone unless
 save dashboards, data and the model, and push a draft to `origin` as you. A page
 of another site that is open in the same browser can change nothing.
 
+## The app
+
+[`desktop/`](desktop) is the same page in a window of its own, for Linux, macOS and Windows.
+It brings its own Python with specsolve and the solver, so whoever installs it needs neither
+Python nor Node. It starts on the projects of the machine, *Choose…* opens the system's own
+window for a folder, and a board is printed to a PDF as large as the board. The server starts
+and ends with the window.
+
+```bash
+npm --prefix page ci && npm --prefix page run build
+cd desktop
+npm ci
+npm start               # over this repository, to work on it
+npm run runtime         # the Python that is packed with it
+npm run dist            # the installer for this system, in dist/
+```
+
+- *Settings…* in the first menu opens a file with the command for an [agent](#agents). It is
+  read when the app starts.
+- Data that Python makes has the packages of the app and no others. A project that needs more
+  is served from the command line, by a Python that has them.
+- The app is about 880 MB on disk and its installer 250 MB, most of which is Python and what it
+  needs. On Debian and Ubuntu, `sudo apt install ./dist/*.deb` installs it.
+- The [workflow](.github/workflows/desktop.yml) packs and tests it on each system. It signs the
+  app if the repository has the secrets `MAC_CERTIFICATE` and `WINDOWS_CERTIFICATE`, each with its
+  `_PASSWORD`, and Apple notarizes it with `APPLE_ID`, `APPLE_APP_SPECIFIC_PASSWORD` and
+  `APPLE_TEAM_ID`. Unsigned, macOS and Windows warn whoever opens it.
+
 ## Drafts
 
 A draft is a change beside the project. It has a copy of every file on a git branch of its
-own, so the project stays as it is until somebody accepts the change.
+own, so the project stays as it is until somebody accepts the change. It needs git on the
+machine, and all the rest works without.
 
 1. *New draft* in the menu at the top left starts one from the last commit. It may take
    along what you have changed since then.
@@ -635,7 +672,9 @@ names a column the model no longer has is found before anything is solved.
 - an agent that fails, is stopped, or leaves something running ends with all it has started,
   and what it did is a commit;
 - requests at the same time do not read each other's answers, a cancelled solve
-  leaves nothing behind, and a query that takes too long is stopped.
+  leaves nothing behind, and a query that takes too long is stopped;
+- every example is a project without a problem once it is copied, no folder of another user
+  is opened and none that they have put Python in, and a server that other machines reach opens none.
 
 `npm run test`, in `page/`, drives the built page in a browser, over a copy of each
 project:
@@ -672,7 +711,12 @@ project:
 - a draft is started, changed, pushed and discarded, and an agent in it is followed, stopped
   and asked again;
 - a broken answer takes its own tile alone, and the page gets over a server that is away;
+- a new project is made and another folder opened, and each leads back to the list;
 - no page logs an error, or is wider than a phone.
+
+`npm test`, in `desktop/`, drives the app from its start to its end: it makes a project, solves
+it, prints a board, saves numbers, asks before what is not saved is lost, and leaves no server
+behind when it is killed.
 
 ## Not here yet
 
