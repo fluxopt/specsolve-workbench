@@ -41,10 +41,10 @@ interface Arrow {
   wide: number
   fill: string
 }
-/** Each arrow of a map as it is drawn, the first at the bottom. */
+/** Each arrow of a map as it is drawn, the first at the bottom, found and measured in one step, so that none is gone in between. */
 const arrows = (of: Locator): Promise<Arrow[]> =>
-  of.locator('path.arrow').evaluateAll((all) =>
-    all.map((one) => {
+  of.evaluate((map) =>
+    [...map.querySelectorAll('path.arrow')].map((one) => {
       const box = one.closest('svg')!.getBoundingClientRect()
       const corners = one.getAttribute('d')!.match(/-?[\d.]+(e-?\d+)?/g)!.map(Number)
       const at = (corner: number): [number, number] => [box.x + corners[2 * corner]!, box.y + corners[2 * corner + 1]!]
@@ -55,10 +55,10 @@ const arrows = (of: Locator): Promise<Arrow[]> =>
       } // prettier-ignore
     }),
   )
-/** The place on the screen of the dot of each zone. */
+/** The place on the screen of the dot of each zone, in one step as well. */
 const dots = (of: Locator): Promise<Record<string, Point>> =>
-  of.locator('circle[data-ts-key^="at|"]').evaluateAll((all) =>
-    Object.fromEntries(all.map((one) => [one.getAttribute('data-ts-key')!.slice(3), ((box) => [box.x + box.width / 2, box.y + box.height / 2])(one.getBoundingClientRect())])),
+  of.evaluate((map) =>
+    Object.fromEntries([...map.querySelectorAll('circle[data-ts-key^="at|"]')].map((one) => [one.getAttribute('data-ts-key')!.slice(3), ((box) => [box.x + box.width / 2, box.y + box.height / 2])(one.getBoundingClientRect())])),
   )
 const far = (a: Point, b: Point) => Math.hypot(a[0] - b[0], a[1] - b[1])
 const between = (a: Point, b: Point, t: number): Point => [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t]
