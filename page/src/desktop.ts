@@ -4,11 +4,8 @@ declare global {
     desktop?: {
       /** The folder that somebody chooses in the system's own window, or `null` where they choose none. */
       folder: (title: string) => Promise<string | null>
-      /** Where somebody wants a file that would be called *name*, or `null` where they want none. */
-      place: (name: string) => Promise<string | null>
-      write: (path: string, bytes: Uint8Array) => Promise<void>
-      /** Write the page as it prints as a PDF, on a sheet of so many pixels. */
-      pdf: (path: string, sheet: { width: number; height: number; margin: number }) => Promise<void>
+      /** Ask where to, and write the page as it prints as a PDF there. */
+      pdf: (name: string) => Promise<void>
     }
   }
 }

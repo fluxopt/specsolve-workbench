@@ -1,6 +1,6 @@
 name: Desktop app
 
-# An installer for each system, which that system packs, installs and tests for itself.
+# An installer for each system, from what each of them packs and tests for itself.
 on:
   workflow_dispatch:
   pull_request:
@@ -15,17 +15,18 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { os: ubuntu-latest, bundle: deb, installer: deb/*.deb }
-          - { os: macos-latest, bundle: 'app,dmg', installer: dmg/*.dmg }
-          - { os: windows-latest, bundle: nsis, installer: nsis/*.exe }
+          - os: ubuntu-latest
+            app: dist/linux-unpacked/specsolve-workbench
+          - os: macos-latest
+            app: dist/mac-arm64/Specsolve Workbench.app/Contents/MacOS/Specsolve Workbench
+          - os: windows-latest
+            app: dist/win-unpacked/Specsolve Workbench.exe
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 60
+    timeout-minutes: 45
     defaults:
       run:
         working-directory: desktop
         shell: bash
-    env:
-      BUNDLES: ${{ github.workspace }}/desktop/target/release/bundle
     steps:
       - uses: actions/checkout@v4
       - uses: astral-sh/setup-uv@v6
@@ -36,83 +37,48 @@ jobs:
           node-version: 22
           cache: npm
           cache-dependency-path: '*/package-lock.json'
-      - uses: Swatinem/rust-cache@v2
-        with:
-          workspaces: desktop
-      - if: runner.os == 'Linux'
-        run: sudo apt-get update && sudo apt-get install --yes libwebkit2gtk-4.1-dev librsvg2-dev xvfb xdotool
       - run: npm ci && npm run build
         working-directory: page
       - run: npm ci
-      # Without a certificate, a Mac gets a signature that names nobody, which one with an Apple chip needs to start it.
-      - name: Get the certificate for macOS
-        if: runner.os == 'macOS'
-        env:
-          CERTIFICATE: ${{ secrets.MAC_CERTIFICATE }}
-          PASSWORD: ${{ secrets.MAC_CERTIFICATE_PASSWORD }}
-          APPLE_ID: ${{ secrets.APPLE_ID }}
-          APPLE_PASSWORD: ${{ secrets.APPLE_APP_SPECIFIC_PASSWORD }}
-          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
-        run: |
-          [ -n "$CERTIFICATE" ] || exit 0
-          keychain="$RUNNER_TEMP/build.keychain-db" key="$(openssl rand -hex 20)" file="$RUNNER_TEMP/certificate.p12"
-          echo "$CERTIFICATE" | base64 --decode > "$file"
-          security create-keychain -p "$key" "$keychain"
-          security set-keychain-settings -t 7200 "$keychain"
-          security unlock-keychain -p "$key" "$keychain"
-          security import "$file" -k "$keychain" -P "$PASSWORD" -T /usr/bin/codesign
-          rm "$file"
-          security set-key-partition-list -S apple-tool:,apple: -s -k "$key" "$keychain" > /dev/null
-          security list-keychains -d user -s "$keychain" login.keychain
-          identity="$(security find-identity -v -p codesigning "$keychain" | sed -n 's/.*"\(.*\)"/\1/p' | head -1)"
-          echo "APPLE_SIGNING_IDENTITY=$identity" >> "$GITHUB_ENV"
-          if [ -n "$APPLE_ID" ]; then
-            printf '%s\n' "APPLE_ID=$APPLE_ID" "APPLE_PASSWORD=$APPLE_PASSWORD" "APPLE_TEAM_ID=$APPLE_TEAM_ID" >> "$GITHUB_ENV"
-          fi
-      - name: Get the certificate for Windows
-        if: runner.os == 'Windows'
-        shell: pwsh
-        env:
-          CERTIFICATE: ${{ secrets.WINDOWS_CERTIFICATE }}
-          PASSWORD: ${{ secrets.WINDOWS_CERTIFICATE_PASSWORD }}
-        run: |
-          if (-not $env:CERTIFICATE) { exit 0 }
-          $file = Join-Path $env:RUNNER_TEMP certificate.pfx
-          [IO.File]::WriteAllBytes($file, [Convert]::FromBase64String($env:CERTIFICATE))
-          $password = ConvertTo-SecureString $env:PASSWORD -AsPlainText -Force
-          $found = Import-PfxCertificate -FilePath $file -CertStoreLocation Cert:\CurrentUser\My -Password $password
-          Remove-Item $file
-          $windows = @{ certificateThumbprint = $found.Thumbprint; digestAlgorithm = 'sha256'; timestampUrl = 'http://timestamp.digicert.com' }
-          @{ bundle = @{ windows = $windows } } | ConvertTo-Json -Depth 5 | Set-Content tauri.signed.json
-          Add-Content $env:GITHUB_ENV 'SIGNED=--config tauri.signed.json'
       - run: npm run runtime
-
-      # Each system checks the code that is for it alone.
-      - run: cargo fmt --check && cargo clippy --features webdriver -- --deny warnings
-
-      # First with the feature that lets a test drive the window, and then the one for others to install.
-      - name: Pack the app to test it
-        run: npm run dist -- --features webdriver --bundles ${{ matrix.bundle }}
-      - name: Install it as somebody would
-        run: |
-          case "$RUNNER_OS" in
-            Linux)
-              sudo apt-get install --yes "$BUNDLES"/deb/*.deb
-              program=/usr/bin/specsolve-workbench ;;
-            macOS)
-              cp -R "$BUNDLES/macos/Specsolve Workbench.app" /Applications
-              program="/Applications/Specsolve Workbench.app/Contents/MacOS/specsolve-workbench" ;;
-            Windows)
-              "$(ls "$BUNDLES"/nsis/*.exe)" //S
-              program="$LOCALAPPDATA\\Specsolve Workbench\\specsolve-workbench.exe" ;;
-          esac
-          echo "WORKBENCH_APP=$program" >> "$GITHUB_ENV"
-      - run: $([ "$RUNNER_OS" = Linux ] && echo xvfb-run -a) npm test
+      # Signed where the repository has a certificate, and notarized where it has an Apple ID too. A Mac with an
+      # Apple chip starts nothing without any signature, so without a certificate it gets one that names nobody.
       - name: Pack the app
-        run: rm -r "$BUNDLES" && npm run dist -- --bundles ${{ matrix.bundle }} $SIGNED
+        env:
+          MAC_CERTIFICATE: ${{ secrets.MAC_CERTIFICATE }}
+          MAC_CERTIFICATE_PASSWORD: ${{ secrets.MAC_CERTIFICATE_PASSWORD }}
+          MAC_APPLE_ID: ${{ secrets.APPLE_ID }}
+          MAC_APPLE_PASSWORD: ${{ secrets.APPLE_APP_SPECIFIC_PASSWORD }}
+          MAC_APPLE_TEAM: ${{ secrets.APPLE_TEAM_ID }}
+          WINDOWS_CERTIFICATE: ${{ secrets.WINDOWS_CERTIFICATE }}
+          WINDOWS_CERTIFICATE_PASSWORD: ${{ secrets.WINDOWS_CERTIFICATE_PASSWORD }}
+        run: |
+          options=()
+          if [ "$RUNNER_OS" = macOS ] && [ -z "$MAC_CERTIFICATE" ]; then
+            options+=(--config.mac.identity=-)
+          elif [ "$RUNNER_OS" = macOS ]; then
+            export CSC_LINK="$MAC_CERTIFICATE" CSC_KEY_PASSWORD="$MAC_CERTIFICATE_PASSWORD"
+            if [ -n "$MAC_APPLE_ID" ]; then
+              export APPLE_ID="$MAC_APPLE_ID" APPLE_APP_SPECIFIC_PASSWORD="$MAC_APPLE_PASSWORD" APPLE_TEAM_ID="$MAC_APPLE_TEAM"
+            fi
+          elif [ "$RUNNER_OS" = Windows ] && [ -n "$WINDOWS_CERTIFICATE" ]; then
+            export WIN_CSC_LINK="$WINDOWS_CERTIFICATE" WIN_CSC_KEY_PASSWORD="$WINDOWS_CERTIFICATE_PASSWORD"
+          fi
+          npm run dist -- "${options[@]}"
+      # Chromium's sandbox belongs to root where the installer puts it, and here nothing is installed.
+      - name: Hand the sandbox to root
+        if: runner.os == 'Linux'
+        run: sudo chown root:root dist/linux-unpacked/chrome-sandbox && sudo chmod 4755 dist/linux-unpacked/chrome-sandbox
+      - name: Test the packed app
+        run: $([ "$RUNNER_OS" = Linux ] && echo xvfb-run -a) npm test
+        env:
+          WORKBENCH_APP: ${{ github.workspace }}/desktop/${{ matrix.app }}
       - uses: actions/upload-artifact@v4
         with:
           name: specsolve-workbench-${{ runner.os }}
-          path: desktop/target/release/bundle/${{ matrix.installer }}
+          path: |
+            desktop/dist/*.deb
+            desktop/dist/*.dmg
+            desktop/dist/*.exe
           if-no-files-found: error
           compression-level: 0

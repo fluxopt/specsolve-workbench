@@ -1,0 +1,107 @@
+/** The app from its start to its end: a new project, a solve, what is saved to files, and what is not saved yet. */
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+
+import { _electron, expect, test } from '@playwright/test'
+
+test.describe.configure({ mode: 'serial' })
+
+const program = process.env.WORKBENCH_APP
+let app, page, work
+
+test.beforeAll(async () => {
+  work = mkdtempSync(join(tmpdir(), 'workbench-app-'))
+  mkdirSync(join(work, 'data'))
+  writeFileSync(join(work, 'data', 'settings.json'), JSON.stringify({ agent: 'some-agent --quietly' }))
+  // Chromium has no sandbox for root, which is who runs in a container.
+  const asked = process.getuid?.() === 0 ? ['--no-sandbox'] : []
+  app = await _electron.launch({
+    ...(program ? { executablePath: program } : {}),
+    args: [...(program ? [] : [import.meta.dirname]), `--user-data-dir=${join(work, 'data')}`, ...asked],
+    env: { ...process.env, WORKBENCH_HOME: join(work, 'machine') },
+  })
+  page = await app.firstWindow()
+  // Whether to leave a page is for the app to ask. Without this Playwright answers it.
+  page.on('dialog', () => {})
+  page.on('pageerror', (error) => expect.soft(error.message, 'an uncaught error on the page').toBe(''))
+})
+test.afterAll(() => {
+  app?.process().kill('SIGKILL')
+  rmSync(work, { recursive: true, force: true, maxRetries: 5 })
+})
+
+/** Have the system's window for a file or a folder answer at once with *path*. */
+const answer = (path) =>
+  app.evaluate(({ dialog }, path) => {
+    dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [path] })
+    dialog.showSaveDialog = async () => ({ canceled: false, filePath: path })
+  }, path)
+
+test('it starts on the list of projects, and makes one in a folder that is chosen', async () => {
+  await expect(page).toHaveTitle('Projects · workbench')
+  const form = page.getByRole('region', { name: 'New project' })
+  await answer(work)
+  await form.getByRole('button', { name: 'Choose…' }).click()
+  await expect(form.getByLabel('In the folder')).toHaveValue(work)
+  await form.getByLabel('Name').fill('Study')
+  await form.getByRole('button', { name: 'Make the project' }).click()
+  await expect(page.getByRole('button', { name: 'The project and its drafts' })).toHaveText(/Study/)
+  expect(existsSync(join(work, 'Study', 'project.yaml'))).toBe(true)
+  const { agent, git } = await page.evaluate(() => fetch('api/drafts').then((answer) => answer.json()))
+  expect({ agent, git }, 'it has the agent of the settings, and finds what is installed').toEqual({ agent: true, git: true })
+})
+
+test('it solves, with what is packed in it', async () => {
+  await page.getByRole('button', { name: /^Solve 5 cases/ }).click()
+  const runs = join(work, 'Study', 'runs')
+  const solved = () => existsSync(runs) && readdirSync(runs).filter((name) => name.endsWith('.json')).length
+  await expect.poll(solved, { message: 'every case has a run', timeout: 90_000 }).toBe(5)
+  await expect(page.locator('.board-page svg').first()).toBeVisible()
+})
+
+test('a board is a PDF of one page, as large as the board', async () => {
+  const file = join(work, 'board.pdf')
+  await answer(file)
+  await page.getByRole('button', { name: 'More for this board' }).click()
+  await page.getByRole('button', { name: /^Print/ }).click()
+  await expect.poll(() => existsSync(file) && readFileSync(file, 'latin1').endsWith('%%EOF\n')).toBe(true)
+  const pdf = readFileSync(file, 'latin1')
+  expect(pdf.match(/\/Type\s*\/Page\b/g), 'one page').toHaveLength(1)
+  const [width, height] = /\/MediaBox\s*\[0 0 ([\d.]+) ([\d.]+)\]/.exec(pdf).slice(1).map(Number)
+  const board = await page.locator('.board-page').evaluate((board) => [board.offsetWidth, board.offsetHeight])
+  expect(Math.abs(width / 0.75 - board[0] - 48), 'the sheet is as wide as the board and its margins').toBeLessThan(2)
+  expect(height, 'and no sheet of a printer').toBeGreaterThan(300)
+})
+
+test('the numbers of a tile are a file where somebody says', async () => {
+  const file = join(work, 'numbers.csv')
+  await app.evaluate(({ session }, file) => session.defaultSession.once('will-download', (_, item) => item.setSavePath(file)), file)
+  await page.getByRole('button', { name: 'More for Emissions' }).click()
+  await page.getByRole('button', { name: 'Numbers as CSV' }).click()
+  await expect.poll(() => existsSync(file) && readFileSync(file, 'utf8').split('\r\n').length).toBeGreaterThan(2)
+})
+
+test('what is not saved is asked for before the window goes', async () => {
+  const [window] = await app.windows()
+  await page.getByLabel('Description of the board').fill('Something else')
+  const asked = (answer) =>
+    app.evaluate(async ({ BrowserWindow, dialog }, answer) => {
+      const said = []
+      dialog.showMessageBoxSync = (_, { message }) => (said.push(message), answer)
+      BrowserWindow.getAllWindows()[0].close()
+      await new Promise((resolve) => setTimeout(resolve, 1500))
+      return said
+    }, answer)
+  expect(await asked(1)).toEqual(['Leave without saving?'])
+  expect(window.isClosed(), 'Stay keeps the window').toBe(false)
+  await expect(page.locator('.board-page')).toBeVisible()
+})
+
+test('the server ends with the app, also when the app is killed', async () => {
+  const address = new URL(page.url()).origin
+  expect((await fetch(`${address}/api/projects`)).ok).toBe(true)
+  app.process().kill('SIGKILL')
+  await expect.poll(() => fetch(`${address}/api/projects`).then(() => 'there', () => 'gone'), { timeout: 20_000 }).toBe('gone')
+  app = null
+})

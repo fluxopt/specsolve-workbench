@@ -25,11 +25,10 @@ COMMANDS = {
     'bin/workbench': '#!/bin/sh\nexec "$(dirname "$0")/python3" -m workbench.cli "$@"\n',
 }
 
-
 #: What is only there to develop with, to make windows of Python's own, or to put Python into another program.
 NOT_NEEDED = (
     *('include', 'libs', 'share', 'tcl', 'Scripts', 'lib/libpython*', 'lib/pkgconfig'),
-    *('lib/*tcl*', 'lib/tk*', 'lib/thread*', 'lib/itcl*'),
+    *('lib/*tcl*', 'lib/tk[0-9]*', 'lib/thread[0-9]*'),
     *('**/idlelib', '**/tkinter', '**/turtledemo', '**/ensurepip', '**/site-packages/pip*'),
 )
 
@@ -47,7 +46,10 @@ def remove(path: Path) -> None:
 
 
 def trim() -> None:
-    """Leave out what never runs, and every link, since Tauri packs a copy of the file that a link is to."""
+    """Leave out what never runs. The scripts that pip wrote do not either, since they name the folder they were made in.
+
+    Windows takes `lib` for `Lib`, where Python's own modules are, so a pattern for `lib` must match none of them.
+    """
     for pattern in NOT_NEEDED:
         for path in list(RUNTIME.glob(pattern)):
             remove(path)
@@ -56,18 +58,6 @@ def trim() -> None:
         remove(RUNTIME / 'bin')
         (RUNTIME / 'bin').mkdir()
         python.rename(RUNTIME / 'bin' / 'python3')
-    for path in list(RUNTIME.rglob('*')):
-        if path.is_symlink():
-            remove(path)
-
-
-def sign(identity: str) -> None:
-    """Sign every program and library for macOS. Tauri signs its own program alone, and Apple wants all of them signed."""
-    kinds = {b'\xcf\xfa\xed\xfe', b'\xca\xfe\xba\xbe'}
-    files = [path for path in RUNTIME.rglob('*') if path.is_file() and path.read_bytes()[:4] in kinds]
-    how = ('--force', '--timestamp', '--options', 'runtime', '--sign', identity)
-    for start in range(0, len(files), 100):
-        subprocess.run(['codesign', *how, *files[start : start + 100]], check=True)
 
 
 def main() -> None:
@@ -107,8 +97,6 @@ def main() -> None:
     # Nothing is written into the app once it is installed, or it would no longer be what was signed.
     compiled = [program, '-m', 'compileall', '-q', '-j', '0', '--invalidation-mode', 'unchecked-hash', RUNTIME]
     subprocess.run(compiled, check=False, stdout=subprocess.DEVNULL, env=os.environ | {'PYTHONNOUSERSITE': '1'})
-    if identity := os.environ.get('APPLE_SIGNING_IDENTITY'):
-        sign(identity)
     subprocess.run([program, '-B', '-c', 'import workbench.cli'], check=True, cwd=HERE)
 
 

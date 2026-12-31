@@ -161,32 +161,25 @@ Python nor Node. It starts on the projects of the machine, *Choose…* opens the
 window for a folder, and a board is printed to a PDF as large as the board. The server starts
 and ends with the window.
 
-It is made with [Tauri](https://tauri.app), so the page is drawn by the web view of the system:
-WebKitGTK, WebKit or WebView2. To build it takes Rust, and
-[what Tauri needs](https://v2.tauri.app/start/prerequisites/) on the system.
-
 ```bash
 npm --prefix page ci && npm --prefix page run build
 cd desktop
 npm ci
 npm start               # over this repository, to work on it
 npm run runtime         # the Python that is packed with it
-npm run dist            # the installer for this system, in target/release/bundle/
+npm run dist            # the installer for this system, in dist/
 ```
 
 - *Settings…* in the first menu opens a file with the command for an [agent](#agents). It is
   read when the app starts.
 - Data that Python makes has the packages of the app and no others. A project that needs more
   is served from the command line, by a Python that has them.
-- The app is about 620 MB on disk and its installer 210 MB, nearly all of which is Python and
-  what it needs.
-- On Debian and Ubuntu, `sudo apt install ./target/release/bundle/deb/*.deb` installs it. It runs
-  on the system that it was built on and newer ones. macOS has to be 14.5 or newer.
-- The [workflow](.github/workflows/desktop.yml) packs, installs and tests it on each system. It
-  signs the app if the repository has the secrets `MAC_CERTIFICATE` and `WINDOWS_CERTIFICATE`,
-  each with its `_PASSWORD`, and Apple notarizes it with `APPLE_ID`,
-  `APPLE_APP_SPECIFIC_PASSWORD` and `APPLE_TEAM_ID`. Unsigned, macOS and Windows warn whoever
-  opens it.
+- The app is about 880 MB on disk and its installer 250 MB, most of which is Python and what it
+  needs. On Debian and Ubuntu, `sudo apt install ./dist/*.deb` installs it.
+- The [workflow](.github/workflows/desktop.yml) packs and tests it on each system. It signs the
+  app if the repository has the secrets `MAC_CERTIFICATE` and `WINDOWS_CERTIFICATE`, each with its
+  `_PASSWORD`, and Apple notarizes it with `APPLE_ID`, `APPLE_APP_SPECIFIC_PASSWORD` and
+  `APPLE_TEAM_ID`. Unsigned, macOS and Windows warn whoever opens it.
 
 ## Drafts
 
@@ -581,10 +574,9 @@ project:
 - a new project is made and another folder opened, and each leads back to the list;
 - no page logs an error, or is wider than a phone.
 
-`npm run build && npm test`, in `desktop/`, drives the app from its start to its end: it makes a
-project, solves it, prints a board, saves numbers and a picture, asks before what is not saved is
-lost, and leaves no server behind when it is closed or killed. On Linux it needs `xdotool`, and
-presses keys in the windows of the system too.
+`npm test`, in `desktop/`, drives the app from its start to its end: it makes a project, solves
+it, prints a board, saves numbers, asks before what is not saved is lost, and leaves no server
+behind when it is killed.
 
 ## Not here yet
 

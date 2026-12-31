@@ -1,6 +1,0 @@
-{
-  "bundle": {
-    "resources": { "runtime": "runtime" },
-    "macOS": { "signingIdentity": "-" }
-  }
-}
