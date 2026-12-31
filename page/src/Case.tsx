@@ -108,7 +108,7 @@ export function SolveDialog({ close }: { close: () => void }) {
         {dims.map((dim) => (
           <Part key={dim} dim={dim} labels={labels[dim] ?? []} on={select[dim] ?? []} pick={(one) => pick(dim, one)} all={() => all(dim)}>
             {over?.dim === dim ? (
-              <Along over={over} />
+              <Along over={over} close={close} />
             ) : (
               <label>
                 <input type="checkbox" checked={each.includes(dim)} onChange={() => split(dim)} /> each on its own
@@ -162,12 +162,15 @@ function Part({ dim, labels, on, pick, all, children }: Parts) {
 }
 
 /** How the model itself goes along a dimension, which is up to its file and the same for every solve. */
-function Along({ over: { each, horizon, lookahead, carry } }: { over: Axis }) {
+function Along({ over: { each, horizon, lookahead, carry }, close }: { over: Axis; close: () => void }) {
   const steps = each === 'label' ? 'one label after another' : `in windows of ${[horizon].flat().join(', ')}${lookahead ? ` that look ${lookahead} ahead` : ''}`
   const taken = Object.entries(carry ?? {}).map(([parameter, variable]) => `${parameter} is ${variable} of the one before`)
   return (
     <span className="note">
-      {[steps, ...taken].join(', ')} <a href={link('model', '', { as: 'files', file: 'solve.yaml' })}>solve.yaml</a>
+      {[steps, ...taken].join(', ')}.{' '}
+      <a className="plain" href={link('model', '', { as: 'files', file: 'solve.yaml' })} onClick={close}>
+        Change in solve.yaml
+      </a>
     </span>
   )
 }

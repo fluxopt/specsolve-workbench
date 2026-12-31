@@ -25,8 +25,11 @@ export function Explore() {
         <h1>{text ?? show}</h1>
         {text === null && <p className="lede">The model has no entry of that name. A price is written with its schema, as in dual.balance. Pick another one on the left.</p>}
         {refused && <Problems error={refused} />}
-        {text !== null && !refused && <p className="note">Reading the model…</p>}
-        <Formula key={show} show={text ?? show} pick={(next) => go(link('explore', '', said(place.asked, 'show', [next])))} />
+        {text !== null && !refused ? (
+          <p className="note">Reading the model…</p>
+        ) : (
+          <Formula key={show} show={text ?? show} pick={(next) => go(link('explore', '', said(place.asked, 'show', [next])))} />
+        )}
       </>
     )
   }

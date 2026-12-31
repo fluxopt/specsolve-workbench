@@ -43,12 +43,22 @@ test('a sum that leaves out what the model counts by says so, and one click draw
 })
 
 test('what is typed is drawn, an entry by its name included', async ({ page }) => {
+  let go = () => {}
+  const held = new Promise<void>((done) => (go = done))
+  await page.route('**/api/expression?*', async (route) => {
+    await held
+    await route.continue()
+  })
   await page.goto('/#/explore?show=p&case=base')
   await expect(shown(page)).toHaveValue('p')
   await expect(page.getByRole('button', { name: 'Draw', exact: true }), 'nothing is typed yet').toHaveCount(0)
   await shown(page).fill('dual(balance) / weight')
   await page.getByRole('button', { name: 'Draw', exact: true }).click()
   await expect(page.getByRole('heading', { name: 'dual(balance) / weight', level: 1 })).toBeVisible()
+  await expect(page.locator('main'), 'the model has not answered').toContainText('Reading the model…')
+  await expect(shown(page), 'what would be typed now would be lost').toHaveCount(0)
+  go()
+  await expect(page.locator('main figure').first()).toBeVisible()
   await expect(column(page, 'generator'), 'a price has no technology').toHaveCount(0)
   await shown(page).fill('emissions')
   await shown(page).press('Enter')
