@@ -625,6 +625,17 @@ for (const path of ['boards/overview', 'explore?show=p', 'explore?show=total&mar
     expect(wide).toBeLessThanOrEqual(across!)
   })
 
+test('a phone has every way to solve a dimension in sight', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 })
+  await page.goto('/')
+  await page.getByRole('button', { name: 'Browse' }).click()
+  await page.getByRole('button', { name: 'Solve…' }).click()
+  await how(page, 'year')
+  const ways = line(page, 'year').getByRole('group', { name: 'How year is solved' })
+  await expect(ways.getByRole('button')).toHaveCount(4)
+  for (const one of await ways.getByRole('button').all()) await expect(one, 'none is cut off').toBeInViewport({ ratio: 1 })
+})
+
 test('a phone has the model behind a button', async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 })
   await page.goto('/')

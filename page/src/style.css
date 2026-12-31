@@ -488,6 +488,10 @@ dialog h2 { font-size: 18px; overflow-wrap: anywhere; }
   .solve .axis > span { grid-column: 1 / -1; margin-top: -4px; }
   .solve .lines { grid-template-columns: fit-content(110px) minmax(0, 1fr); }
   .solve .line > .folds { grid-column: 2; }
+  .solve .seg { display: grid; grid-template-columns: 1fr 1fr; }
+  .solve .seg button:nth-child(odd) { border-left: 0; }
+  .solve .seg button:nth-child(n + 3) { border-top: 1px solid var(--line); }
+  .solve .seg button:last-child:nth-child(odd) { grid-column: 1 / -1; }
   .top strong { display: none; }
 }
 
