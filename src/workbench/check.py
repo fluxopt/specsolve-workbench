@@ -65,10 +65,12 @@ def _compared(project: Project) -> list[str]:
     dim = project.by
     if dim == RUN or not project.solves:
         return []
-    names = [*project.spec.dimensions, *filter(None, [source.sliced(project.solving.over)])]
-    if dim in names:
+    if dim in project.spec.dimensions:
         return []
-    return [f"dashboards/overview.yaml: compare: spec.yaml has no dimension '{dim}'. It has: {', '.join(names)}"]
+    return [
+        f"dashboards/overview.yaml: compare: spec.yaml has no dimension '{dim}'. "
+        f'It has: {", ".join(project.spec.dimensions)}'
+    ]
 
 
 def _solving(project: Project) -> tuple[Model, dict[str, pl.Schema], list[str]]:
@@ -90,12 +92,11 @@ def _solved(archive: Path) -> tuple[Model, dict[str, pl.Schema], list[str]]:
 
 def _measured(model: Model) -> set[str]:
     """What ``units`` can name: the dimensions, and the entries as a tile's ``show`` names them."""
-    spec, sliced = model.spec, source.sliced(model.sweep)
+    spec = model.spec
     named = [*spec.dimensions, *spec.parameters, *spec.variables, *spec.expressions]
     return {
         *named,
         *(f'{schema}.{name}' for schema in ('dual', 'terms') for name in spec.constraints),
-        *([sliced] if sliced else []),
     }
 
 

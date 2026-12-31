@@ -96,11 +96,11 @@ def read(project: Project, runs: Path) -> dict[str, Any]:
         for name, one in model.spec.program.dimensions.items()
         if not one.over and name != project.by
     }
-    sliced = [name for name in _sliced(cases) if name != project.by]
+    swept = _swept(cases)
     dimensions = [
-        *(_dimension(warehouse, name, 'number', 'what the sweep solves one after the other', swept=True) for name in sliced),
-        *(_dimension(warehouse, name, KINDS.get(one.dtype, 'text'), one.description or '') for name, one in declared.items() if name not in sliced),
-    ]  # fmt: skip
+        _dimension(warehouse, name, KINDS.get(one.dtype, 'text'), one.description or '', swept=name in swept)
+        for name, one in declared.items()
+    ]
     counted = {dim: by for one in reversed(natures) for dim, by in one.counted.items()}
     aliases = {name: dim for one in natures for name, dim in one.aliases.items()}
     placed = places.files(project)
@@ -159,9 +159,10 @@ def models(project: Project, runs: Path) -> dict[str, Model]:
     return found
 
 
-def _sliced(cases: Mapping[str, Model]) -> list[str]:
-    """What the sweeps cut the sources of the *cases* by, each once."""
-    return list(dict.fromkeys(filter(None, (source.sliced(model.sweep) for model in cases.values()))))
+def _swept(cases: Mapping[str, Model]) -> list[str]:
+    """The dimensions that the sweeps of the *cases* solve label by label, each once."""
+    sweeps = [model.sweep for model in cases.values() if model.sweep]
+    return list(dict.fromkeys(sweep['dim'] for sweep in sweeps if sweep['each'] == 'label'))
 
 
 def _warehouse(project: Project, runs: Path) -> Warehouse | None:
@@ -177,8 +178,8 @@ def _told(project: Project, warehouse: Warehouse | None, entry: Entry, cases: Ma
     entry.only = [] if len(entry.only) == len(cases) else entry.only
     entry.whole = by in model.spec.dimensions and by not in entry.dims and not entry.table.startswith('source.')
     stored = _stored(warehouse, entry.table) if warehouse else []
-    swept = [dim for dim in _sliced(cases) if dim in stored and dim not in entry.dims]
-    entry.dims = [dim for dim in [*swept, *entry.dims] if dim != by]
+    swept = [dim for dim in _swept(cases) if dim in {*stored, *entry.dims}]
+    entry.dims = [dim for dim in dict.fromkeys([*swept, *entry.dims]) if dim != by]
     schema, _, text = entry.table.partition('.')
     one = maths.written(model.written, text) if schema == maths.MATHS else nature.written(model.written)
     usual = {dim: one.usual(entry.table, dim, nature.handed(model.sweep)) for dim in entry.dims}
@@ -190,9 +191,7 @@ def _told(project: Project, warehouse: Warehouse | None, entry: Entry, cases: Ma
 KINDS = {'int': 'number', 'float': 'number', 'datetime': 'time'}
 
 
-def _dimension(
-    warehouse: Warehouse | None, name: str, kind: str, description: str, swept: bool = False
-) -> dict[str, Any]:
+def _dimension(warehouse: Warehouse | None, name: str, kind: str, description: str, swept: bool) -> dict[str, Any]:
     labels = _labels(warehouse, name) if warehouse else []
     if any(isinstance(label, str) for label in labels):
         kind = 'text'

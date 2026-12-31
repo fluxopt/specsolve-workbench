@@ -462,9 +462,8 @@ class _Entry:
         dims, held, by = self.warehouse.dims(case, table), [self.by], sql.name(self.by)
         grid = f'(select {sql.quoted(case)} as {by})'
         for dim in dims:
-            own = [] if dim in self.slices else self.warehouse.dims(case, f'source.{dim}')
-            on = [one for one in held if one in (self.by, *own)]
-            of = 'records' if dim in self.slices else sql.table(f'source.{dim}')
+            on = [one for one in held if one in (self.by, *self.warehouse.dims(case, f'source.{dim}'))]
+            of = sql.table(f'source.{dim}')
             grid += (
                 f' join (select distinct {_list([*on, dim])} from {of} where {by} = {sql.quoted(case)}) '
                 f'using ({_list(on)})'
@@ -516,13 +515,7 @@ class _Entry:
         """Whether a mean is one of fewer than all, or a curve is shorter, because an entry has no row somewhere."""
         dims = [one for one in columns if one not in (self.by, *self.parts)]
         stepped = any(self.how.get(dim) == 'sum' for dim in self.tile.every)
-        sliced = any(
-            {*self.warehouse.dims(case, f'source.{dim}')} & {*self.slices}
-            for case in self.cases
-            for dim in dims
-            if dim not in self.slices and dim != terms.TERM
-        )
-        if stepped or sliced or not any(self.table in one.sparse for one in self.natures):
+        if stepped or not any(self.table in one.sparse for one in self.natures):
             return []
         whole = sum(self._rows_at_most(case, one, dims) for case, one in zip(self.cases, self.natures, strict=True))
         found = self.warehouse.query(f'select count(*) as n from ({text})', seconds=SECONDS)['n'][0]

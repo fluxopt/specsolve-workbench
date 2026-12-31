@@ -19,25 +19,32 @@ def amiss(spec: Spec, over: Mapping[str, Any] | None) -> list[str]:
     """Every reason why a solve of *spec* cannot go along the axis *over*."""
     if over is None:
         return []
-    dim, declared, found = over['dim'], over['dim'] in spec.dimensions, []
-    if over['each'] == 'label' and declared:
+    dim, each, found = over['dim'], over['each'], []
+    if dim not in named(spec):
+        return [
+            f"solve.yaml: over: the model declares no dimension '{dim}' to go along. It has: {', '.join(named(spec))}"
+        ]
+    ahead, is_ordered = spec.program.separability[dim].ahead, spec.program.dimensions[dim].ordered
+    unordered = 'spec.yaml does not declare it ordered' if each == 'window' and not is_ordered else None
+    if why := unordered or tied(spec, dim):
+        found.append(f"each: {each} cannot cut '{dim}': {why}")
+    elif each == 'label' and ahead:
         found.append(
-            f"each: label goes along a dimension that the model does not declare, and it declares '{dim}'. "
-            f"'workbench solve --each {dim}' solves the labels of one that it does"
+            f"each: label cannot solve each '{dim}' on its own, as the model reads {ahead} ahead along it. "
+            f'Write each: window, horizon: 1, lookahead: {ahead}'
         )
-    if over['each'] == 'window':
-        if not declared:
-            found.append(f"each: window goes along a dimension that the model declares, and it declares no '{dim}'")
-        elif why := tied(spec, dim):
-            found.append(f"each: window cannot cut '{dim}': {why}")
-        elif over['lookahead'] < (ahead := spec.program.separability[dim].ahead):
-            found.append(f"lookahead: the model reads {ahead} ahead along '{dim}', so it is {ahead} or more")
+    elif each == 'window' and over['lookahead'] < ahead:
+        found.append(f"lookahead: the model reads {ahead} ahead along '{dim}', so it is {ahead} or more")
+    if over.get('carry') and not is_ordered:
+        found.append(
+            f"carry: one solve hands on to the next along an order, and spec.yaml does not declare '{dim}' ordered"
+        )
     for parameter, variable in over.get('carry', {}).items():
         if parameter not in spec.parameters:
             found.append(f"carry: the model declares no parameter '{parameter}'")
         elif variable not in spec.variables:
             found.append(f"carry: the model declares no variable '{variable}'")
-        elif variable not in carries(spec, dim).get(parameter, []):
+        elif is_ordered and variable not in carries(spec, dim).get(parameter, []):
             of, to = spec.program.variables[variable].dims, spec.program.parameters[parameter].dims
             found.append(
                 f"carry: '{variable}' is over [{', '.join(of)}] and '{parameter}' over [{', '.join(to)}]. They have "
@@ -46,14 +53,17 @@ def amiss(spec: Spec, over: Mapping[str, Any] | None) -> list[str]:
     return [f'solve.yaml: over: {one}' for one in found]
 
 
+def named(spec: Spec) -> list[str]:
+    """The dimensions with labels of their own, which are those that a solve can be of a part of, or go along."""
+    return [name for name, one in spec.dimensions.items() if not one.alias and not one.over]
+
+
 def tied(spec: Spec, dim: str) -> str | None:
-    """Why *dim* cannot be solved window by window, or ``None`` where it can.
+    """Why no solve can be of a few labels of *dim* and leave the others to the next, or ``None`` where one can.
 
     A reach that the data decides is left to specsolve, which reads it from
     the sources once it solves.
     """
-    if not spec.program.dimensions[dim].ordered:
-        return 'spec.yaml does not declare it ordered'
     verdict = spec.program.separability[dim]
     across = [f'{label} {why}' for label, why in verdict.coupled.items()]
     across += [f'{one.label} reads along it through {one.name}' for one in verdict.undecided if one.kind != 'offset']
@@ -73,7 +83,13 @@ def apart(spec: Spec, dim: str) -> bool:
 
 
 def carries(spec: Spec, dim: str) -> dict[str, list[str]]:
-    """The variables that each parameter can be taken from in the solve before, along *dim*: those with its dimensions, and maybe *dim* too."""
+    """The variables that each parameter can be taken from in the solve before, along *dim*: those with its dimensions, and *dim* too or not.
+
+    Without an order of *dim*, no solve is before another, so there are none.
+    A parameter over *dim* has rows of its own in every solve.
+    """
+    if not spec.program.dimensions[dim].ordered:
+        return {}
     variables = {name: {*one.dims} - {dim} for name, one in spec.program.variables.items()}
     found = {
         name: [variable for variable, dims in variables.items() if dims == {*one.dims}]
@@ -90,35 +106,29 @@ def choices(project: Project) -> list[dict[str, Any]]:
 
     Returns:
         A row per dimension, but for one without an order that has more than
-        ``FEW`` labels: ``name``; ``labels``, in order; ``declared``, whether
-        the model does, or only its data; ``ordered``; ``apart``, as
-        :func:`apart`; ``few``, whether a person can choose each of its labels;
-        ``tied``, why it cannot be solved window by window; ``ahead``, how
-        many labels a window has to look ahead at least; and ``carries``, as
-        :func:`carries`.
+        ``FEW`` labels: ``name``; ``labels``, in order; ``ordered``;
+        ``apart``, as :func:`apart`; ``few``, whether a person can choose each
+        of its labels; ``tied``, why it cannot be solved window by window;
+        ``ahead``, how many labels a window has to look ahead at least; and
+        ``carries``, as :func:`carries`.
 
     Raises:
         ProjectError: As :func:`workbench.runs.ask`.
     """
     spec, tables, over = project.spec, runs.sources_of(project), project.solving.over
     written = yaml.safe_load((project.root / 'spec.yaml').read_text()).get('dimensions') or {}
-    declared = [name for name, one in spec.dimensions.items() if not one.alias and not one.over]
-    named = sorted(declared, key=[*written, *declared].index)
-    along = [over['dim']] if over and over['dim'] not in named else []
     found = []
-    for dim in [*named, *along]:
-        labels, is_own = source.order(spec, tables, dim) or [], dim in spec.dimensions
-        ordered = is_own and spec.program.dimensions[dim].ordered
+    for dim in sorted(named(spec), key=[*written, *named(spec)].index):
+        labels, ordered = source.order(spec, tables, dim) or [], spec.program.dimensions[dim].ordered
         if (over and dim == over['dim']) or (len(labels) > 1 and (ordered or len(labels) <= FEW)):
             found.append({
                 'name': dim,
                 'labels': labels,
-                'declared': is_own,
                 'ordered': ordered,
-                'apart': is_own and apart(spec, dim),
+                'apart': apart(spec, dim),
                 'few': len(labels) <= FEW,
-                'tied': tied(spec, dim) if is_own else None,
-                'ahead': spec.program.separability[dim].ahead if is_own else 0,
+                'tied': tied(spec, dim),
+                'ahead': spec.program.separability[dim].ahead,
                 'carries': carries(spec, dim),
             })  # fmt: skip
-    return sorted(found, key=lambda one: (not one['apart'], one['declared'] and not one['ordered']))
+    return sorted(found, key=lambda one: (not one['apart'], not one['ordered']))

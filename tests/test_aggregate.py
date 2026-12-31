@@ -680,7 +680,8 @@ def test_a_length_that_some_label_has_none_of_is_a_problem_and_no_wrong_number(d
 def test_a_weight_that_differs_between_years_counts_in_its_own(pathway, tmp_path):
     """A total over the days first knows no year any more, and an expression has each year's days in it already."""
     weight = 'select year, day, days + if(year = 2045, 1, 0) as value from raw.typical_day, (select distinct year from raw.build_cost)'
-    project = pathway({'sources/weight.sql': weight})
+    spec = (PATHWAY / 'spec.yaml').read_text().replace('weight: {dims: [day]', 'weight: {dims: [year, day]')
+    project = pathway({'sources/weight.sql': weight, 'spec.yaml': spec})
     runs = tmp_path / 'runs'
     found, _ = solve(project, only('base'), runs=runs)
     p, over = {'show': 'weight * p', 'mark': 'bar', 'at': {'scenario': 'base'}}, {'hour': 'sum', 'generator': 'sum'}

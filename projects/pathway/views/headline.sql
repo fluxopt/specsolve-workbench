@@ -2,8 +2,8 @@
 with
 standing as (
   select scenario, sum(capex.value) as cost
-  from capex join records using (scenario)
-  where capex.year <= records.year
+  from capex join source.year as later using (scenario)
+  where capex.year <= later.year
   group by scenario
 ),
 running as (select scenario, sum(value) as cost from opex group by scenario)

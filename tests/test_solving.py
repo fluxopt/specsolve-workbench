@@ -8,6 +8,7 @@ from conftest import DISPATCH, added
 from workbench import Project, ProjectError, runs, solve, source
 from workbench.check import check
 from workbench.solving import choices
+from workbench.warehouse import Warehouse
 
 #: What each unit makes in an hour is no more than the ramp above what it made in the hour before, and so the last hour is handed on.
 RAMP = added("""
@@ -38,13 +39,54 @@ def test_a_dimension_is_solved_in_windows_where_nothing_ties_it_together(dispatc
     assert "constraint 'balance' sums over time" in chosen(dispatch(tied), 'time')['tied']
 
 
-def test_a_window_looks_as_far_ahead_as_the_model_does(dispatch):
+@pytest.mark.parametrize(
+    ('over', 'why'),
+    [
+        pytest.param('{each: window, dim: time, horizon: 1, lookahead: 0}', "lookahead: the model reads 1 ahead along 'time', so it is 1 or more", id='a window'),
+        pytest.param('{each: label, dim: time}', "each: label cannot solve each 'time' on its own, as the model reads 1 ahead along it. Write each: window, horizon: 1, lookahead: 1", id='a label'),
+    ],
+)  # fmt: skip
+def test_a_solve_looks_as_far_ahead_as_the_model_does(dispatch, over: str, why: str):
     rows = added('constraints: {next: {dims: [scenario, time, unit], expression: "p <= shift(p, along=time, offset=-1) + 9"}}')  # fmt: skip
-    project = dispatch(rows | {'solve.yaml': 'over: {each: window, dim: time, horizon: 1, lookahead: 0}'})
+    project = dispatch(rows | {'solve.yaml': f'over: {over}'})
     assert chosen(project, 'time')['ahead'] == 1
+    assert check(project, project.root / 'runs') == [f'solve.yaml: over: {why}']
+
+
+def test_an_alias_has_no_labels_of_its_own_to_go_along(dispatch):
+    project = dispatch(added('dimensions: {twin: {alias: unit}}') | {'solve.yaml': 'over: {each: label, dim: twin}'})
     assert check(project, project.root / 'runs') == [
-        "solve.yaml: over: lookahead: the model reads 1 ahead along 'time', so it is 1 or more"
+        "solve.yaml: over: the model declares no dimension 'twin' to go along. It has: scenario, site, time, unit"
     ]
+
+
+def test_a_label_without_a_solution_leaves_the_others_solved(dispatch, tmp_path: Path):
+    """In one solve of all scenarios, the impossible one left none of them with an answer."""
+    project = dispatch({'solve.yaml': 'over: {each: label, dim: scenario}'})
+    assert check(project, tmp_path / 'runs') == []
+    run, _ = solve(project, runs=tmp_path / 'runs')
+    assert run.conflict.startswith('scenario impossible:'), 'and says which one, and what excludes what in it'
+    found = {
+        name: (one.status, one.answered, one.run.run) for name, one in runs.cases(project, tmp_path / 'runs').items()
+    }
+    assert found == {
+        'base': ('optimal', True, run.run),
+        'impossible': ('infeasible', False, run.run),
+        'peak': ('optimal', True, run.run),
+    }, 'three cases of one archive'
+
+
+def test_years_that_are_planned_together_cost_no_more_than_one_after_another(pathway, tmp_path: Path):
+    """A plant is paid for in each year that it stands. Paid for once, it was built early, and the plan cost more."""
+    costs = []
+    for name, files in {'after': {}, 'together': {'solve.yaml': None}}.items():
+        project = pathway(files)
+        assert check(project, tmp_path / name) == [], 'each view reads the answer of either'
+        solve(project, runs=tmp_path / name)
+        costs.append(dict(Warehouse(project, tmp_path / name).query('select scenario, cost from headline').iter_rows()))
+    after, together = costs
+    assert len(after) == 5
+    assert all(together[one] < after[one] for one in after), 'each scenario gains by the look ahead'
 
 
 def test_what_a_window_carries_has_the_dimensions_of_the_parameter(dispatch, tmp_path: Path):
@@ -86,7 +128,7 @@ def test_those_that_stand_apart_come_first_and_then_those_with_an_order():
     assert found == {
         'pathway': [('scenario', True), ('year', False), ('day', False), ('hour', False), ('generator', False)],
         'regions': [('scenario', True), ('bus', True), ('snapshot', False), ('tech', False)],
-    }, 'no line joins two buses, the year is what a solve goes along, and the rest is as the spec has it'
+    }, 'no line joins two buses, the years have an order, and the rest is as the spec has it'
 
 
 #: Three days with a time every eight hours.

@@ -271,15 +271,13 @@ def ask(project: Project, select: Select | None = None) -> Question:
 
 
 def checked(project: Project, select: Select) -> dict[str, list[str]]:
-    """*select* as `ask` has it, once every label is one that there is. No other table is made for that where the model declares each dimension.
+    """*select* as `ask` has it, once every label is one that there is. No other table is made for that.
 
     Raises:
         ProjectError: A dimension or a label that there is none of.
     """
-    spec = project.spec
-    declared = select.keys() <= spec.dimensions.keys()
-    sources = source.Sources(project).resolve([*select]) if declared else sources_of(project)
-    source.cut(spec, sources, select)
+    sources = source.Sources(project).resolve([*select])
+    source.cut(project.spec, sources, select)
     return _in_order(project, sources, select)
 
 
@@ -334,9 +332,7 @@ def compared(project: Project) -> list[str] | None:
 
     def work() -> list[str] | None:
         try:
-            declared = dim in project.spec.dimensions
-            tables = source.Sources(project).resolve([dim]) if declared else {}
-            return source.order(project.spec, tables or sources_of(project), dim)
+            return source.order(project.spec, source.Sources(project).resolve([dim]), dim)
         except ProjectError:
             return None
 
@@ -410,9 +406,9 @@ def _labelled(archive: Path, dim: str, _: int) -> list[str] | None:
     spec = Model.of(archive).spec
     if dim not in spec.dimensions:
         return None
-    own = archive / 'sources' / f'{spec.dimensions[dim].alias or dim}.parquet'
-    files = [own] if own.is_file() else sorted((archive / 'sources').glob('*.parquet'))
-    return source.order(spec, {file.stem: pl.read_parquet(file).unnest(cs.struct()) for file in files}, dim)
+    own = spec.dimensions[dim].alias or dim
+    table = pl.read_parquet(archive / 'sources' / f'{own}.parquet').unnest(cs.struct())
+    return source.order(spec, {own: table}, dim)
 
 
 def _case(archive: Path, one: Run, dim: str, label: str | None, asked: Asked) -> Case:

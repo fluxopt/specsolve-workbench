@@ -704,8 +704,8 @@ wheels = [
 
 [[package]]
 name = "specsolve"
-version = "0.13.1.dev145+ga40277d58"
-source = { git = "https://github.com/fluxopt/specsolve?rev=a40277d58736a23204d898bdffe2dc2a242393da#a40277d58736a23204d898bdffe2dc2a242393da" }
+version = "0.13.1.dev146+g4145117d4"
+source = { git = "https://github.com/fluxopt/specsolve?rev=4145117d4377632505800c767a8c399c98056514#4145117d4377632505800c767a8c399c98056514" }
 dependencies = [
     { name = "highspy" },
     { name = "mathspec" },
@@ -748,7 +748,7 @@ requires-dist = [
     { name = "pydantic", specifier = ">=2.1" },
     { name = "pyyaml", specifier = ">=6.0" },
     { name = "ruamel-yaml", specifier = ">=0.18" },
-    { name = "specsolve", git = "https://github.com/fluxopt/specsolve?rev=a40277d58736a23204d898bdffe2dc2a242393da" },
+    { name = "specsolve", git = "https://github.com/fluxopt/specsolve?rev=4145117d4377632505800c767a8c399c98056514" },
     { name = "uvicorn", specifier = ">=0.30" },
 ]
 

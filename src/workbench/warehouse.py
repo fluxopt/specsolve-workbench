@@ -240,14 +240,10 @@ class Warehouse:
         return next((one for one in found if one), None)
 
     def dims(self, case: str, table: str) -> list[str]:
-        """The dimensions of a parameter, or the columns of the labels of a dimension, in *case*, a sweep's own first where the data has it."""
+        """The dimensions of a parameter, or the columns of the labels of a dimension, in *case*."""
         name, spec = table.partition('.')[2], self.model(case).spec
         dims = spec.parameters[name].dims if name in spec.parameters else {name} & spec.dimensions.keys()
-        of = spec.dimensions[name].alias if name in spec.dimensions else None
-        file = self.runs / self.cases[case].run.run / SCHEMAS['source'] / f'{of or name}.parquet'
-        swept = self.slices.get(case)
-        there = file.is_file() and swept in pl.read_parquet_schema(file)
-        return [*([swept] if there else []), *(one for one in source.labels(spec, dims) if one != self.by)]
+        return [one for one in source.labels(spec, dims) if one != self.by]
 
     def alike(self, table: str, some: Iterable[str]) -> str | None:
         """What to say of *table* where it is an answer that does not tell the labels apart that were solved as one, in any of the cases *some*."""
@@ -268,13 +264,11 @@ class Warehouse:
         return there[name].dims if name in there else [self.by]
 
     def labels(self, dim: str) -> str:
-        """Where every label of *dim* is with its case, as SQL: with the dimension, with the solves of a sweep, or with both."""
-        named = f'{sql.name(self.by)}, {sql.name(dim)}'
-        found = [f'select {named} from records'] if dim in self.slices.values() else []
+        """Where every label of *dim* is with its case, as SQL: with the dimension, or with the solves where it is what names a window."""
         with suppress(ProjectError):
             self.columns(f'source.{dim}')
-            found.append(f'select {named} from source.{sql.name(dim)}')
-        return f'from ({" union all ".join(found)})'
+            return f'from source.{sql.name(dim)}'
+        return 'from records'
 
     def parts(self, name: str) -> list[terms.Part]:
         """The terms of the constraint *name* in every case, each once, in the order a chart has them.

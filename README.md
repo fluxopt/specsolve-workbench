@@ -270,8 +270,7 @@ join raw.scenario on demand_outlook = outlook
 ```
 
 - `raw.<table>` is a file under `data/`.
-- A parameter's source has the dimensions the spec declares and `value`. In a
-  sweep by label it may also have the sweep's column, here `year`.
+- A parameter's source has the dimensions the spec declares and `value`, and no other column.
 - A dimension's source has its labels, and a query of them needs an `order by`: the order of
   the rows is the order of the labels.
 - A mapping has a source by its subject and its own name: `sources/unit.site.sql`
@@ -338,10 +337,10 @@ dimension has these ways to be solved, and the page offers only those that the m
 
 | In the page | Is | For |
 |---|---|---|
-| *Together* | one solve | any dimension that the model declares |
-| *Each on its own* | `--each`, a call and an archive per label | the same, if its labels need nothing of each other |
-| *In windows* | `over: {each: window, dim: …, horizon: 168, lookahead: 24}`, an `EachWindow` | one that the model declares as `ordered`, and does not tie together from end to end |
-| one label after another | `over: {each: label, dim: …}`, an `EachLabel` | one that the sources have and the model does not declare, here `year` |
+| *Together* | one solve | any dimension |
+| *Each on its own* | `--each`, a call and an archive per label | any, if its labels need nothing of each other |
+| *One after another* | `over: {each: label, dim: …}`, an `EachLabel`, with one archive of them all | one that is `ordered` and that the model does not tie together from end to end, here `year` |
+| *In windows* | `over: {each: window, dim: …, horizon: 168, lookahead: 24}`, an `EachWindow` | the same, with several labels to a solve |
 
 - **Together** takes one start and one place on disk. If one label has no solution, then none has.
 - **Each on its own** gives the same answer where the labels share no variable and no limit, and
@@ -350,7 +349,10 @@ dimension has these ways to be solved, and the page offers only those that the m
   as they are.
 - **`carry`** hands a variable of one solve to a parameter of the next. Here each year starts with
   the plants that the one before it left standing. Both have the same dimensions, but for the one
-  that is cut, which only the variable may have. The page lists the pairs that fit.
+  that is cut, which only the variable may have. The page lists the pairs that fit. Without an
+  order there is no solve before, so a dimension like `scenario` has nothing to carry.
+- **Together or one after another** is a choice for the years of `pathway`. Together, each year is
+  planned with the later ones in view. One after another, it has only what came before.
 - **`start`** is where the solver begins each solve after the first: at the answer before it, or
   with `null` anew.
 

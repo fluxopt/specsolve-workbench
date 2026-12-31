@@ -21,7 +21,6 @@ import runpy
 from collections.abc import Collection, Iterable, Mapping, Sequence
 from itertools import groupby
 from pathlib import Path
-from typing import Any
 
 import duckdb
 import polars as pl
@@ -71,11 +70,6 @@ def columns(spec: Spec) -> dict[str, dict[str, str]]:
     }
 
 
-def sliced(sweep: Mapping[str, Any] | None) -> str | None:
-    """The dimension that *sweep* cuts the sources by and the spec does not declare, such as the year."""
-    return sweep['dim'] if sweep and sweep.get('each') == 'label' else None
-
-
 class Sources:
     """The sources of a project, over the raw tables.
 
@@ -85,7 +79,7 @@ class Sources:
 
     def __init__(self, project: Project) -> None:
         self.project, self.spec = project, project.spec
-        self.files, self.slices = files(project), sliced(project.solving.over)
+        self.files = files(project)
         self.schemas: dict[str, pl.Schema] = {}
         self._con = raw(project)
 
@@ -102,7 +96,7 @@ class Sources:
             except Exception as error:  # a source is the user's code, and may raise anything
                 problems.append(f'{where}: {str(error).splitlines()[0]}')
                 continue
-            if mismatch := _mismatch(found, needed, self.slices):
+            if mismatch := _mismatch(found, needed):
                 problems.append(f'{where}: {mismatch}')
             else:
                 self.schemas[name] = found
@@ -126,11 +120,12 @@ class Sources:
             raise ProjectError(*problems)
         sources = {}
         for name, needed in self._needed(some).items():
-            kept = [self.slices] * (self.slices in self.schemas[name]) + list(needed)
-            labels = [column for column in kept if column != 'value']
+            labels = [column for column in needed if column != 'value']
             ordered = name in self.spec.dimensions or not labels
             try:
-                table = self._frame(name).select(kept).with_columns(pl.col(c).cast(TYPES[t]) for c, t in needed.items())
+                table = (
+                    self._frame(name).select(*needed).with_columns(pl.col(c).cast(TYPES[t]) for c, t in needed.items())
+                )
                 sources[name] = (table if ordered else table.sort(labels)).collect()
             except Exception as error:  # a source is the user's code, and may raise anything
                 raise ProjectError(f'sources/{self.files[name].name}: {str(error).splitlines()[0]}') from error
@@ -169,17 +164,10 @@ class Sources:
 
 
 def order(spec: Spec, sources: Mapping[str, pl.DataFrame], dim: str) -> list[str] | None:
-    """The labels of *dim* in *sources*, in order and as text, or ``None`` where nothing has such a column.
-
-    A dimension that the spec does not declare, such as the one a sweep goes
-    along, has no table of its own, so its labels are those that any has.
-    """
+    """The labels of *dim* in *sources*, in order and as text, or ``None`` where it has none of its own."""
     if (one := spec.dimensions.get(dim)) and one.alias:
         dim = one.alias
-    if dim in sources and dim in sources[dim].columns:
-        return told(sources[dim][dim]).to_list()
-    found = [table[dim].unique() for table in sources.values() if dim in table.columns]
-    return told(pl.concat(found).unique().sort()).to_list() if found else None
+    return told(sources[dim][dim]).to_list() if dim in sources and dim in sources[dim].columns else None
 
 
 def told(labels: pl.Series) -> pl.Series:
@@ -302,16 +290,10 @@ def by_name(folder: Path, suffixes: Iterable[str]) -> dict[str, Path]:
     return found
 
 
-def _mismatch(found: pl.Schema, needed: dict[str, str], slices: str | None) -> str | None:
-    """How *found* differs from the columns the spec needs, a sweep's own column being allowed."""
-    if found.keys() - {slices} != needed.keys():
-        also = f", and may have '{slices}'" if slices else ''
-        extra = [*(found.keys() - needed.keys())]
-        if slices is None and len(extra) == 1 and 'value' in needed and needed.keys() < found.keys():
-            also = (
-                f". To solve each '{extra[0]}' on its own, write over: {{each: label, dim: {extra[0]}}} in solve.yaml"
-            )
-        return f'has the columns {", ".join(found)}. It has to have {", ".join(needed)}{also}'
+def _mismatch(found: pl.Schema, needed: dict[str, str]) -> str | None:
+    """How *found* differs from the columns the spec needs."""
+    if found.keys() != needed.keys():
+        return f'has the columns {", ".join(found)}. It has to have {", ".join(needed)}'
     wrong = [column for column, dtype in needed.items() if not _fits(found[column], dtype)]
     if wrong:
         return f"column '{wrong[0]}' is {found[wrong[0]]}, and spec.yaml declares it as {needed[wrong[0]]}"

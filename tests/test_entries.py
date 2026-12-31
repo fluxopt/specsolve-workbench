@@ -20,11 +20,12 @@ def test_an_entry_has_its_maths_and_what_it_is_made_from(solved):
     found, dims = tree(*solved)
     opex = found['expression.opex']
     assert opex.uses == ['source.weight', 'source.cost', 'primal.p'], 'in the order the maths names them'
-    assert opex.tex.startswith(r'\mathit{opex}_{g,s} = ')
-    assert opex.dims == ['year', 'generator'], 'the sweep cuts it by year, which the spec does not declare'
+    assert opex.tex.startswith(r'\mathit{opex}_{g,s,y} = ')
+    assert opex.dims == ['year', 'generator'], 'what the sweep goes along is first'
     assert found['source.weight'].dims == ['day'], 'and an input that every year shares has none'
     assert (found['source.load'].file, 'raw.load_shape' in found['source.load'].text) == ('sources/load.sql', True)
     assert dims['year']['labels'] == [2030, 2035, 2040, 2045]
+    assert [name for name, one in dims.items() if one['swept']] == ['year'], 'the sweep goes along that one alone'
     assert dims['day']['labels'] == ['winter', 'shoulder', 'summer'], 'labels come in the order of their source'
     assert (dims['hour']['kind'], dims['day']['kind']) == ('number', 'text')
 

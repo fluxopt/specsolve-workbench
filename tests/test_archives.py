@@ -27,6 +27,13 @@ SACK: dict[str, Any] = {
     'constraints': {'fit': {'dims': [], 'expression': 'sum(size * take) <= room'}},
     'objective': {'sense': 'maximize', 'expression': 'sum(worth * take)'},
 }
+#: The same for a sack at each draw of its room.
+DRAWN: dict[str, Any] = SACK | {
+    'dimensions': {'item': {'dtype': 'str'}, 'draw': {'dtype': 'int'}},
+    'parameters': SACK['parameters'] | {'room': {'dims': ['draw']}},
+    'variables': {'take': {'dims': ['draw', 'item'], 'domain': 'binary'}},
+    'constraints': {'fit': {'dims': ['draw'], 'expression': 'sum(size * take, over=item) <= room'}},
+}
 ITEMS = ['book', 'lamp', 'rope', 'tent']
 #: What to make in which week, from a stock that a rolling horizon hands on.
 LOTS: dict[str, Any] = {
@@ -52,16 +59,24 @@ def over(dim: str, labels: list[Any], values: list[float]) -> pl.DataFrame:
     return pl.DataFrame({dim: labels, 'value': values})
 
 
-def packed(archive: Path, room: float = 5.0, spec: dict[str, Any] = SACK, sweep: dict[str, Any] | None = None) -> Path:
-    """The sack with *room*, solved into *archive*, by *sweep* where the room is a table over what that goes along."""
-    worth, size = over('item', ITEMS, [3.0, 4.0, 2.0, 9.0]), over('item', ITEMS, [1.0, 2.0, 1.0, 4.0])
-    sources = {'item': pl.DataFrame({'item': ITEMS}), 'worth': worth, 'size': size, 'room': room}
-    if sweep:
-        rooms = over(sweep['dim'], [1, 2], [room, room + 3])
-        sps.solve_over(spec, sources | {'room': rooms}, sweep, archive=archive)
-    else:
-        sps.solve(spec, sources, archive=archive)
+def packed(archive: Path, room: float = 5.0, spec: dict[str, Any] = SACK) -> Path:
+    """The sack with *room*, solved into *archive*."""
+    sps.solve(spec, sack(room), archive=archive)
     return archive
+
+
+def sack(room: Any) -> dict[str, Any]:
+    worth, size = over('item', ITEMS, [3.0, 4.0, 2.0, 9.0]), over('item', ITEMS, [1.0, 2.0, 1.0, 4.0])
+    return {'item': pl.DataFrame({'item': ITEMS}), 'worth': worth, 'size': size, 'room': room}
+
+
+def drawn(archive: Path, *, together: bool) -> None:
+    """The sack at two draws of its room, solved into *archive* as one, or each on its own."""
+    sources = sack(over('draw', [1, 2], [5.0, 8.0])) | {'draw': pl.DataFrame({'draw': [1, 2]})}
+    if together:
+        sps.solve(DRAWN, sources, archive=archive)
+    else:
+        sps.solve_over(DRAWN, sources, {'each': 'label', 'dim': 'draw'}, archive=archive)
 
 
 def rolled(archive: Path) -> Path:
@@ -225,17 +240,17 @@ def test_what_the_spec_has_whole_is_whole(bags):
 
 
 def test_solves_that_are_cut_in_other_ways_are_drawn_together(bags):
-    packed(bags / 'runs' / 'draws', sweep={'each': 'label', 'dim': 'draw'})
+    drawn(bags / 'runs' / 'draws', together=False)
     project, folder = Project(bags), bags / 'runs'
     warehouse = Warehouse(project, folder)
     tile = Tile(title='t', show='worth * take', mark='bar', x='run', over={'draw': 'mean', 'item': 'sum'})
-    drawn = aggregate.draw(warehouse, tile, {}, None).rows
-    assert dict(drawn.select('run', 'value').iter_rows()) == {'draws': 15.0, 'large': 16.0, 'small': 12.0}
+    rows = aggregate.draw(warehouse, tile, {}, None).rows
+    assert dict(rows.select('run', 'value').iter_rows()) == {'draws': 15.0, 'large': 16.0, 'small': 12.0}
     found = entries.read(project, folder)
     assert next(one for one in found['entries'] if one.table == 'primal.take').dims == ['draw', 'item']
     assert [(one['name'], one['swept'], one['labels']) for one in found['dimensions']] == [
-        ('draw', True, [1, 2]),
         ('item', False, ITEMS),
+        ('draw', True, [1, 2]),
     ]
     apart = runs.compare(project, folder, 'small', 'draws')
     assert apart['records'].height == 3, 'one solve and two, none of which is another'
@@ -291,20 +306,8 @@ def test_an_archive_beside_the_scenarios_is_more_cases(dispatch, tmp_path: Path)
 def draws(tmp_path_factory: pytest.TempPathFactory) -> Path:
     """The sack for two rooms, by a sweep in one archive, and with the room among the labels of its model in another."""
     folder = tmp_path_factory.mktemp('draws')
-    packed(folder / 'runs' / 'swept', sweep={'each': 'label', 'dim': 'draw'})
-    spec = json.loads(json.dumps(SACK))
-    spec['dimensions']['draw'] = {'dtype': 'int'}
-    spec['parameters']['room']['dims'] = ['draw']
-    spec['variables']['take']['dims'] = ['draw', 'item']
-    spec['constraints']['fit'] = {'dims': ['draw'], 'expression': 'sum(size * take, over=item) <= room'}
-    worth, size = over('item', ITEMS, [3.0, 4.0, 2.0, 9.0]), over('item', ITEMS, [1.0, 2.0, 1.0, 4.0])
-    sources = {
-        'draw': pl.DataFrame({'draw': [1, 2]}),
-        'item': pl.DataFrame({'item': ITEMS}),
-        'worth': worth,
-        'size': size,
-    }
-    sps.solve(spec, sources | {'room': over('draw', [1, 2], [5.0, 8.0])}, archive=folder / 'runs' / 'whole')
+    drawn(folder / 'runs' / 'swept', together=False)
+    drawn(folder / 'runs' / 'whole', together=True)
     return folder
 
 

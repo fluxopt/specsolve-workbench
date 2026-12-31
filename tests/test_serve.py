@@ -160,7 +160,9 @@ def test_what_can_be_chosen_to_solve_is_every_dimension_with_labels_enough_to_re
         'hour': [str(hour) for hour in range(24)],
         'year': ['2030', '2035', '2040', '2045'],
     }
-    assert [one['name'] for one in found['dimensions'] if not one['declared']] == ['year'], 'only the sources have it'
+    assert {one['name']: one['carries'] for one in found['dimensions'] if one['carries']} == {
+        'year': {'existing': ['build', 'total']}
+    }, 'only what has an order hands on, and all that fits is offered'
 
 
 def test_how_the_model_is_solved_is_changed_and_saved(fresh):

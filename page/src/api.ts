@@ -73,8 +73,6 @@ export interface Choice {
   name: string
   /** Its labels, in order. */
   labels: string[]
-  /** Whether the model has it, or only its sources. */
-  declared: boolean
   ordered: boolean
   /** Whether no two of its labels are tied, so that some of them have the answers that they have among all. */
   apart: boolean
