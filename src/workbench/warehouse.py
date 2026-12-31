@@ -249,12 +249,15 @@ class Warehouse:
         there = file.is_file() and swept in pl.read_parquet_schema(file)
         return [*([swept] if there else []), *(one for one in source.labels(spec, dims) if one != self.by)]
 
-    def alike(self, table: str, some: Iterable[str]) -> bool:
-        """Whether *table* is an answer that does not tell the labels apart that were solved as one, in any of the cases *some*."""
-        together = [case for case in some if self.cases[case].together > 1]
-        if not together or table.startswith('source.'):
-            return False
-        return any(self.by not in source.labels(self.model(case).spec, self._over(case, table)) for case in together)
+    def alike(self, table: str, some: Iterable[str]) -> str | None:
+        """What to say of *table* where it is an answer that does not tell the labels apart that were solved as one, in any of the cases *some*."""
+        together = [case for case in some if self.cases[case].together > 1 and not table.startswith('source.')]
+        if all(self.by in source.labels(self.model(case).spec, self._over(case, table)) for case in together):
+            return None
+        return (
+            f'{table.partition(".")[2]} does not tell one {self.by} from another. '
+            f'Several were solved as one, so this is what it is for all of them together.'
+        )
 
     def _over(self, case: str, table: str) -> Iterable[str]:
         """The dimensions of an answer in *case*, and nothing to miss where that does not have it."""

@@ -83,7 +83,7 @@ def _parser() -> argparse.ArgumentParser:
     for added in (solve, sources):
         added.add_argument('select', nargs='*', metavar='dimension=label,…', help=text)
     evaluate = command('evaluate', _evaluate, 'print what an expression comes to at the solution of every case')
-    evaluate.add_argument('expression', help='any that the spec could have, such as "sum(p * cost, over=hour)"')
+    evaluate.add_argument('expression', help='any that the spec could have, such as "sum(p * cost, over=[day, hour])"')
     query = command('query', _query, 'select from the cases')
     query.add_argument('sql', help='one SELECT, or the name of a view under views/')
     compare = command('compare', _compare, 'print what two cases are given otherwise, and what comes of it')
@@ -232,7 +232,11 @@ def _sources(project: Project, _: Path, args: argparse.Namespace) -> pl.DataFram
 
 
 def _evaluate(project: Project, folder: Path, args: argparse.Namespace) -> pl.DataFrame:
-    return _shown(warehouse.query(project, f'from {maths.MATHS}.{sql.name(args.expression)}', runs=folder), args)
+    here, table = warehouse.Warehouse(project, folder), f'{maths.MATHS}.{args.expression}'
+    found = _shown(here.query(f'from {sql.table(table)}'), args)
+    if together := here.alike(table, here.cases):
+        print(together, file=sys.stderr)
+    return found
 
 
 def _query(project: Project, folder: Path, args: argparse.Namespace) -> pl.DataFrame:

@@ -129,6 +129,20 @@ def test_a_program_reads_every_command_as_json(dispatch, tmp_path: Path, capsys)
     assert 'p: 130 -> 182, added up' in capsys.readouterr().out, 'a person reads it on one line'
 
 
+def test_an_expression_that_adds_up_the_cases_says_so(dispatch, capsys):
+    """Each of them had the number of all, and nothing told it from one of its own."""
+    root = str(dispatch({'dashboards/overview.yaml': 'compare: scenario'}).root)
+    main(['solve', '--project', root, 'scenario=base,peak'])
+    capsys.readouterr()
+    main(['evaluate', '--project', root, '--json', 'sum(p, over=[time, unit])'])
+    apart = capsys.readouterr()
+    assert ([one['value'] for one in json.loads(apart.out)], apart.err) == ([130, pytest.approx(182)], '')
+    main(['evaluate', '--project', root, '--json', 'sum(p)'])
+    together = capsys.readouterr()
+    assert [one['value'] for one in json.loads(together.out)] == [pytest.approx(312)] * 2
+    assert together.err.startswith('sum(p) does not tell one scenario from another.')
+
+
 def test_each_label_of_several_dimensions_is_solved_with_each_of_the_others(dispatch, capsys):
     project = dispatch({})
     main(

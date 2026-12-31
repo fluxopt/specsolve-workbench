@@ -540,11 +540,8 @@ class _Entry:
         """What makes a sum less than it looks: a number that does not add up, a step cut short, a gap in the data."""
         sweep = next((one for case in self.cases if (one := self.warehouse.model(case).sweep)), None)
         handed, found = nature.handed(sweep), []
-        if self.warehouse.alike(self.table, self.cases):
-            found.append(
-                f'{self._name} does not tell one {self.by} from another. '
-                f'Several were solved as one, so this is what it is for all of them together.'
-            )
+        if together := self.warehouse.alike(self.table, self.cases):
+            found.append(together)
         if by := nature.started(sweep).get(self.table):
             found.append(f'This is what the first {sweep["dim"]} starts from. Each later one takes it from {by}.')
         if self.balance and {'max', 'min'} & set(self.how.values()):
