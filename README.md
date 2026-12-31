@@ -314,8 +314,6 @@ uv run workbench solve                                      # all of the sources
 uv run workbench solve year=2030,2035                       # two of the years
 uv run workbench solve scenario=base year=2030              # a part of two dimensions
 uv run workbench solve snapshot=2030-01-01..2030-01-07      # a week, by its first and its last day
-uv run workbench solve --each scenario                      # a call for each scenario
-uv run workbench solve --each scenario --each day year=2030 # and for each day of each of them
 ```
 
 These select from the sources, and every dimension is alike there. Two labels with `..` between
@@ -338,21 +336,22 @@ dimension has these ways to be solved, and the page offers only those that the m
 | In the page | Is | For |
 |---|---|---|
 | *Together* | one solve | any dimension |
-| *Each on its own* | `--each`, a call and an archive per label | any, if its labels need nothing of each other |
-| *One after another* | `over: {each: label, dim: …}`, an `EachLabel`, with one archive of them all | one that is `ordered` and that the model does not tie together from end to end, here `year` |
-| *In windows* | `over: {each: window, dim: …, horizon: 168, lookahead: 24}`, an `EachWindow` | the same, with several labels to a solve |
+| *One by one* | `over: {each: label, dim: …}`, an `EachLabel` | one that the model does not tie together, such as `scenario` or `year` |
+| *In windows* | `over: {each: window, dim: …, horizon: 168, lookahead: 24}`, an `EachWindow` | the same, if it is `ordered` |
 
 - **Together** takes one start and one place on disk. If one label has no solution, then none has.
-- **Each on its own** gives the same answer where the labels share no variable and no limit, and
-  another where they do: a battery carries energy from one hour to the next, for example. A large
-  model needs less memory so, and a change to the data of one label leaves the runs of the others
-  as they are.
+- **One by one** solves a smaller model for each label, all into one archive. A label without a
+  solution leaves the others solved, unless they take something over from it. A solve goes along
+  one dimension, so any other is solved together in each of them.
+- **A change to the data** asks for the whole solve again, however it is cut. To solve one label
+  alone, select it: `workbench solve scenario=base` has an archive of its own, which a change to
+  another scenario leaves as it is. The button at the top right solves the cases that have changed.
 - **`carry`** hands a variable of one solve to a parameter of the next. Here each year starts with
   the plants that the one before it left standing. Both have the same dimensions, but for the one
   that is cut, which only the variable may have. The page lists the pairs that fit. Without an
   order there is no solve before, so a dimension like `scenario` has nothing to carry.
-- **Together or one after another** is a choice for the years of `pathway`. Together, each year is
-  planned with the later ones in view. One after another, it has only what came before.
+- **Together or one by one** is a choice for the years of `pathway`. Together, each year is
+  planned with the later ones in view. One by one, it has only what came before.
 - **`start`** is where the solver begins each solve after the first: at the answer before it, or
   with `null` anew.
 

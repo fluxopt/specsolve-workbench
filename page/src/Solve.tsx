@@ -22,15 +22,13 @@ export function SolveDialog({ close }: { close: () => void }) {
   )
 }
 
-/** How the labels of a dimension are solved: in one model, each in a call of its own, or as the axis of every call, by label or by window. */
-type Way = 'together' | 'each' | Axis['each']
-const isAxis = (way: Way): way is Axis['each'] => way === 'label' || way === 'window'
+/** How the labels of a dimension are solved: in one model, or cut by an axis, label by label or in windows. */
+type Way = 'together' | Axis['each']
 
 function Asking({ dimensions, close, ...read }: Solving & { close: () => void }) {
   const { await: awaits } = useWorkspace()
   const [{ digest, arguments: before }, setBefore] = useState(read)
   const [select, setSelect] = useState<Select>({})
-  const [each, setEach] = useState<string[]>([])
   const [over, setOver] = useState(before.over)
   const [horizon, setHorizon] = useState([before.over?.horizon ?? []].flat().join(', '))
   const [name, setName] = useState(before.solver_name)
@@ -51,16 +49,14 @@ function Asking({ dimensions, close, ...read }: Solving & { close: () => void })
   }
   const changed = called(now) !== called(before)
   const some = ({ name: dim, labels }: Choice) => picked(labels, select[dim])
-  const asked = dimensions.filter((one) => each.includes(one.name)).reduce((found, one) => found.flatMap((rest) => some(one).map((label) => ({ ...rest, [one.name]: [label] }))), [select])
   const along = dimensions.find((one) => one.name === over?.dim)
   const steps = !along ? 1 : over!.each === 'label' ? some(along).length : windows(sizes, some(along).length)
 
-  const way = ({ name: dim }: Choice): Way => (over?.dim === dim ? over.each : each.includes(dim) ? 'each' : 'together')
-  const words = (dim: Choice) => ({ together: 'together', each: 'each on its own', label: 'one after another', window: steps ? `in ${quantity(steps)} windows` : 'in windows' })[way(dim)]
+  const way = ({ name: dim }: Choice): Way => (over?.dim === dim ? over.each : 'together')
+  const words = (dim: Choice) => ({ together: 'together', label: 'one by one', window: steps ? `in ${quantity(steps)} windows` : 'in windows' })[way(dim)]
   const go = ({ name: dim, ahead }: Choice, to: Way) => {
-    setEach([...each.filter((one) => one !== dim), ...(to === 'each' ? [dim] : [])])
     const own = over?.dim === dim ? over : null
-    if (!isAxis(to)) return own && setOver(null)
+    if (to === 'together') return own && setOver(null)
     const [was, carry] = [before.over, own?.carry && { carry: own.carry }]
     setOver(!own && was?.dim === dim && was.each === to ? was : { each: to, dim, ...(to === 'window' && { lookahead: ahead }), ...carry })
   }
@@ -68,7 +64,7 @@ function Asking({ dimensions, close, ...read }: Solving & { close: () => void })
   const submit = async () => {
     if (unsaid) return setOpen(unsaid)
     if (changed) setBefore({ ...(await save.mutateAsync({ digest, arguments: now })), arguments: now })
-    for (const job of await solve.mutateAsync(asked)) awaits(job)
+    for (const job of await solve.mutateAsync([select])) awaits(job)
     close()
   }
 
@@ -84,7 +80,7 @@ function Asking({ dimensions, close, ...read }: Solving & { close: () => void })
         open={isOpen} toggle={() => setOpen(isOpen ? within : how(dim.name))}
       >
         <Ways of={dim} on={on} go={(to) => go(dim, to)} many={some(dim).length} taken={over?.dim ?? null} />
-        {isAxis(on) && <Along of={dim} over={over!} set={setOver} horizon={horizon} setHorizon={setHorizon} start={start} setStart={setStart} />}
+        {on !== 'together' && <Along of={dim} over={over!} set={setOver} horizon={horizon} setHorizon={setHorizon} start={start} setStart={setStart} />}
       </Dimension>
     ) // prettier-ignore
   }
@@ -92,7 +88,6 @@ function Asking({ dimensions, close, ...read }: Solving & { close: () => void })
   const others = dimensions.filter((one) => !isFront(one))
   const isOther = others.some((one) => open === how(one.name))
   const said = others.filter((one) => select[one.name] || way(one) !== 'together').map((one) => [one.name, select[one.name] ? part(one, select[one.name]) : null, way(one) === 'together' ? null : words(one)].filter(Boolean).join(' '))
-  const total = steps && asked.length * steps
 
   return (
     <form className="solve" onSubmit={(event) => (event.preventDefault(), void submit().catch(() => undefined))}>
@@ -143,7 +138,7 @@ function Asking({ dimensions, close, ...read }: Solving & { close: () => void })
             {changed ? 'Save and solve' : 'Solve'}
           </button>
           <span className="note grow" role="status">
-            {total === 1 ? 'one solve' : `${total ? `${quantity(total)} solves` : 'a solve for each window'}, ${asked.length === 1 ? 'one answer' : total === asked.length ? 'an answer each' : `${quantity(asked.length)} answers`}`}
+            {steps === 1 ? 'one solve' : steps ? `${quantity(steps)} solves` : 'a solve for each window'}
           </span>
           <button type="button" className="plain" aria-expanded={isCode} onClick={() => setCode(!isCode)}>
             Python
@@ -271,18 +266,17 @@ function Stretch({ of: { labels }, on, choose }: Chosen) {
 
 /** The ways that a dimension can be solved, where there is a choice. *taken* is the one that a solve goes along already. */
 function Ways({ of: { name, labels, ordered, tied, few, ahead }, on, go, many, taken }: { of: Choice; on: Way; go: (to: Way) => void; many: number; taken: string | null }) {
-  const why = !ordered || isAxis(on) ? null : taken ? `a solve goes along one dimension, and that is ${taken}` : tied
+  const why = on !== 'together' ? null : taken ? `a solve goes along one dimension, and that is ${taken}` : tied
   const ways: [Way, string][] = [['together', 'Together']]
-  if (few) ways.push(['each', 'Each on its own'])
-  if (on === 'label' || (ordered && !why && few && !ahead)) ways.push(['label', 'One after another'])
+  if (on === 'label' || (!why && few && !ahead)) ways.push(['label', 'One by one'])
   if (ordered && !why) ways.push(['window', 'In windows'])
   return (
     <>
       {ways.length > 1 && <Segment name={`How ${name} is solved`} of={ways} on={on} pick={go} />}
       <p className="note">
-        {on === 'together' ? `One solve for ${many === labels.length ? 'all' : `the ${quantity(many)}`} of them. If a part has no solution, then none has.` : on === 'each' ? `${quantity(many)} solves. One without a solution leaves the others.` : `One ${on === 'label' ? name : 'window'} after another, and one answer of them all.`}
+        {on === 'together' ? `One solve for ${many === labels.length ? 'all' : `the ${quantity(many)}`} of them. If a part has no solution, then none has.` : `One ${on === 'label' ? name : 'window'} after another, in one archive.`}
       </p>
-      {why && <p className="note">No windows here: {why}.</p>}
+      {why && <p className="note">Only together: {why}.</p>}
     </>
   )
 }

@@ -120,7 +120,7 @@ class Queue:
                 if job.state == 'cancelled':
                     continue
                 if process.returncode == 0:
-                    job.state, job.run = 'done', json.loads(out)[0]['run']
+                    job.state, job.run = 'done', json.loads(out)['run']
                 else:
                     job.state, job.error = 'failed', err.strip()[-2000:] or f'exit status {process.returncode}'
                 job.ended = _now()

@@ -13,7 +13,6 @@ workbench status                   # which cases a change has touched: current, 
 workbench solve                    # solve the spec with its sources in one call; what is solved is read back
 workbench solve scenario=base      # only this label of a dimension, or several as scenario=base,cheap_solar
 workbench solve snapshot=2030-01-01..2030-01-07 # all from one label to another; a day is all of its times
-workbench solve --each scenario    # every label of a dimension in a call of its own; --each again for a second one
 workbench review --branch          # what your change does to each case it touches, before and now
 workbench compare base cheap_solar # what two cases were given otherwise, and what comes of it
 workbench evaluate "sum(p, over=hour)" # an expression at the solution of every case; without over= it adds up the cases too

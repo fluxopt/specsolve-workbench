@@ -109,13 +109,13 @@ def test_a_program_reads_every_command_as_json(dispatch, tmp_path: Path, capsys)
         main([command[0], '--project', str(project.root), '--json', *command[1:]])
         return json.loads(capsys.readouterr().out)
 
-    ended = [(one['select'], one['status'], one['solved']) for one in answered('solve', '--each', 'scenario')]
-    assert ended == [
-        (only('base'), 'optimal', True), (only('impossible'), 'infeasible', True), (only('peak'), 'optimal', True),
-    ]  # fmt: skip
-    some = answered('solve', '--each', 'scenario', 'scenario=base,peak')
-    assert [one['select'] for one in some] == [only('base'), only('peak')], 'and not the one that is not selected'
-    (again,) = answered('solve', 'scenario=base', 'unit=coal,gas')
+    ended = [answered('solve', f'scenario={one}') for one in ('base', 'impossible', 'peak')]
+    assert [(one['select'], one['status'], one['solved'], 'conflict' in one) for one in ended] == [
+        (only('base'), 'optimal', True, False),
+        (only('impossible'), 'infeasible', True, True),
+        (only('peak'), 'optimal', True, False),
+    ], 'what excludes a solution is said where there is none'
+    again = answered('solve', 'scenario=base', 'unit=coal,gas')
     assert (again['solved'], again['select']['unit']) == (False, ['coal', 'gas']), 'the two there are, as base has them'
     assert answered('query', 'select count(*) as n from cases') == [{'n': 4}], 'one per label, and that selection'
     assert answered('sources', 'load', 'scenario=peak')[1]['value'] == pytest.approx(126)
@@ -143,31 +143,11 @@ def test_an_expression_that_adds_up_the_cases_says_so(dispatch, capsys):
     assert together.err.startswith('sum(p) does not tell one scenario from another.')
 
 
-def test_each_label_of_several_dimensions_is_solved_with_each_of_the_others(dispatch, capsys):
-    project = dispatch({})
-    main(
-        [
-            'solve',
-            '--project',
-            str(project.root),
-            '--json',
-            '--each',
-            'unit',
-            '--each',
-            'scenario',
-            'scenario=base,peak',
-        ]
-    )
-    found = [(one['select']['unit'], one['select']['scenario']) for one in json.loads(capsys.readouterr().out)]
-    assert found == [(['coal'], ['base']), (['coal'], ['peak']), (['gas'], ['base']), (['gas'], ['peak'])]
-
-
 @pytest.mark.parametrize(
     ('command', 'message'),
     [
         pytest.param(['solve', 'scenario=bas'], "There is no scenario 'bas'. There are: base, impossible, peak", id='no such label'),
         pytest.param(['solve', 'base'], "'base' selects nothing. Write a dimension and its label, as scenario=base", id='no dimension'),
-        pytest.param(['solve', '--each', 'region'], "There is no dimension 'region'. There are: scenario, site, time, unit", id='no such dimension to go along'),
         pytest.param(['sources', 'loads'], "spec.yaml declares no 'loads'", id='no such name'),
     ],
 )  # fmt: skip

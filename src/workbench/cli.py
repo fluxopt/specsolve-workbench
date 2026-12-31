@@ -3,7 +3,6 @@
 workbench check                              every source, view and dashboard held to the spec, nothing solved
 workbench solve                              the spec with its sources, all of them in one call
 workbench solve scenario=base                one label of a dimension, or several as scenario=base,high
-workbench solve --each scenario              every label of a dimension in a call of its own
 workbench evaluate "sum(p, over=hour)"       an expression at the solution of every case
 workbench sources cost scenario=base         a source, as a solve gets it
 workbench status                             which cases have changed since they were solved
@@ -23,8 +22,6 @@ import inspect
 import json
 import shlex
 import sys
-from collections.abc import Sequence
-from itertools import product
 from pathlib import Path
 from typing import Any
 
@@ -32,7 +29,7 @@ import polars as pl
 import uvicorn
 from specsolve.errors import SpecsolveError
 
-from workbench import changes, drafts, effects, maths, runs, source, sql, warehouse
+from workbench import changes, drafts, effects, maths, runs, sql, warehouse
 from workbench.check import check
 from workbench.project import Project, ProjectError, Tile
 from workbench.serve import create_app
@@ -71,13 +68,6 @@ def _parser() -> argparse.ArgumentParser:
     command('check', _check, 'hold every source, view and dashboard to the spec, and solve nothing')
     command('status', _status, 'say which cases have changed since they were solved')
     solve = command('solve', _solve, 'solve the spec with its sources, or read back the run that already answers it')
-    solve.add_argument(
-        '--each',
-        metavar='dimension',
-        action='append',
-        default=[],
-        help='solve every label of a dimension, or those selected, in a call of its own. Again for a second dimension',
-    )
     sources = command('sources', _sources, 'print a source, as a solve gets it')
     sources.add_argument('name', help='a parameter, a dimension or a mapping of the spec')
     text = 'only these labels of a dimension, or those from one to another as first..last; all by default'
@@ -202,30 +192,15 @@ def _guide(project: Project, _: Path, args: argparse.Namespace) -> str:
     return text
 
 
-def _solve(project: Project, folder: Path, args: argparse.Namespace) -> list[dict[str, Any]]:
-    select, done = runs.selected(args.select), []
-    each = {dim: _labels(project, dim, select.get(dim)) for dim in args.each}
-    for labels in product(*each.values()):
-        asked = select | {dim: [label] for dim, label in zip(each, labels, strict=True)}
-        run, solved = runs.solve(project, asked, runs=folder)
-        done.append({'select': asked, 'run': run.run, 'status': run.status, 'solved': solved})
-        if not args.json:
-            print(f'{runs.said(asked):<20} {run.run}  {run.status}{"" if solved else "  (already solved)"}')
-            for line in (run.conflict or '').splitlines()[:8]:
-                print(f'    {line}')
-        done[-1] |= {'conflict': run.conflict} if run.conflict else {}
-    return done
-
-
-def _labels(project: Project, dim: str, some: Sequence[str] | None) -> list[str]:
-    """The labels of *dim* that *some* name, and every one that the sources have by default."""
-    spec, sources = project.spec, runs.sources_of(project)
-    if some:
-        return source.picked(spec, sources, dim, some)
-    labels = source.order(spec, sources, dim)
-    if labels is None:
-        raise ProjectError(f"There is no dimension '{dim}'. There are: {', '.join(project.spec.dimensions)}")
-    return labels
+def _solve(project: Project, folder: Path, args: argparse.Namespace) -> dict[str, Any]:
+    select = runs.selected(args.select)
+    run, solved = runs.solve(project, select, runs=folder)
+    if not args.json:
+        print(f'{runs.said(select)}  {run.run}  {run.status}{"" if solved else "  (already solved)"}')
+        for line in (run.conflict or '').splitlines()[:8]:
+            print(f'    {line}')
+    found = {'select': select, 'run': run.run, 'status': run.status, 'solved': solved}
+    return found | ({'conflict': run.conflict} if run.conflict else {})
 
 
 def _sources(project: Project, _: Path, args: argparse.Namespace) -> pl.DataFrame:
