@@ -61,11 +61,11 @@ test('what changed while the server was away is read once it is back', async ({ 
   await page.route('**/api/**', (route) => route.abort())
   await page.getByRole('region', { name: 'Expressions' }).getByRole('link', { name: /^emissions/ }).click()
   await expect(away(page)).toBeVisible()
-  await page.unroute('**/api/**')
   await page.route('**/api/project', async (route) => {
     const project = await (await route.fetch()).json()
     await route.fulfill({ json: { ...project, name: 'another project' } })
   })
+  await page.unroute('**/api/**')
   await expect(page.getByRole('banner')).toContainText('another project')
 })
 
