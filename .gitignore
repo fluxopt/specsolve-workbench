@@ -5,7 +5,7 @@ dist/
 .venv/
 .ruff_cache/
 .pytest_cache/
-# What `workbench run` writes.
+# What `workbench solve` writes.
 runs/
 # The page: dependencies, the build the server serves, and what its browser tests leave.
 page/node_modules/

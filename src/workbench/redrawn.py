@@ -10,7 +10,7 @@ from typing import Any
 from workbench import changes
 from workbench.dashboards import Page
 from workbench.project import Dashboard, Project, ProjectError, Tile
-from workbench.runs import Run
+from workbench.runs import Case, cases, ordered
 from workbench.warehouse import Warehouse
 
 #: What a tile and the one it was have in common, the surest first: all but the place, the title, and what they are of.
@@ -49,7 +49,7 @@ def read(
 ) -> dict[str, Any]:
     """The dashboard *name* as it was at *commit* beside what it is.
 
-    Each side has the views of its time, and the results: of a scenario that
+    Each side has the views of its time, and the results: of a case that
     asked something else, those of the run that answered it, where there is one.
 
     Args:
@@ -101,17 +101,17 @@ def read(
             'same': len(same),
             'moved': _moved(was, now, same) if same else 0,
             'labels': _labels(now, was),
-            'apart': bool(was and now) and _apart(was.warehouse.cases, now.warehouse.cases, chosen.get('scenario')),
+            'apart': bool(was and now) and _apart(was.warehouse, now.warehouse, chosen),
             'unread': unread,
         }
 
 
-def _then(project: Project, old: Project, warehouse: Warehouse, commit: str) -> dict[str, Run]:
-    """The runs of now, but where a scenario asked something else at *commit*, the one that answered that."""
-    cases = dict(warehouse.cases)
-    if changes.asks(changes.paths(project.root, commit)):
-        cases |= changes.answers(old, warehouse.runs)
-    return {name: cases[name] for name in [*old.scenarios, *cases] if name in cases}
+def _then(project: Project, old: Project, warehouse: Warehouse, commit: str) -> dict[str, Case]:
+    """The cases of now, but where one asked something else at *commit*, the run that answered that."""
+    found = dict(warehouse.cases) if old.by == project.by else cases(old, warehouse.runs)
+    if changes.asking(changes.paths(project.root, commit)):
+        found |= changes.answers(old, warehouse.runs)
+    return {name: found[name] for name in ordered(old, found) if name in found}
 
 
 def _pairs(before: Sequence[Tile], after: Sequence[Tile]) -> list[tuple[int | None, int | None]]:
@@ -166,7 +166,7 @@ def _labels(now: _Side | None, was: _Side | None) -> dict[str, list[Any]]:
     return found
 
 
-def _apart(before: Mapping[str, Run], after: Mapping[str, Run], chosen: Sequence[str] | None) -> bool:
-    """Whether a scenario that is drawn on both sides is another run on each."""
-    both = [name for name in chosen or after if name in before and name in after]
-    return any(before[name].run != after[name].run for name in both)
+def _apart(before: Warehouse, after: Warehouse, chosen: Mapping[str, Sequence[str]]) -> bool:
+    """Whether a case that is drawn on both sides is of another run on each."""
+    both = [name for name in chosen.get(after.by) or after.cases if name in before.cases and name in after.cases]
+    return any(before.cases[name].id != after.cases[name].id for name in both)

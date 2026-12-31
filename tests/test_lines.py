@@ -6,6 +6,7 @@ import pytest
 
 from workbench import Project, dashboards
 from workbench.project import Tile
+from workbench.units import Units
 from workbench.warehouse import Warehouse
 
 #: What runs on a winter day of the last year, in two cases beside each other.
@@ -79,11 +80,10 @@ def test_a_line_that_is_nowhere_or_of_no_known_unit_is_said(solved):
     warehouse = Warehouse(*solved)
     (nowhere,) = drawn(solved, **WINTER, lines=[{'show': 'load', 'at': {'day': 'spring'}}])['crossed']
     assert nowhere['mind'] == ['It has no row for this selection, so it is not drawn.']
-    warehouse.project.settings.units.pop('load')
+    units = warehouse.project.units.root
+    warehouse.project.units = Units({name: unit for name, unit in units.items() if name != 'load'})
     (unknown,) = dashboards.draw(warehouse, Tile(title='t', **WINTER, lines=['load']))['crossed']
-    assert unknown['mind'] == [
-        "Whether it is in what p is in is not known, because 'units' in project.yaml does not say."
-    ]
+    assert unknown['mind'] == ['Whether it is in what p is in is not known, because units.yaml does not say.']
 
 
 BOARD = """

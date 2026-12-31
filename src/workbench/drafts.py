@@ -32,7 +32,7 @@ from workbench.project import Project, ProjectError
 
 #: A file is meant by its name. Without this, git 2.56 takes ``n?w.yaml`` for ``new.yaml`` as well.
 NAMED = '--literal-pathspecs'
-#: How many entries that move a pull request names for each scenario.
+#: How many entries that move a pull request names for each case.
 MOST = 6
 
 
@@ -90,7 +90,7 @@ def start(project: Project, folder: Path, name: str, about: str = '', *, along: 
 
     Args:
         project: The project folder.
-        folder: Its runs. What answers a scenario now does so in the draft.
+        folder: Its runs. What answers a case now does so in the draft.
         name: What to call it.
         about: What it is for.
         along: Whether it starts with what has changed in the project folder
@@ -126,9 +126,13 @@ def start(project: Project, folder: Path, name: str, about: str = '', *, along: 
     if along:
         _bring(root, draft.root, changes.paths(root, 'HEAD'))
         commit(draft, 'What had changed in the project')
-    for one in {one.run: one for one in runs.latest(runs.every(folder)).values()}.values():
-        runs.link(folder / one.run, draft.runs / one.run)
-        shutil.copy2(folder / f'{one.run}.json', draft.runs)
+    for one in {one.run.run: one.run for one in runs.cases(project, folder).values()}.values():
+        if one.given:
+            draft.runs.mkdir(parents=True, exist_ok=True)
+            (draft.runs / one.run).symlink_to((folder / one.run).resolve())
+        else:
+            runs.link(folder / one.run, draft.runs / one.run)
+            shutil.copy2(folder / f'{one.run}.json', draft.runs)
     return draft
 
 
@@ -266,7 +270,7 @@ def propose(draft: Draft, title: str, text: str = '') -> dict[str, Any]:
             changes nothing, or what git refuses.
     """
     project = Project(draft.root)
-    if problems := check(project):
+    if problems := check(project, draft.runs):
         raise ProjectError(*problems)
     if not title.strip():
         raise ProjectError('A pull request needs a title. Say what the change does')
@@ -316,7 +320,7 @@ def _gh(root: Path, *command: str) -> Any:
 
 
 def report(project: Project, folder: Path, since: str = 'main') -> str:
-    """What a change does to the results, in Markdown: for each scenario that asks another question, before and now.
+    """What a change does to the results, in Markdown: for each case that asks another question, before and now.
 
     *since* is what :func:`workbench.changes.read` takes. The text is empty where nothing has changed.
     """
@@ -327,21 +331,21 @@ def report(project: Project, folder: Path, since: str = 'main') -> str:
         '## What it does to the results',
         f'Worked out from the runs. Before is commit {found["commit"]}, and now is this change.',
     ]
-    if not found['scenarios']:
-        parts = [parts[0], 'It changes no question that a scenario asks, so every result stays as it is.']
-    return '\n\n'.join([*parts, *(part for one in found['scenarios'] for part in _told(project, folder, one))])
+    if not found['cases']:
+        parts = [parts[0], 'It changes no question that a case asks, so every result stays as it is.']
+    return '\n\n'.join([*parts, *(part for one in found['cases'] for part in _told(project, folder, one))])
 
 
 def _told(project: Project, folder: Path, one: dict[str, Any]) -> list[str]:
-    """What one scenario comes to: beside what it was or, for one that has no before, beside the first of the project."""
-    name, before, now = one['scenario'], one['before'], one['now']
+    """What one case comes to: beside what it was or, for one that has no before, beside the first of the project."""
+    name, before, now = one['case'], one['before'], one['now']
     head = f'### {name}'
     if now is None:
         return [head, 'It is removed.']
-    if not now.get('solved'):
+    if not now.get('run'):
         return [head, 'It is not solved yet.' if 'run' in now else 'It cannot be solved.']
-    was = before and before.get('solved') and before['run']
-    beside = 'before' if was else next(iter(project.scenarios))
+    was = before and before.get('run')
+    beside = 'before' if was else runs.ordered(project, runs.asks(project))[0]
     if not was and beside == name:
         return [head, 'It was not solved before.']
     try:
@@ -352,17 +356,17 @@ def _told(project: Project, folder: Path, one: dict[str, Any]) -> list[str]:
         return [head, 'One of the two has no answer to compare.']
     called = {'one': beside, 'other': 'now' if was else name}
     moves = [f'- {effects.said(move)}' for of in effects.OF for move in effect[of][:MOST]]
-    return [head, *_table(effect['figures'], called), '\n'.join(moves) or 'No number of the answer moves.']
+    return [head, *_table(effect['figures'], called, project.by), '\n'.join(moves) or 'No number of the answer moves.']
 
 
-def _table(figures: Any, called: dict[str, str]) -> list[str]:
+def _table(figures: Any, called: dict[str, str], by: str) -> list[str]:
     """The key figures of both as a table, or nothing where the project has none."""
     if figures is None:
         return []
-    rows = sorted(figures.to_dicts(), key=lambda row: list(called).index(row['scenario']))
-    names = [name for name in figures.columns if name != 'scenario']
+    rows = sorted(figures.to_dicts(), key=lambda row: list(called).index(row[by]))
+    names = [name for name in figures.columns if name != by]
     lines = [['', *names], ['---', *('--:' for _ in names)]]
-    lines += [[called[row['scenario']], *(_cell(row[name]) for name in names)] for row in rows]
+    lines += [[called[row[by]], *(_cell(row[name]) for name in names)] for row in rows]
     return ['\n'.join(f'| {" | ".join(line)} |' for line in lines)]
 
 

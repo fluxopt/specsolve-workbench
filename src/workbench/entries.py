@@ -8,7 +8,7 @@ and what its terms come to, as ``terms.balance``.
 
 from __future__ import annotations
 
-from collections.abc import Iterator
+from collections.abc import Iterator, Mapping
 from dataclasses import dataclass, field, fields, is_dataclass
 from pathlib import Path
 from typing import Any
@@ -18,9 +18,10 @@ from mathspec import program
 from mathspec.errors import MathSpecError
 from mathspec.spec import Spec
 
-from workbench import bindings, nature, places, sql, terms
+from workbench import maths, nature, places, source, sql, terms
 from workbench.dashboards import labelled
 from workbench.project import Project, ProjectError
+from workbench.runs import Model, every, nothing
 from workbench.warehouse import Warehouse
 
 #: What a node of the program is a use of: the schema of what it names, and the field that has the name.
@@ -41,14 +42,15 @@ class Entry:
 
     Attributes:
         table: Where a query finds its values, as ``primal.p``.
-        dims: Its dimensions, a sweep's own first where its values have it.
+        dims: Its dimensions but for the one that is compared, a sweep's own first where its values have it.
+        whole: Whether it does not tell one label from another of what is compared, and its spec has that.
         tex: Its maths, as LaTeX. A parameter has none.
         uses: The table of each entry its maths or its bounds name.
-        file: The binding that makes a parameter's rows.
-        text: The text of that binding.
-        scenarios: The scenarios whose spec has it, where that is not all of them.
+        file: The file that a parameter's rows are from.
+        text: The query or the function in it, where it is no table.
+        only: The models that have it, by name, where that is not all of them.
         usual: How it is put together over each dimension, and why, where its maths says so.
-        unit: What it is in, where project.yaml says so.
+        unit: What it is in, where units.yaml says so.
         terms: The terms of an equation once it is solved, in order, as :func:`workbench.terms.told` has them.
     """
 
@@ -59,80 +61,137 @@ class Entry:
     uses: list[str] = field(default_factory=list)
     file: str | None = None
     text: str | None = None
-    scenarios: list[str] = field(default_factory=list)
+    only: list[str] = field(default_factory=list)
+    whole: bool = False
     usual: dict[str, nature.Usual] = field(default_factory=dict)
     unit: str | None = None
     terms: dict[str, dict[str, Any]] | None = None
 
 
 def read(project: Project, runs: Path) -> dict[str, Any]:
-    """The entries of every scenario's spec, and the dimensions with their labels.
+    """The entries of the model and of that of every archive that was put into *runs*, and the dimensions with their labels.
 
     Returns:
-        ``entries``, those of the first scenario first, and ``dimensions``,
-        each with the ``kind`` of its labels, whether the sweep ``swept`` it,
-        the parameter that says how many each label ``stands`` for, whether a
+        ``entries``, those of the first model first, and ``dimensions``,
+        each with the ``kind`` of its labels, whether a sweep ``swept`` it,
+        the parameter that the model ``counted`` each label by, whether a
         map knows where they are, as ``placed``, and, once something has run, its ``labels`` in order.
 
     Raises:
-        ProjectError: No scenario whose spec loads.
+        ProjectError: No model that loads, and no archive.
     """
-    specs, refused = {}, []
-    for scenario in project.scenarios:
-        try:
-            specs[scenario] = project.case(scenario).spec
-        except ProjectError as error:
-            refused += error.problems
-    if not specs:
-        raise ProjectError(*refused)
+    cases, warehouse = models(project, runs), _warehouse(project, runs)
     found: dict[str, Entry] = {}
-    for scenario, spec in specs.items():
-        for entry in _entries(project, spec):
-            found.setdefault(entry.table, entry).scenarios.append(scenario)
+    for case, model in cases.items():
+        for entry in _entries(project, model):
+            found.setdefault(entry.table, entry).only.append(case)
     for entry in found.values():
-        entry.scenarios = [] if len(entry.scenarios) == len(specs) else entry.scenarios
-    try:
-        warehouse = Warehouse(project, runs)
-    except ProjectError:
-        warehouse = None
-    sliced = bindings.sliced(project)
-    if warehouse and sliced:
-        for entry in found.values():
-            if entry.table.startswith('terms.') or sliced in _stored(warehouse, entry.table):
-                entry.dims.insert(0, sliced)
-    natures = {scenario: nature.of(spec) for scenario, spec in specs.items()}
-    handed = nature.handed(project.settings.sweep)
-    for entry in found.values():
-        one = natures[(entry.scenarios or list(specs))[0]]
-        usual = {dim: one.usual(entry.table, dim, handed) for dim in entry.dims}
-        entry.usual = {dim: how for dim, how in usual.items() if how}
-        entry.unit = project.settings.unit(entry.table)
+        _told(project, warehouse, entry, cases)
         if entry.table.startswith('terms.'):
-            spec, name = specs[(entry.scenarios or list(specs))[0]], entry.table.removeprefix('terms.')
-            entry.unit = entry.unit or terms.unit(terms.of(spec, name, project.settings.sweep), project.settings)
-            entry.terms = _parts(warehouse, name) if warehouse else {}
-    declared = {name: one for spec in specs.values() for name, one in spec.program.dimensions.items() if not one.over}
+            entry.terms = _parts(warehouse, entry.table.removeprefix('terms.')) if warehouse else {}
+    natures = [nature.written(model.written) for model in cases.values()]
+    declared = {
+        name: one
+        for model in cases.values()
+        for name, one in model.spec.program.dimensions.items()
+        if not one.over and name != project.by
+    }
+    swept = _swept(cases)
     dimensions = [
-        *([_dimension(warehouse, sliced, 'number', 'what the sweep solves one after the other', swept=True)] if sliced else []),
-        *(_dimension(warehouse, name, KINDS.get(one.dtype, 'text'), one.description or '') for name, one in declared.items()),
-    ]  # fmt: skip
-    placed, aliases = (
-        places.files(project),
-        {name: dim for one in natures.values() for name, dim in one.aliases.items()},
-    )
+        _dimension(warehouse, name, KINDS.get(one.dtype, 'text'), one.description or '', swept=name in swept)
+        for name, one in declared.items()
+    ]
+    counted = {dim: by for one in reversed(natures) for dim, by in one.counted.items()}
+    aliases = {name: dim for one in natures for name, dim in one.aliases.items()}
+    placed = places.files(project)
     for one in dimensions:
-        one['stands'] = project.settings.weights.get(one['name'])
+        one['counted'] = counted.get(one['name'])
         one['placed'] = one['name'] in placed or aliases.get(one['name']) in placed
     return {'entries': list(found.values()), 'dimensions': dimensions}
+
+
+def expression(project: Project, runs: Path, text: str) -> Entry:
+    """An expression over the entries, as an entry itself: ``evaluate.<text>``.
+
+    Raises:
+        ProjectError: No model that has all that it names, and why the first has not.
+    """
+    cases, found, refused = models(project, runs), {}, []
+    for case, model in cases.items():
+        try:
+            maths.read(model.written, text, model.sweep)
+            found[case] = maths.within(model.written, text)
+        except ProjectError as error:
+            refused.append(error)
+    if not found:
+        raise refused[0]
+    one = next(iter(found.values()))
+    body = one.program.expressions[maths.CALLED]
+    entry = Entry(
+        f'{maths.MATHS}.{text}',
+        [*source.labels(one, body.dims)],
+        '',
+        (_tex(one, maths.CALLED) or '').partition(' = ')[2] or None,
+        [f'{schema}.{used}' for schema, used in dict.fromkeys(_uses(body))],
+        only=list(found),
+    )
+    _told(project, _warehouse(project, runs), entry, cases)
+    return entry
+
+
+def models(project: Project, runs: Path) -> dict[str, Model]:
+    """The model of the project, as ``spec.yaml``, and that of every archive that was put into *runs*, by the name of its folder.
+
+    Raises:
+        ProjectError: There is none, and this is why.
+    """
+    found, refused = {}, []
+    if project.solves:
+        try:
+            found['spec.yaml'] = Model(project.spec.to_yaml(), project.solving.over)
+        except ProjectError as error:
+            refused += error.problems
+    for one in every(runs):
+        if one.given:
+            found.setdefault(one.run, Model.of(runs / one.run))
+    if not found:
+        raise ProjectError(*refused) if refused else nothing(runs)
+    return found
+
+
+def _swept(cases: Mapping[str, Model]) -> list[str]:
+    """The dimensions that the sweeps of the *cases* solve label by label, each once."""
+    sweeps = [model.sweep for model in cases.values() if model.sweep]
+    return list(dict.fromkeys(sweep['dim'] for sweep in sweeps if sweep['each'] == 'label'))
+
+
+def _warehouse(project: Project, runs: Path) -> Warehouse | None:
+    try:
+        return Warehouse(project, runs)
+    except ProjectError:
+        return None
+
+
+def _told(project: Project, warehouse: Warehouse | None, entry: Entry, cases: Mapping[str, Model]) -> None:
+    """Have *entry* say what follows from the runs and the maths of the first model that has it."""
+    model, by = cases[entry.only[0]], project.by
+    entry.only = [] if len(entry.only) == len(cases) else entry.only
+    entry.whole = by in model.spec.dimensions and by not in entry.dims and not entry.table.startswith('source.')
+    stored = _stored(warehouse, entry.table) if warehouse else []
+    swept = [dim for dim in _swept(cases) if dim in {*stored, *entry.dims}]
+    entry.dims = [dim for dim in dict.fromkeys([*swept, *entry.dims]) if dim != by]
+    schema, _, text = entry.table.partition('.')
+    one = maths.written(model.written, text) if schema == maths.MATHS else nature.written(model.written)
+    usual = {dim: one.usual(entry.table, dim, nature.handed(model.sweep)) for dim in entry.dims}
+    entry.usual = {dim: how for dim, how in usual.items() if how}
+    entry.unit = terms.unit(project.units, model.written, entry.table, model.sweep)
 
 
 #: The kind of a dimension's labels, by the dtype the spec declares: a chart runs along a number or a time.
 KINDS = {'int': 'number', 'float': 'number', 'datetime': 'time'}
 
 
-def _dimension(
-    warehouse: Warehouse | None, name: str, kind: str, description: str, swept: bool = False
-) -> dict[str, Any]:
+def _dimension(warehouse: Warehouse | None, name: str, kind: str, description: str, swept: bool) -> dict[str, Any]:
     labels = _labels(warehouse, name) if warehouse else []
     if any(isinstance(label, str) for label in labels):
         kind = 'text'
@@ -143,7 +202,7 @@ def _labels(warehouse: Warehouse, name: str) -> list[Any]:
     """The labels of a dimension, in order, a sweep's own being those that were solved."""
     try:
         solved = warehouse.query(
-            f'select distinct {sql.name(name)} as label from solves where label is not null order by all'
+            f'select distinct {sql.name(name)} as label from records where label is not null order by all'
         )
         return solved['label'].to_list()
     except ProjectError:
@@ -153,7 +212,7 @@ def _labels(warehouse: Warehouse, name: str) -> list[Any]:
 def _stored(warehouse: Warehouse, table: str) -> list[str]:
     """The columns of *table* over the runs, none where no run has it."""
     try:
-        return warehouse.query(f'from {sql.table(table)}', limit=0).columns
+        return warehouse.columns(table).names()
     except ProjectError:
         return []
 
@@ -166,16 +225,17 @@ def _parts(warehouse: Warehouse, name: str) -> dict[str, dict[str, Any]]:
         return {}
 
 
-def _entries(project: Project, spec: Spec) -> Iterator[Entry]:
-    files, built = bindings.files(project), spec.program
+def _entries(project: Project, model: Model) -> Iterator[Entry]:
+    files, spec = source.files(project), model.spec
+    built = spec.program
     for name, one in spec.parameters.items():
         file = files.get(name)
-        text = file.read_text(encoding='utf-8') if file else None
+        text = file.read_text(encoding='utf-8') if file and file.suffix in source.MADE else None
         yield Entry(
             f'source.{name}',
-            [*bindings.labels(spec, one.dims)],
+            [*source.labels(spec, one.dims)],
             one.description or '',
-            file=file and f'bindings/{file.name}',
+            file=file and f'sources/{file.name}',
             text=text,
         )
     for schema, group in (('primal', built.variables), ('expression', built.expressions), ('dual', built.constraints)):
@@ -184,16 +244,16 @@ def _entries(project: Project, spec: Spec) -> Iterator[Entry]:
             table = f'{schema}.{name}'
             yield Entry(
                 table,
-                [*bindings.labels(spec, one.dims)],
+                [*source.labels(spec, one.dims)],
                 one.description or '',
                 _tex(spec, name),
                 [use for use in uses if use != table],
             )
-    limits = terms.refused(spec, project.settings.sweep)
+    limits = terms.refused(spec, model.sweep)
     for name, one in built.constraints.items():
         if name not in limits:
             uses = [f'{found}.{used}' for found, used in dict.fromkeys(_uses(one))]
-            dims = [*bindings.labels(spec, one.dims), terms.TERM]
+            dims = [*source.labels(spec, one.dims), terms.TERM]
             yield Entry(f'terms.{name}', dims, one.description or '', _tex(spec, name), uses)
 
 

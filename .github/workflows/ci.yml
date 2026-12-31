@@ -40,7 +40,7 @@ jobs:
       # The project as committed, from its folder, as a person runs it.
       - run: uv run workbench check
         working-directory: projects/pathway
-      - run: uv run workbench run
+      - run: uv run workbench solve
         working-directory: projects/pathway
       - run: uv run workbench query headline
         working-directory: projects/pathway

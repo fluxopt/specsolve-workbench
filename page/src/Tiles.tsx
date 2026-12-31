@@ -6,6 +6,7 @@ import 'react-grid-layout/css/styles.css'
 
 import { another, boardFile, useWritten, type Board, type Dashboard, type Placed, type Shown, type Tile } from './api'
 import { Drawing } from './Explore'
+import { inUnit } from './format'
 import { COLUMNS, GAP, laid, nudged, pixelsOf, ROW, ROWS, rowsFor, settled, spoken } from './grid'
 import { withLines } from './lines'
 import { Dialog, Menu, Problems, Segment, Snippet, useSize, Whole, Words } from './parts'
@@ -149,7 +150,7 @@ const called = ({ title, text }: Tile) => title || (text ?? '').replace(/^[\s#>*
 
 /** One tile: its chart, with the numbers behind it one click away, and the way back to where it can be changed. */
 function TileCard({ placed: { id, was, of, tile }, board, name, need, fresh, change, nudge, text, copy, remove }: Carded) {
-  const { cases } = useWorkspace()
+  const { cases, project } = useWorkspace()
   const [as, setAs] = useState<'chart' | 'table'>('chart')
   const [writing, write] = useState(fresh && tile.text !== null)
   const [described, describe] = useState(false)
@@ -169,7 +170,7 @@ function TileCard({ placed: { id, was, of, tile }, board, name, need, fresh, cha
       go(link('sql'))
       return
     }
-    const found = viewOf(tile, board.filters)
+    const found = viewOf(tile, board.filters, project.by)
     go(link('explore', '', { ...asked(found.view, found.kept, found.cases.length ? found.cases : cases), ...(was !== null && { from: `${name}:${was}` }) }))
   }
   const done = () => (tile.text!.trim() === '' && remove ? remove('text') : write(false))
@@ -294,7 +295,7 @@ function Look({ tile, known, change }: { tile: Tile; /** The unit that the spec 
         </label>
       )}
       <label>
-        Unit <input value={tile.unit} placeholder={known || 'none'} onChange={(event) => change({ unit: event.target.value }, 'unit')} />
+        Unit <input value={tile.unit} placeholder={inUnit(known) || 'none'} onChange={(event) => change({ unit: event.target.value }, 'unit')} />
       </label>
     </div>
   )

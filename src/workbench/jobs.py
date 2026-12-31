@@ -1,7 +1,7 @@
 """The queue behind the page: one solve at a time, of the project or a draft, each in a process of its own.
 
 A process, so that a solve that crashes or is cancelled takes nothing with it.
-It runs ``workbench run``, the command a person would type, and leaves the same
+It runs ``workbench solve``, the command a person would type, and leaves the same
 run behind. The queue remembers what it was asked since it started and nothing
 before: what was solved is in ``runs/``.
 """
@@ -14,14 +14,13 @@ import shutil
 import subprocess
 import sys
 import threading
-from collections.abc import Mapping
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
 from uuid import uuid4
 
-from workbench.project import Project, Value
-from workbench.runs import SOLVE, scratch_prefix
+from workbench.project import Project
+from workbench.runs import SOLVE, Select, checked, said, scratch_prefix, typed
 
 
 @dataclass
@@ -32,9 +31,10 @@ class Job:
         id: Its place in the order of requests, from 1.
         root: The project folder it is of, which is the one of a draft or of the project.
         runs: The folder of runs it solves into.
-        label: What it solves, as a run names who asked: ``base solar_cost=0.7``.
+        select: The labels it solves, by dimension, and nothing for the whole model.
+        label: The same as a person types it, as ``scenario=base``.
         state: ``queued``, ``running``, ``done``, ``failed`` or ``cancelled``.
-            An infeasible scenario is ``done``: its run says how it ended.
+            One without a solution is ``done``: its run says how it ended.
         run: The run that answers it, once ``done``.
         error: What went wrong, once ``failed``.
     """
@@ -42,8 +42,7 @@ class Job:
     id: int
     root: Path
     runs: Path
-    scenario: str
-    levers: dict[str, Value]
+    select: dict[str, list[str]]
     label: str
     state: str = 'queued'
     run: str | None = None
@@ -68,18 +67,19 @@ class Queue:
         """The jobs of one project folder, in the order they were asked for."""
         return [job for job in self.jobs if job.root == root]
 
-    def submit(self, root: Path, runs: Path, scenario: str, levers: Mapping[str, Value]) -> Job:
-        """Queue a scenario of *root* with *levers* on top, or return the job that already waits for the same.
+    def submit(self, root: Path, runs: Path, select: Select) -> Job:
+        """Queue the model of *root*, or the labels of it that *select* names, or return the job that already waits for the same.
 
         Raises:
-            ProjectError: A scenario or a lever the project does not declare.
+            ProjectError: What keeps it from being asked, such as a label that the data does not have.
         """
-        label = Project(root).case(scenario, levers).label
+        select = checked(Project(root), select)
+        label = said(select)
         with self._changed:
             waiting = [job for job in self.of(root) if job.label == label and job.state in ('queued', 'running')]
             if waiting:
                 return waiting[0]
-            job = Job(len(self.jobs) + 1, root, runs, scenario, dict(levers), label)
+            job = Job(len(self.jobs) + 1, root, runs, select, label)
             self.jobs.append(job)
             self._changed.notify_all()
             return job
@@ -124,7 +124,7 @@ class Queue:
                 if job.state == 'cancelled':
                     continue
                 if process.returncode == 0:
-                    job.state, job.run = 'done', json.loads(out)[0]['run']
+                    job.state, job.run = 'done', json.loads(out)['run']
                 else:
                     job.state, job.error = 'failed', err.strip()[-2000:] or f'exit status {process.returncode}'
                 job.ended = _now()
@@ -133,10 +133,9 @@ class Queue:
         return next((job for job in self.jobs if job.state == 'queued'), None)
 
     def _command(self, job: Job) -> list[str]:
-        """The command line of *job*, each lever written as JSON, which ``--set`` reads back in its type."""
-        moved = [part for name, value in job.levers.items() for part in ('--set', f'{name}={json.dumps(value)}')]
+        """The command line of *job*."""
         folders = ['--project', str(job.root), '--runs', str(job.runs)]
-        return [sys.executable, '-m', 'workbench.cli', 'run', job.scenario, *folders, '--json', *moved]
+        return [sys.executable, '-m', 'workbench.cli', 'solve', *folders, '--json', '--', *typed(job.select)]
 
     def _clear(self, runs: Path, name: str) -> None:
         """Remove what the solve *name* had written before it was killed, which it could not remove itself."""

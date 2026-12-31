@@ -7,5 +7,5 @@ rm -rf "$work/pathway/runs"
 git -C "$work/pathway" init -q -b main
 git -C "$work/pathway" add .
 git -C "$work/pathway" -c user.name=test -c user.email=test@example.com commit -q -m "the project"
-uv run workbench run --project "$work/pathway" --runs "$work/runs" base
+uv run workbench solve --project "$work/pathway" --runs "$work/runs" scenario=base
 exec uv run workbench serve --project "$work/pathway" --runs "$work/runs" --port 8767

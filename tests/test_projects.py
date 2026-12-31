@@ -2,6 +2,7 @@
 
 import json
 import os
+import shutil
 import subprocess
 import sys
 import urllib.request
@@ -9,7 +10,7 @@ from collections.abc import Iterator
 from pathlib import Path
 
 import pytest
-from conftest import git
+from conftest import PATHWAY, git
 from fastapi.testclient import TestClient
 
 from workbench import Project, ProjectError, drafts, projects
@@ -39,17 +40,17 @@ def test_a_new_project_is_opened_and_solved(server, tmp_path: Path):
     there = f'/{made["at"]}api'
     assert server.get(f'{there}/project').json()['name'] == 'my study'
     assert server.get(f'{there}/check').json() == [], 'nothing is wrong with it'
-    assert server.post(f'{there}/jobs', json={'scenario': 'base'}).json()['state'] == 'queued'
+    assert server.post(f'{there}/jobs', json={'select': {'scenario': ['base']}}).json()['state'] == 'queued'
     assert server.post(f'{there}/drafts', json={'name': 'one'}).status_code == 201, 'it is in git, with a commit'
     assert server.get(f'{there[:-4]}/drafts/one/api/project').json()['name'] == 'my study'
-    refused = server.post(f'{there}/jobs', json={'scenario': 'nope'})
-    assert refused.status_code == 422 and 'does not exist' in refused.json()['problems'][0]
+    refused = server.post(f'{there}/jobs', json={'select': {'scenario': ['nope']}})
+    assert refused.status_code == 422 and "There is no scenario 'nope'" in refused.json()['problems'][0]
 
 
 @pytest.mark.parametrize('example', projects.examples())
 def test_every_example_is_a_project_without_a_problem(example: str, tmp_path: Path):
     made = projects.new(tmp_path / 'made', example)
-    assert check(made) == {}
+    assert check(made, made.root / 'runs') == []
     assert not (made.root / 'runs').exists(), 'what was solved in the example is not of this project'
     assert git(made.root, 'status', '--porcelain') == '', 'all of it is committed'
     assert (made.root / '.gitignore').read_text().splitlines()[1:] == ['runs/', '__pycache__/']
@@ -72,14 +73,21 @@ def test_what_is_opened_is_remembered_and_forgotten(server, dispatch, home, tmp_
         assert gone.status_code == 422 and 'No project that was opened here' in gone.json()['problems'][0]
         page = again.get(f'/{listed["projects"][1]["at"]}')
         assert page.status_code == 404 and '<a href="../">To the projects</a>' in page.text
-    assert (home.root / 'project.yaml').is_file(), 'the folder is as it was'
+    assert (home.root / 'spec.yaml').is_file(), 'the folder is as it was'
+
+
+def test_a_folder_of_archives_is_opened_as_a_project_is(server, solved, tmp_path: Path):
+    shutil.copytree(solved[1], tmp_path / 'sack' / 'runs')
+    made = server.post('/api/projects', json={'path': str(tmp_path / 'sack')}).json()
+    assert [one['name'] for one in server.get('/api/projects').json()['projects']] == ['sack']
+    assert len(server.get(f'/{made["at"]}api/cases').json()) == 5, 'each of its runs is there'
 
 
 @pytest.mark.parametrize(
     ('path', 'example', 'problem'),
     [
-        pytest.param('{here}', None, 'has no project.yaml', id='no project'),
-        pytest.param('{here}/none', None, 'has no project.yaml', id='no folder'),
+        pytest.param('{here}', None, 'has no spec.yaml to solve', id='no project'),
+        pytest.param('{here}/none', None, 'has no spec.yaml to solve', id='no folder'),
         pytest.param('some/where', None, "'some/where' is no whole path", id='a path from nowhere'),
         pytest.param('', None, "'' is no whole path", id='nothing'),
         pytest.param('{here}', 'pathway', 'has something in it already', id='a folder in use'),
@@ -97,7 +105,7 @@ def test_what_cannot_be_opened_or_made_says_why(server, tmp_path: Path, path: st
 
 @pytest.mark.skipif(not hasattr(os, 'getuid'), reason='Windows says nothing of who a folder is of')
 def test_nobody_has_it_run_a_project_of_theirs(server, home, monkeypatch: pytest.MonkeyPatch):
-    """On a shared machine everybody reaches this server, and the bindings of a project may be any Python."""
+    """On a shared machine everybody reaches this server, and the sources of a project may be any Python."""
     monkeypatch.setattr(os, 'getuid', lambda: home.root.stat().st_uid + 1)
     refused = server.post('/api/projects', json={'path': str(home.root)})
     assert refused.status_code == 422 and 'belongs to another user' in refused.json()['problems'][0]
@@ -161,7 +169,7 @@ def test_a_machine_without_git_has_all_but_drafts(server, tmp_path: Path, no_git
 def test_the_command_line_makes_one(tmp_path: Path, capsys: pytest.CaptureFixture[str]):
     main(['new', str(tmp_path / 'study'), '--example', 'trade'])
     assert capsys.readouterr().out.strip() == str(tmp_path / 'study')
-    assert Project(tmp_path / 'study').scenarios.keys() >= {'base', 'no_trade'}
+    assert (tmp_path / 'study' / 'spec.yaml').read_bytes() == (PATHWAY.parent / 'trade' / 'spec.yaml').read_bytes()
     main(['new', str(tmp_path / 'other'), '--json'])
     assert json.loads(capsys.readouterr().out) == {'path': str(tmp_path / 'other')}
 

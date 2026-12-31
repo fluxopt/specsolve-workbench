@@ -1,15 +1,17 @@
-"""What the page writes into the project folder: dashboards, scenarios and the model, as the files a person would write.
+"""What the page writes into the project folder: dashboards, the spec, its tables and how it is solved, as the files a person would write.
 
-Nothing else in a project folder is ever written. A dashboard keeps its
-comments and the layout of every tile that did not change, so that its
-difference to the last commit is the change that was made. The model is the
-text a person typed.
+Nothing else in a project folder is ever written. A dashboard and
+``solve.yaml`` keep their comments and the layout of what did not change, so
+that the difference to the last commit is the change that was made. The spec
+and a table are the text a person typed.
 """
 
 from __future__ import annotations
 
+import csv
 import hashlib
 import io
+import json
 import re
 import threading
 from datetime import date, datetime
@@ -22,7 +24,8 @@ from ruamel.yaml import YAML
 from ruamel.yaml.comments import CommentedMap, CommentedSeq
 from ruamel.yaml.scalarstring import LiteralScalarString
 
-from workbench.project import Dashboard, Project, ProjectError, Scenario, Tile, parsed, whole
+from workbench.project import Project, ProjectError, Solving, Tile, board, parsed, said, whole
+from workbench.solving import amiss as misfits
 
 #: Held from reading a file's digest to writing the file, so that of two changes at once the second is refused.
 SAVING = threading.Lock()
@@ -51,10 +54,17 @@ class Board(BaseModel):
 
 
 class Text(BaseModel):
-    """``model.yaml`` to save, and the file it was read from, by :func:`digest`."""
+    """A file to save, and the one it was read from, by :func:`digest`."""
 
     digest: str | None
     text: str
+
+
+class Arguments(BaseModel):
+    """What ``solve.yaml`` is to say, by its own keys, and the file it was read from, by :func:`digest`."""
+
+    digest: str | None
+    arguments: dict[str, Any]
 
 
 def digest(project: Project, name: str) -> str | None:
@@ -63,35 +73,36 @@ def digest(project: Project, name: str) -> str | None:
     return hashlib.sha256(file.read_bytes()).hexdigest()[:16] if file.is_file() else None
 
 
-def dashboard(project: Project, name: str, board: Board) -> None:
+def dashboard(project: Project, name: str, sketch: Board) -> None:
     """Write ``dashboards/<name>.yaml``.
 
     Raises:
         ProjectError: A name that is no file name, a file that has changed
             since it was read, or a dashboard the project would refuse.
     """
-    _put(_file(project, 'dashboards', name), _board(project, name, board))
+    _put(_file(project, 'dashboards', name), _board(project, name, sketch))
 
 
-def shown(project: Project, name: str, board: Board) -> dict[str, Any]:
-    """The text of each tile of *board*, as its file has it or would once it is saved. Nothing is written.
+def shown(project: Project, name: str, sketch: Board) -> dict[str, Any]:
+    """The text of each tile of *sketch*, as its file has it or would once it is saved. Nothing is written.
 
     Returns:
         ``tiles``, each with its ``text``, comments above it included, and the
         ``line`` it starts on; ``there``, whether there is such a file; and
-        ``saved``, whether it says all that *board* does.
+        ``saved``, whether it says all that *sketch* does.
 
     Raises:
         ProjectError: As :func:`dashboard`.
     """
-    file, text = _file(project, 'dashboards', name), _board(project, name, board)
-    there = file.is_file()
-    saved = there and _read(text) == _read(file.read_text())
-    return {'tiles': _apart(file.read_text() if saved else text), 'there': there, 'saved': saved}
-
-
-def _read(text: str) -> Dashboard:
-    return Dashboard.model_validate(YAML(typ='safe').load(text))
+    file, text = _file(project, 'dashboards', name), _board(project, name, sketch)
+    before = YAML(typ='safe').load(file.read_text(encoding='utf-8')) or {} if file.is_file() else {}
+    model = board(name)
+    saved = 'tiles' in before and model.model_validate(YAML(typ='safe').load(text)) == model.model_validate(before)
+    return {
+        'tiles': _apart(file.read_text(encoding='utf-8') if saved else text),
+        'there': file.is_file(),
+        'saved': saved,
+    }
 
 
 def _apart(text: str) -> list[dict[str, Any]]:
@@ -115,77 +126,122 @@ def _apart(text: str) -> list[dict[str, Any]]:
     ]
 
 
-def _board(project: Project, name: str, board: Board) -> str:
-    """The text of ``dashboards/<name>.yaml`` that says what *board* does, and what else the file says already."""
+def _board(project: Project, name: str, sketch: Board) -> str:
+    """The text of ``dashboards/<name>.yaml`` that says what *sketch* does, and what else the file says already.
+
+    An overview that has no tiles in its file, such as one with colours alone,
+    is cut as the page has cut it so far, and says so from then on.
+    """
     file = _file(project, 'dashboards', name)
-    if board.digest != digest(project, f'dashboards/{name}.yaml'):
+    if sketch.digest != digest(project, f'dashboards/{name}.yaml'):
         raise ProjectError(
             f'dashboards/{name}.yaml has changed since this page read it. Read it again, and repeat your change'
-            if file.is_file() and board.digest else f'dashboards/{name}.yaml exists already. Choose another name'
+            if file.is_file() and sketch.digest else f'dashboards/{name}.yaml exists already. Choose another name'
             if file.is_file() else f'dashboards/{name}.yaml is not there any more'
         )  # fmt: skip
     yaml = _yaml()
-    if file.is_file():
-        written = yaml.load(file.read_text(encoding='utf-8'))
-        before = written['tiles']
-        _set(written, 'title', board.title)
-        _set(written, 'description', board.description, after='title')
-    else:
-        written = CommentedMap(title=board.title)
-        if board.description:
-            written['description'] = board.description
-        if board.filters:
-            written['filters'] = _flow(board.filters)
-        before = CommentedSeq()
+    written = (yaml.load(file.read_text(encoding='utf-8')) if file.is_file() else None) or CommentedMap()
+    before, filters = written.get('tiles', CommentedSeq()), sketch.filters
+    if 'tiles' not in written and file.is_file():
+        filters = written.get('filters', project.overview.filters)
+    _set(written, 'title', sketch.title, first=True)
+    _set(written, 'description', sketch.description, after='title')
+    if 'tiles' not in written and filters:
+        written['filters'] = _flow(filters)
     tiles = CommentedSeq()
-    for at, placed in enumerate(board.tiles):
+    for at, placed in enumerate(sketch.tiles):
         kept = placed.was is not None and placed.was < len(before)
         tiles.append(_changed(before[placed.was], placed.tile) if kept else _new(placed.tile))
         if kept and placed.was in before.ca.items:
             tiles.ca.items[at] = before.ca.items[placed.was]
     written['tiles'] = tiles
-    return _dumped(file, yaml, written, Dashboard)
+    return _dumped(file, yaml, written, board(name))
 
 
-def scenario(project: Project, name: str, one: Scenario) -> None:
-    """Write ``scenarios/<name>.yaml``, a new file.
-
-    Raises:
-        ProjectError: A name that is no file name or is taken, or a scenario the project would refuse.
-    """
-    file = _file(project, 'scenarios', name)
-    if file.exists():
-        raise ProjectError(f'scenarios/{name}.yaml exists already. Choose another name')
-    written = CommentedMap()
-    if one.description:
-        written['description'] = one.description
-    if one.levers:
-        written['levers'] = _flow(one.levers)
-    if one.patches:
-        written['patches'] = _flow(one.patches)
-    _put(file, _dumped(file, _yaml(), written, Scenario))
-    try:
-        Project(project.root).case(name)
-    except ProjectError:
-        file.unlink()
-        raise
-
-
-def model(project: Project, typed: Text) -> None:
-    """Write ``model.yaml`` as it was typed, once mathspec loads it.
-
-    A binding, a patch or a dashboard that no longer fits does not keep it
-    from being written, because a change may take more than one file.
-    ``check`` names them.
+def solving(project: Project, asked: Arguments) -> None:
+    """Write ``solve.yaml``, with its comments and every argument that says so already as they were.
 
     Raises:
-        ProjectError: A file that has changed since it was read, or a text that mathspec refuses.
+        ProjectError: The file has changed since it was read, or it is no argument of a solve, or none that fits the model.
     """
-    if typed.digest != digest(project, 'model.yaml'):
-        raise ProjectError('model.yaml has changed since this page read it. Read it again, and repeat your change')
+    file = _unchanged(project, 'solve.yaml', asked.digest)
+    now = said(file.name, json.dumps(asked.arguments), Solving)
+    if problems := misfits(project.spec, now.over):
+        raise ProjectError(*problems)
+    yaml = _yaml()
+    written = (yaml.load(file.read_text(encoding='utf-8')) if file.is_file() else None) or CommentedMap()
+    _merge(written, now.model_dump(exclude_defaults=True))
+    _put(file, _dumped(file, yaml, written, Solving))
+
+
+def _merge(node: CommentedMap, now: dict[str, Any]) -> None:
+    """Have *node* say what *now* does, and leave alone what says so already."""
+    for key in [key for key in node if key not in now]:
+        del node[key]
+    for key, value in now.items():
+        if isinstance(value, dict) and isinstance(node.get(key), CommentedMap):
+            _merge(node[key], value)
+        elif key not in node or node[key] != value:
+            node[key] = _flow(value)
+
+
+def files(project: Project) -> list[str]:
+    """The files that a person may type into, by their path in the project folder: the spec, the other arguments of its solve, and each table that is a text."""
+    tables = [file for folder in ('sources', 'data') for file in sorted((project.root / folder).glob('*.csv'))]
+    return ['spec.yaml', 'solve.yaml', *(f'{one.parent.name}/{one.name}' for one in tables)]
+
+
+def text(project: Project, name: str) -> dict[str, str | None]:
+    """The file *name* as it stands. The digest is taken first, so a change in between is not saved over.
+
+    Raises:
+        ProjectError: It is none of :func:`files`.
+    """
+    file = _typed(project, name)
+    return {'digest': digest(project, name), 'text': file.read_text(encoding='utf-8') if file.is_file() else ''}
+
+
+def write(project: Project, name: str, typed: Text) -> None:
+    """Write the file *name* as it was typed, once it can be read: by mathspec where it is the model, and as a table where it is one.
+
+    A source or a dashboard that no longer fits does not keep it from being
+    written, because a change may take more than one file. ``check`` names them.
+
+    Raises:
+        ProjectError: It is none of :func:`files`, it has changed since it was read, or its text cannot be read.
+    """
+    _typed(project, name)
+    file = _unchanged(project, name, typed.digest)
     text = typed.text.removesuffix('\n') + '\n'
-    parsed('model.yaml', lambda: mathspec.to_spec(text))
-    _put(project.root / 'model.yaml', text)
+    if name == 'spec.yaml':
+        parsed(name, lambda: mathspec.to_spec(text))
+    elif file.suffix == '.csv':
+        _table(name, text)
+    else:
+        said(name, text, Solving)
+    _put(file, text)
+
+
+def _typed(project: Project, name: str) -> Path:
+    if name not in (there := files(project)):
+        raise ProjectError(f"'{name}' is no file to write here. There are: {', '.join(there)}")
+    return project.root / name
+
+
+def _unchanged(project: Project, name: str, read: str | None) -> Path:
+    if read != digest(project, name):
+        raise ProjectError(f'{name} has changed since this page read it. Read it again, and repeat your change')
+    return project.root / name
+
+
+def _table(name: str, text: str) -> None:
+    """Refuse *text* that is no table, naming the first row that has another number of cells than the head."""
+    rows = [*csv.reader(io.StringIO(text))]
+    if not rows[0]:
+        raise ProjectError(f'{name}: the first line has to name the columns, and it is empty')
+    for at, row in enumerate(rows, 1):
+        if len(row) != len(rows[0]):
+            raise ProjectError(f'{name}: line {at} has {len(row)} cells, and the first has {len(rows[0])}')
 
 
 def _file(project: Project, folder: str, name: str) -> Path:
@@ -221,12 +277,12 @@ def _put(file: Path, text: str) -> None:
         part.write_text(text, encoding='utf-8', newline='\n')
 
 
-def _set(node: CommentedMap, key: str, value: Any, after: str | None = None) -> None:
+def _set(node: CommentedMap, key: str, value: Any, after: str | None = None, *, first: bool = False) -> None:
     """*key* as *value*, left alone where it says so already, and gone where it says nothing."""
     if value in (None, '', {}):
         node.pop(key, None)
     elif key not in node:
-        node.insert(list(node).index(after) + 1 if after in node else len(node), key, value)
+        node.insert(0 if first else list(node).index(after) + 1 if after in node else len(node), key, value)
     elif _text(node[key]) != _text(value):
         node[key] = value
 

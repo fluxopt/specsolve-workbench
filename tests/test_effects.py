@@ -3,17 +3,20 @@
 from pathlib import Path
 
 import pytest
+from conftest import DISPATCH, only
 
-from workbench import dashboards, effects, query, run
+from workbench import dashboards, effects, query, solve
+from workbench.runs import asks, ordered
 from workbench.warehouse import Warehouse
 
-SETTINGS = 'levers: {demand: {default: 1.0}, gas: {default: 1.0}}'
 #: Two scenarios that ask less or more of the same two units, one in which gas is the cheap one, and one without an answer.
 FILES = {
-    'project.yaml': SETTINGS,
-    'bindings/cost.sql': "select unit, case when unit = 'gas' then cost * $gas else cost end as value from raw.units",
-    'scenarios/swap.yaml': 'levers: {gas: 0.1}',
-    'scenarios/dear.yaml': 'levers: {gas: 1.1}',
+    'data/scenario.csv': 'scenario,demand,gas\nbase,1,1.0\ndear,1,1.1\nimpossible,2,1.0\npeak,1.4,1.0\nswap,1,0.1\n',
+    'spec.yaml': DISPATCH['spec.yaml'].replace('cost: {dims: [unit]}', 'cost: {dims: [scenario, unit]}'),
+    'sources/cost.sql': """
+        select scenario, unit, case when unit = 'gas' then cost * gas else cost end as value
+        from raw.units cross join raw.scenario
+        """,
 }
 
 
@@ -21,13 +24,13 @@ FILES = {
 def moved(dispatch, tmp_path: Path):
     """What moves between the scenarios named, over the dispatch project with some of its files changed."""
 
-    def solve(files: dict[str, str | None], *cases: str, of: str = 'quantities') -> dict[str, list[effects.Move]]:
+    def work(files: dict[str, str | None], *cases: str, of: str = 'quantities') -> dict[str, list[effects.Move]]:
         project = dispatch(FILES | files)
         for case in cases:
-            run(project, case, runs=tmp_path / 'runs')
+            solve(project, only(case), runs=tmp_path / 'runs')
         return effects.moved(Warehouse(project, tmp_path / 'runs'), cases, of)
 
-    return solve
+    return work
 
 
 def test_every_move_is_the_number_that_its_own_chart_draws(solved):
@@ -56,7 +59,7 @@ def test_a_cap_is_met_with_wind_in_place_of_gas(solved):
     )
     assert (capex.at, opex.at) == ({'generator': 'wind'}, {'generator': 'gas'})
     assert capex.after > capex.before and opex.after < opex.before
-    yearly = query(project, "select avg(value) from opex join scenarios using (run) where scenario = 'base' and generator = 'gas'", runs=runs)  # fmt: skip
+    yearly = query(project, "select avg(value) from opex where scenario = 'base' and generator = 'gas'", runs=runs)  # fmt: skip
     assert opex.before == pytest.approx(yearly.item()), 'the years of the sweep are averaged, and not added up'
     assert (carbon.before, carbon.at) == (0, {}) and carbon.after < 0
     shares = [move.share for move in found['quantities'].values()]
@@ -81,14 +84,14 @@ def test_an_entry_is_shown_at_the_label_that_has_its_change_and_whole_without_on
 
 #: Twice the output in all but size.
 TRIFLE = {
-    'model.yaml': """
-        dimensions: {time: {dtype: datetime, ordered: true}, unit: {dtype: str}, site: {dtype: str}}
+    'spec.yaml': """
+        dimensions: {scenario: {dtype: str}, time: {dtype: datetime, ordered: true}, unit: {dtype: str}, site: {dtype: str}}
         mappings: {unit: {located: {dim: site}}}
-        parameters: {cost: {dims: [unit]}, size: {dims: [unit], dtype: int}, load: {dims: [time]}}
-        variables: {p: {dims: [time, unit], bounds: {lower: 0, upper: size}}}
+        parameters: {cost: {dims: [scenario, unit]}, size: {dims: [unit], dtype: int}, load: {dims: [scenario, time]}}
+        variables: {p: {dims: [scenario, time, unit], bounds: {lower: 0, upper: size}}}
         expressions:
-          spend: {expression: 0.0001 * sum(p * cost)}
-        constraints: {balance: {dims: [time], expression: "sum(p, over=unit) == load"}}
+          spend: {expression: "0.0001 * sum(p * cost, over=[time, unit])"}
+        constraints: {balance: {dims: [scenario, time], expression: "sum(p, over=unit) == load"}}
         objective: {sense: minimize, expression: sum(p * cost)}
         """,
 }
@@ -110,7 +113,7 @@ TRIFLE = {
 def test_a_trifle_does_not_come_before_what_is_large_in_the_same_unit(
     moved, units: str, other: str, order: list[str], small: bool
 ):
-    found = moved(TRIFLE | {'project.yaml': f'{SETTINGS}\nunits: {units or "{}"}'}, 'base', other)[other]
+    found = moved(TRIFLE | {'units.yaml': units}, 'base', other)[other]
     assert [one.tile.show for one in found] == order, 'what moves most comes first'
     share = next(one.share for one in found if one.tile.show == 'expression.spend')
     assert (share < 0.01) is small
@@ -118,39 +121,39 @@ def test_a_trifle_does_not_come_before_what_is_large_in_the_same_unit(
 
 #: One day of the year is a cold one, and gas is needed on that day alone.
 SEASONS = {
-    'model.yaml': """
-        dimensions: {day: {dtype: str}, unit: {dtype: str}}
-        parameters: {cost: {dims: [unit]}, size: {dims: [unit], dtype: int}, load: {dims: [day]}, often: {dims: [day]}}
-        variables: {p: {dims: [day, unit], bounds: {lower: 0, upper: size}}}
-        constraints: {balance: {dims: [day], expression: "sum(p, over=unit) == load"}}
+    'spec.yaml': """
+        dimensions: {scenario: {dtype: str}, day: {dtype: str}, unit: {dtype: str}}
+        parameters: {cost: {dims: [scenario, unit]}, size: {dims: [unit], dtype: int}, load: {dims: [scenario, day]}, often: {dims: [day]}}
+        variables: {p: {dims: [scenario, day, unit], bounds: {lower: 0, upper: size}}}
+        constraints: {balance: {dims: [scenario, day], expression: "sum(p, over=unit) == load"}}
         objective: {sense: minimize, expression: sum(p * cost * often)}
         """,
     'data/days.csv': 'day,mwh,often\nusual,10,364\ncold,40,1\n',
-    'bindings/day.sql': 'select day from raw.days order by day desc',
-    'bindings/load.sql': 'select day, mwh * $demand as value from raw.days',
-    'bindings/often.sql': 'select day, often as value from raw.days',
-    'bindings/time.sql': None,
-    'bindings/site.sql': None,
-    'bindings/located.sql': None,
+    'sources/day.sql': 'select day from raw.days order by day desc',
+    'sources/load.sql': 'select scenario, day, mwh * demand as value from raw.days cross join raw.scenario',
+    'sources/often.sql': 'select day, often as value from raw.days',
+    'sources/time.sql': None,
+    'sources/site.sql': None,
+    'sources/located.sql': None,
 }
 
 
 @pytest.mark.parametrize(
-    ('weights', 'at', 'after', 'by', 'most'),
+    ('cost', 'at', 'after', 'by', 'most'),
     [
-        pytest.param('{day: often}', {}, 20 + 25.5 / 365, 25.5 / 365, 20 + 25.5 / 365, id='one day of 365'),
+        pytest.param('p * cost * often', {}, 20 + 25.5 / 365, 25.5 / 365, 20 + 25.5 / 365, id='one day of 365'),
         pytest.param(
-            '{}', {'day': 'cold'}, 45.5, 25.5 / 2, (364 * 20 + 45.5) / 2, id='one label of two that count the same'
+            'p * cost', {'day': 'cold'}, 45.5, 25.5 / 2, (20 + 45.5) / 2, id='one label of two that count the same'
         ),
     ],
 )
 def test_a_price_that_moves_on_one_day_moves_the_average_by_what_the_day_stands_for(
-    moved, weights: str, at: dict, after: float, by: float, most: float
+    moved, cost: str, at: dict, after: float, by: float, most: float
 ):
     """The cold day was named with all of its change, as if it stood for as many days as the usual one."""
-    files = SEASONS | {'project.yaml': f'{SETTINGS}\nweights: {weights}'}
+    files = SEASONS | {'spec.yaml': SEASONS['spec.yaml'].replace('p * cost * often', cost)}
     (price,) = moved(files, 'base', 'peak', of='prices')['peak']
-    assert (price.tile.show, price.at) == ('dual.balance', at)
+    assert (price.tile.title, price.at) == ('dual.balance', at)
     assert (price.before, price.after) == pytest.approx((20, after))
     assert price.share == pytest.approx(by / most), 'of the average that there is'
 
@@ -158,9 +161,11 @@ def test_a_price_that_moves_on_one_day_moves_the_average_by_what_the_day_stands_
 def test_a_number_there_is_none_of_moves_nothing(moved):
     """Output per load has no value where the load is zero, in either case."""
     met = 'expressions: {met: {expression: "sum(p, over=unit) / load"}}'
-    model = SEASONS['model.yaml'].replace('constraints:', f'{met}\n        constraints:')
-    files = SEASONS | {'model.yaml': model, 'data/days.csv': 'day,mwh,often\nusual,0,364\ncold,40,1\n'}
-    assert [move.tile.show for move in moved(files, 'base', 'peak')['peak']] == ['primal.p'], 'met is 1 or nothing'
+    model = SEASONS['spec.yaml'].replace('constraints:', f'{met}\n        constraints:')
+    files = SEASONS | {'spec.yaml': model, 'data/days.csv': 'day,mwh,often\nusual,0,364\ncold,40,1\n'}
+    (one,) = moved(files, 'base', 'peak')['peak']
+    assert one.tile.title == 'primal.p', 'met is 1 or nothing'
+    assert one.tile.show == 'sum(often * p, over=day)', 'a day counts for all it stands for'
 
 
 def test_a_rule_that_only_one_case_has_is_told_with_its_price(solved):
@@ -178,15 +183,15 @@ def test_a_case_beside_itself_moves_nothing_and_one_alone_has_no_other(solved):
 
 
 def test_the_reference_comes_first_and_what_has_no_answer_is_left_out(dispatch, tmp_path: Path):
-    project = dispatch(FILES | {'project.yaml': f'{SETTINGS}\nreference: peak'})
+    project = dispatch(FILES | {'dashboards/overview.yaml': '{compare: scenario, reference: peak}'})
     runs = tmp_path / 'runs'
     for scenario in ('swap', 'peak', 'impossible', 'base'):
-        run(project, scenario, runs=runs)
-    run(project, 'base', {'demand': 0.5}, runs=runs)
+        solve(project, only(scenario), runs=runs)
+    solve(project, only('base') | {'time': ['2030-01-01 00:00:00']}, runs=runs)
     warehouse = Warehouse(project, runs)
-    assert list(project.scenarios) == ['peak', 'base', 'dear', 'impossible', 'swap'], 'then by name'
-    everything = ['peak', 'base', 'swap', 'base demand=0.5']
-    assert effects.answered(warehouse) == everything, 'what was tried comes last, and impossible not at all'
+    assert ordered(project, []) == ['peak', 'base', 'dear', 'impossible', 'swap'], 'then as the source has them'
+    everything = ['peak', 'base', 'swap', 'base time=2030-01-01 00:00:00']
+    assert effects.answered(warehouse) == everything, 'a part of one comes last, and impossible not at all'
     assert effects.answered(warehouse, ['swap', 'peak', 'nope']) == ['peak', 'swap'], 'in order, whoever asks'
 
 
@@ -200,7 +205,7 @@ def test_the_effect_of_a_change_has_the_figures_of_both(solved):
 def test_a_run_without_an_answer_has_no_effect_to_tell(dispatch, tmp_path: Path):
     project = dispatch({})
     for scenario in ('base', 'impossible'):
-        run(project, scenario, runs=tmp_path / 'runs')
+        solve(project, only(scenario), runs=tmp_path / 'runs')
     nothing = {'figures': None, 'quantities': [], 'prices': []}
     assert effects.read(project, tmp_path / 'runs', 'base', 'impossible') == nothing
 
@@ -208,13 +213,11 @@ def test_a_run_without_an_answer_has_no_effect_to_tell(dispatch, tmp_path: Path)
 def test_a_project_without_figures_has_the_objective_and_a_sweep_has_none(dispatch, pathway, solved, tmp_path: Path):
     project = dispatch({})
     for scenario in ('base', 'peak', 'impossible'):
-        run(project, scenario, runs=tmp_path / 'runs')
+        solve(project, only(scenario), runs=tmp_path / 'runs')
     rows = effects.figures(Warehouse(project, tmp_path / 'runs')).sort('scenario').rows()
     assert rows == [('base', pytest.approx(3620)), ('peak', pytest.approx(5731))], 'no row for what has no answer'
-    settings = (solved[0].root / 'project.yaml').read_text().replace('figures: headline', '')
-    assert effects.figures(Warehouse(pathway({'project.yaml': settings}), solved[1])) is None, (
-        'four objectives are not one figure'
-    )
+    without = pathway({'dashboards/overview.yaml': None})
+    assert effects.figures(Warehouse(without, solved[1])) is None, 'four objectives are not one figure'
 
 
 def test_the_parts_of_the_cost_add_up_to_it(solved):
@@ -226,4 +229,21 @@ def test_the_parts_of_the_cost_add_up_to_it(solved):
         runs=runs,
     )
     assert parts['parts'].to_list() == pytest.approx(parts['cost'].to_list())
-    assert set(parts['scenario']) == set(project.scenarios)
+    assert set(parts['scenario']) == set(asks(project))
+
+
+def test_what_was_given_otherwise_is_told_once_and_short(solved):
+    warehouse = Warehouse(*solved)
+    given = effects.given(warehouse, effects.answered(warehouse))
+    assert {name: [effects.told(one) for one in some] for name, some in given.items()} == {
+        'carbon_cap': ['cap: 4 of 4 rows'],
+        'cheap_solar': ['invest, generator solar: x 0.6'],
+        'high_demand': ['load: 216 of 288 rows'],
+        'no_new_gas': [],
+    }, 'and what differs by a rule of the model alone has no other input'
+
+
+def test_scenarios_that_were_solved_as_one_have_no_objective_each(dispatch, tmp_path: Path):
+    project = dispatch({})
+    solve(project, only('base', 'peak'), runs=tmp_path / 'runs')
+    assert effects.figures(Warehouse(project, tmp_path / 'runs')) is None

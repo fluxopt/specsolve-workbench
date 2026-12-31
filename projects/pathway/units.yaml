@@ -1,0 +1,12 @@
+# What each quantity is in, and what one label of a scale counts. Nothing is converted, but MW added up over hours
+# are MWh, and a chart says so. A unit of 1 is a count.
+hour: h
+weight: 1
+load: MW
+total: MW
+build: MW
+existing: MW
+p: MW
+emissions: t
+cap: t
+rate: t/MWh

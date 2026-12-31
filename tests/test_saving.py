@@ -7,7 +7,8 @@ import pytest
 
 from workbench import Project, ProjectError, saving
 from workbench.check import check
-from workbench.project import Place, Scenario, Tile
+from workbench.project import Place, Solving, Tile
+from workbench.runs import asks
 
 BOARD = """\
 # What the board meeting looks at.
@@ -245,7 +246,7 @@ def test_a_new_board_is_a_new_file(mine):
 
 
 def test_the_overview_of_a_project_without_one_becomes_a_file_once_it_is_changed(dispatch):
-    root = dispatch({}).root
+    root = dispatch({'dashboards/overview.yaml': None}).root
     given = Project(root).dashboards['overview']
     assert saving.digest(Project(root), 'dashboards/overview.yaml') is None, 'there is no file yet'
     tiles = [saving.Placed(was=at, tile=tile) for at, tile in enumerate(given.tiles)]
@@ -253,7 +254,7 @@ def test_the_overview_of_a_project_without_one_becomes_a_file_once_it_is_changed
     assert (found['there'], found['saved']) == (False, False)
     assert found['tiles'][0]['text'] == '  - title: Key figures\n    summary: figures'
     save(root, tiles[::-1], name='overview', title='Ours', digest=None, filters=given.filters)
-    assert (root / 'dashboards' / 'overview.yaml').read_text().startswith('title: Ours\nfilters: {scenario: many}\n')
+    assert (root / 'dashboards' / 'overview.yaml').read_text().startswith('title: Ours\nfilters: {run: many}\n')
     assert Project(root).dashboards['overview'].tiles == given.tiles[::-1]
 
 
@@ -275,70 +276,118 @@ def test_what_is_refused_leaves_every_file_as_it_was(mine, asked: dict, message:
     assert {file: file.read_bytes() for file in mine.rglob('*') if file.is_file()} == before
 
 
-def test_a_scenario_is_saved_as_a_new_file(mine):
-    one = Scenario(description='solar: cheap', levers={'solar_cost': 0.7}, patches=['no_new_gas'])
-    saving.scenario(Project(mine), 'mine', one)
-    assert Project(mine).scenarios['mine'] == one
-
-
-@pytest.mark.parametrize(
-    ('name', 'one', 'message'),
-    [
-        pytest.param('base', {}, 'exists already', id='taken'),
-        pytest.param('a/b', {}, 'cannot be the name of a file', id='a path'),
-        pytest.param('mine', {'levers': {'nope': 1}}, "no lever 'nope'", id='no such lever'),
-        pytest.param('mine', {'patches': ['nope']}, 'patches/nope.yaml does not exist', id='no such patch'),
-    ],
-)
-def test_a_scenario_that_is_refused_leaves_no_file(mine, name: str, one: dict, message: str):
-    before = {file: file.read_bytes() for file in (mine / 'scenarios').iterdir()}
-    with pytest.raises(ProjectError, match=message):
-        saving.scenario(Project(mine), name, Scenario(**one))
-    assert {file: file.read_bytes() for file in (mine / 'scenarios').iterdir()} == before
-
-
-def rewrite(root: Path, text: str, digest: str | None = 'read') -> None:
+def rewrite(root: Path, text: str, digest: str | None = 'read', file: str = 'spec.yaml') -> None:
     project = Project(root)
-    digest = saving.digest(project, 'model.yaml') if digest == 'read' else digest
-    saving.model(project, saving.Text(digest=digest, text=text))
+    digest = saving.digest(project, file) if digest == 'read' else digest
+    saving.write(project, file, saving.Text(digest=digest, text=text))
 
 
 def test_a_model_is_written_as_it_was_typed(mine):
-    before = (mine / 'model.yaml').read_text()
+    before = (mine / 'spec.yaml').read_text()
     typed = before.replace('p <= total * avail', 'p <= 0.9 * total * avail   # an outage').rstrip()
     rewrite(mine, typed)
-    assert (mine / 'model.yaml').read_text() == typed + '\n', 'every comment and space, and a last line that ends'
-    assert '0.9' in str(Project(mine).case('base').spec.constraints['capacity'].expression)
+    assert (mine / 'spec.yaml').read_text() == typed + '\n', 'every comment and space, and a last line that ends'
+    assert '0.9' in str(Project(mine).spec.constraints['capacity'].expression)
 
 
 @pytest.mark.parametrize(
     ('change', 'digest', 'message'),
     [
         pytest.param(
-            ('p <= total * avail', 'p <= totl * avail'), 'read', "model.yaml: Constraint 'capacity':", id='no such name'
+            ('p <= total * avail', 'p <= totl * avail'), 'read', "spec.yaml: Constraint 'capacity':", id='no such name'
         ),
-        pytest.param(('version: 0', 'version: ['), 'read', 'model.yaml: this is not YAML:', id='no YAML'),
-        pytest.param(('version: 0', 'version: 0'), 'other', 'model.yaml has changed since', id='another file by now'),
-        pytest.param(('version: 0', 'version: 0'), None, 'model.yaml has changed since', id='a file by now'),
+        pytest.param(('version: 0', 'version: ['), 'read', 'spec.yaml: this is not YAML:', id='no YAML'),
+        pytest.param(('version: 0', 'version: 0'), 'other', 'spec.yaml has changed since', id='another file by now'),
+        pytest.param(('version: 0', 'version: 0'), None, 'spec.yaml has changed since', id='a file by now'),
     ],
 )
 def test_a_model_that_is_refused_leaves_the_file_alone(mine, change: tuple, digest: str | None, message: str):
-    before = (mine / 'model.yaml').read_text()
+    before = (mine / 'spec.yaml').read_text()
     assert change[0] in before, 'the text that is changed is there'
     with pytest.raises(ProjectError) as refused:
         rewrite(mine, before.replace(*change), digest)
     assert message in str(refused.value)
-    assert (mine / 'model.yaml').read_text() == before
+    assert (mine / 'spec.yaml').read_text() == before
+
+
+def resolved(root: Path, **arguments) -> None:
+    project = Project(root)
+    now = project.solving.model_dump() | arguments
+    saving.solving(project, saving.Arguments(digest=saving.digest(project, 'solve.yaml'), arguments=now))
+
+
+def test_an_argument_is_all_that_changes(mine):
+    before = (mine / 'solve.yaml').read_text()
+    resolved(mine)
+    assert (mine / 'solve.yaml').read_text() == before, 'what says so already stays as it is'
+    resolved(mine, start=None, solver_options={'time_limit': 60})
+    assert (mine / 'solve.yaml').read_text() == before + 'solver_options: {time_limit: 60}\nstart:\n', 'comments too'
+    resolved(mine, start='previous', solver_options=None)
+    assert (mine / 'solve.yaml').read_text() == before, 'what specsolve does by default is not said'
+
+
+def test_a_model_is_solved_in_windows_and_as_one_again(dispatch):
+    root = dispatch({}).root
+    window = {'each': 'window', 'dim': 'time', 'horizon': 1, 'lookahead': 0}
+    resolved(root, over=window)
+    assert (root / 'solve.yaml').read_text() == 'over: {each: window, dim: time, horizon: 1, lookahead: 0}\n'
+    resolved(root, over=window | {'horizon': [1, 1]})
+    assert Project(root).solving.over['horizon'] == [1, 1]
+    resolved(root, over=None)
+    assert Project(root).solving == Solving()
+
+
+@pytest.mark.parametrize(
+    ('over', 'message'),
+    [
+        pytest.param({'each': 'window', 'dim': 'time', 'horizon': 0, 'lookahead': 0}, 'solve.yaml: over: every window must keep at least one label', id='no axis'),
+        pytest.param({'each': 'window', 'dim': 'unit', 'horizon': 1, 'lookahead': 0}, "solve.yaml: over: each: window cannot cut 'unit'", id='one that does not fit the model'),
+    ],
+)  # fmt: skip
+def test_an_axis_that_is_refused_is_not_written(dispatch, over: dict, message: str):
+    root = dispatch({}).root
+    with pytest.raises(ProjectError) as refused:
+        resolved(root, over=over)
+    assert message in str(refused.value)
+    assert not (root / 'solve.yaml').exists()
 
 
 def test_a_path_is_no_model(mine):
     """mathspec reads a text of one line as the path of a file."""
     with pytest.raises(ProjectError, match='not a mapping of sections'):
-        rewrite(mine, str(mine / 'model.yaml'))
+        rewrite(mine, str(mine / 'spec.yaml'))
 
 
 def test_a_model_may_leave_the_rest_of_the_project_behind(mine):
     """A change of a name goes through every file that has it, and the model is the first."""
-    before = (mine / 'model.yaml').read_text()
+    before = (mine / 'spec.yaml').read_text()
     rewrite(mine, before.replace('emissions', 'co2'))
-    assert any('emissions' in problem for problem in check(Project(mine))), 'the files that still have the old name'
+    assert any('emissions' in problem for problem in check(Project(mine), mine / 'runs')), (
+        'the files that still have the old name'
+    )
+
+
+def test_a_table_is_written_as_it_was_typed(mine):
+    before = (mine / 'data' / 'scenario.csv').read_text()
+    rewrite(mine, before + '6,mine,high,0.6,none', file='data/scenario.csv')
+    assert (mine / 'data' / 'scenario.csv').read_text() == before + '6,mine,high,0.6,none\n'
+    assert list(asks(Project(mine)))[-1] == 'mine', 'and is one more scenario'
+
+
+@pytest.mark.parametrize(
+    ('file', 'text', 'message'),
+    [
+        pytest.param('data/scenario.csv', 'position,scenario\n1,base,2\n', 'data/scenario.csv: line 2 has 3 cells, and the first has 2', id='a cell too many'),
+        pytest.param('data/scenario.csv', '', 'data/scenario.csv: the first line has to name the columns, and it is empty', id='nothing'),
+        pytest.param('solve.yaml', 'solvers: {}', 'solve.yaml: solvers: Extra inputs are not permitted', id='no such key'),
+        pytest.param('data/new.csv', 'a\n1\n', "'data/new.csv' is no file to write here", id='no such file'),
+        pytest.param('../secret.csv', 'a\n1\n', "'../secret.csv' is no file to write here", id='a file elsewhere'),
+        pytest.param('sources/avail.py', 'import os', "'sources/avail.py' is no file to write here", id='a program'),
+    ],
+)  # fmt: skip
+def test_a_file_that_is_refused_is_left_alone(mine, file: str, text: str, message: str):
+    before = {one: one.read_bytes() for one in mine.rglob('*') if one.is_file()}
+    with pytest.raises(ProjectError) as refused:
+        rewrite(mine, text, file=file)
+    assert message in str(refused.value)
+    assert {one: one.read_bytes() for one in mine.rglob('*') if one.is_file()} == before

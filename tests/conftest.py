@@ -4,18 +4,24 @@ import subprocess
 import sys
 from collections.abc import Callable
 from pathlib import Path
+from typing import Any
 
+import polars as pl
 import pytest
+import yaml
 
-from workbench import Project, run
+from workbench import Project, solve
+from workbench.runs import asks
 
 PATHWAY = Path(__file__).parents[1] / 'projects' / 'pathway'
 
 #: A project that is one solve rather than a sweep, over the types pathway has none of: a datetime, a mapping, parquet.
 DISPATCH = {
-    'project.yaml': 'levers: {demand: {default: 1.0}}',
-    'model.yaml': """
+    'dashboards/overview.yaml': 'compare: scenario\n',
+    'data/scenario.csv': 'scenario,demand\nbase,1.0\nimpossible,2.0\npeak,1.4\n',
+    'spec.yaml': """
         dimensions:
+          scenario: {dtype: str}
           time: {dtype: datetime, ordered: true}
           unit: {dtype: str}
           site: {dtype: str}
@@ -24,26 +30,32 @@ DISPATCH = {
         parameters:
           cost: {dims: [unit]}
           size: {dims: [unit], dtype: int}
-          load: {dims: [time]}
+          load: {dims: [scenario, time]}
         variables:
-          p: {dims: [time, unit], bounds: {lower: 0, upper: size}}
+          p: {dims: [scenario, time, unit], bounds: {lower: 0, upper: size}}
         constraints:
-          balance: {dims: [time], expression: "sum(p, over=unit) == load"}
+          balance: {dims: [scenario, time], expression: "sum(p, over=unit) == load"}
         objective: {sense: minimize, expression: sum(p * cost)}
         """,
     'data/units.csv': 'unit,site,cost,size\ncoal,north,20,50\ngas,south,45.5,80\n',
     'data/demand.csv': 'time,mw\n2030-01-01 01:00:00,90\n2030-01-01 00:00:00,40\n',
-    'bindings/time.sql': 'select time from raw.demand order by time',
-    'bindings/unit.sql': 'select unit from raw.units order by unit',
-    'bindings/site.sql': 'select distinct site from raw.units order by site',
-    'bindings/unit.located.sql': 'select unit, site as located from raw.units',
-    'bindings/cost.sql': 'select unit, cost as value from raw.units',
-    'bindings/size.sql': 'select unit, size as value from raw.units',
-    'bindings/load.sql': 'select time, mw * $demand as value from raw.demand',
-    'scenarios/base.yaml': '',
-    'scenarios/peak.yaml': 'levers: {demand: 1.4}',
-    'scenarios/impossible.yaml': 'levers: {demand: 2}',
+    'sources/scenario.sql': 'select scenario from raw.scenario order by scenario',
+    'sources/time.sql': 'select time from raw.demand order by time',
+    'sources/unit.sql': 'select unit from raw.units order by unit',
+    'sources/site.sql': 'select distinct site from raw.units order by site',
+    'sources/unit.located.sql': 'select unit, site as located from raw.units',
+    'sources/cost.sql': 'select unit, cost as value from raw.units',
+    'sources/size.sql': 'select unit, size as value from raw.units',
+    'sources/load.sql': 'select scenario, time, mw * demand as value from raw.demand cross join raw.scenario',
 }
+
+
+def added(sections: str) -> dict[str, str]:
+    """The model of ``DISPATCH`` with what *sections* have more, as a file to write over it."""
+    model = yaml.safe_load(DISPATCH['spec.yaml'])
+    for section, entries in yaml.safe_load(sections).items():
+        model.setdefault(section, {}).update(entries)
+    return {'spec.yaml': yaml.safe_dump(model, sort_keys=False)}
 
 
 def write(root: Path, files: dict[str, str | None]) -> Project:
@@ -56,6 +68,34 @@ def write(root: Path, files: dict[str, str | None]) -> Project:
         else:
             file.write_text(text, encoding='utf-8')
     return Project(root)
+
+
+def ask(root: Path, **scenarios: dict[str, Any] | None) -> Project:
+    """The project at *root* with what is given in the row of each of *scenarios*, a new one being the first otherwise, and one given as ``None`` gone."""
+    file = root / 'data' / 'scenario.csv'
+    rows = {row['scenario']: row for row in pl.read_csv(file).to_dicts()}
+    first = next(iter(rows.values()))
+    for name, given in scenarios.items():
+        if given is None:
+            del rows[name]
+        else:
+            last = {'position': len(rows) + 1} if 'position' in first else {}
+            rows[name] = rows.get(name, first | {'scenario': name} | last) | given
+    pl.DataFrame([*rows.values()], infer_schema_length=None, strict=False).write_csv(file)
+    return Project(root)
+
+
+def taken(archive: Path, root: Path) -> Project:
+    """The project at *root* that has the spec and the sources of *archive*, as somebody copies them, and its axis."""
+    shutil.copytree(archive / 'sources', root / 'sources')
+    shutil.copy(archive / 'spec.yaml', root)
+    axis = archive / 'axis.json'
+    return write(root, {'solve.yaml': f'over: {axis.read_text()}'} if axis.is_file() else {})
+
+
+def only(*scenarios: str) -> dict[str, list[str]]:
+    """What selects these scenarios and no other."""
+    return {'scenario': [*scenarios]}
 
 
 def git(root: Path, *command: str) -> str:
@@ -96,7 +136,7 @@ def dispatch(tmp_path: Path) -> Callable[[dict[str, str | None]], Project]:
 @pytest.fixture
 def home(dispatch, tmp_path: Path) -> Project:
     """The dispatch project, committed in a folder of a repository that has an ``origin``."""
-    project = dispatch({'../.gitignore': 'runs/\n*.secret\n', 'scenarios/impossible.yaml': None})
+    project = ask(dispatch({'../.gitignore': 'runs/\n*.secret\n'}).root, impossible=None)
     git(tmp_path, 'init', '--bare', '-b', 'main', 'origin.git')
     git(tmp_path, 'init', '-b', 'main')
     git(tmp_path, 'config', 'user.name', 'somebody')
@@ -140,6 +180,6 @@ def gh(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
 def solved(tmp_path_factory: pytest.TempPathFactory) -> tuple[Project, Path]:
     """The pathway project as committed, with every scenario solved once for the whole session."""
     project, runs = Project(PATHWAY), tmp_path_factory.mktemp('runs')
-    for scenario in project.scenarios:
-        run(project, scenario, runs=runs)
+    for select in asks(project).values():
+        solve(project, select, runs=runs)
     return project, runs

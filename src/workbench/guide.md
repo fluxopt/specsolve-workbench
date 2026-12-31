@@ -1,52 +1,78 @@
 # Working in a project folder
 
-A project folder is an optimisation model with its data, its scenarios and its charts, all of it
-files. You change the files, check them, solve what a change touches, and say what came of it.
+A project folder is an optimisation model with its data and its charts, all of it files. Each of
+them is there only where it is needed: a folder with nothing but `runs/` is a project too, whose
+results can be queried and drawn. You change the files, check them, solve what a change touches,
+and say what came of it.
 
 ## The loop
 
 ```bash
 workbench check                    # every problem in every file, without a solve; run it after each change
-workbench status                   # which scenarios a change has touched: current, changed or unsolved
-workbench run cheap_solar          # solve one, or all of them without a name; what is solved is read back
-workbench review --branch          # what your change does to each scenario it touches, before and now
-workbench compare base cheap_solar # what two scenarios ask differently, and what comes of it
+workbench status                   # which cases a change has touched: current, changed or unsolved
+workbench solve                    # solve the spec with its sources in one call; what is solved is read back
+workbench solve scenario=base      # only this label of a dimension, or several as scenario=base,cheap_solar
+workbench solve snapshot=2030-01-01..2030-01-07 # all from one label to another; a day is all of its times
+workbench review --branch          # what your change does to each case it touches, before and now
+workbench compare base cheap_solar # what two cases were given otherwise, and what comes of it
+workbench evaluate "sum(p, over=hour)" # an expression at the solution of every case; without over= it adds up the cases too
 workbench query headline           # a view, or one SELECT in quotes
 ```
 
 Each prints JSON with `--json`, and exits with 1 and the problems where there are any. Solve what
 your change touches before you call it done, and review it. A run can take minutes, so solve the
-scenario that shows the effect first.
+one label that shows the effect first.
+
+## Cases
+
+What is put beside another is a case. `dashboards/overview.yaml` says what they are, as `compare`,
+with the name of a dimension, such as `compare: scenario`. Every label of it is a case then, whether
+it was solved with the others or alone. Without `compare`, each run is a case of its own.
+
+A scenario is therefore nothing but a label of a dimension that the model declares and the data
+fills. To add one, add its rows to the tables under `data/` that have a column for it. To have it
+differ in one more number, give that parameter the dimension in `spec.yaml` and in its source. To
+have it differ by a rule, write the rule with a `where`, as `where: scenario == 'no_new_gas'`. Any
+other dimension can be compared the same way.
 
 ## The files
 
+A solve is one call, `specsolve.solve_over(spec, sources, over, …)`, and the first four rows are its
+arguments. The others say what is drawn.
+
 | File | What it is | When to change it |
 |---|---|---|
-| `project.yaml` | the levers, the sweep, the solver, weights, units, key figures, colours | a new lever, or a unit of a new quantity |
-| `model.yaml` | the spec, in the language of mathspec | the maths of every scenario changes |
-| `patches/<name>.yaml` | a change of the spec, laid over it by the scenarios that name it | one scenario has other maths |
-| `scenarios/<name>.yaml` | `description`, `levers: {name: value}`, `patches: [name]` | another case |
-| `data/` | raw tables, csv or parquet | other numbers; say where they are from |
-| `bindings/<name>.sql` | the query that makes one input of the spec from `raw.<file>` | an input is new, or is made in another way |
+| `spec.yaml` | the spec, in the language of mathspec | the maths changes |
+| `sources/<name>` | one for each name that the spec declares: a table, `.csv` or `.parquet`, or `.sql` or `.py`, which makes it from `raw.<file>` | an input is new, has other numbers, or is made in another way |
+| `data/` | raw tables, csv or parquet, for `sources/` to read | other numbers, or one more scenario; say where they are from |
+| `solve.yaml` | the other arguments, by their own names, where the model is not one solve by highs: `over`, `solver_name`, `solver_options`, `start` | another axis, another carry, a solver option |
 | `places/<dimension>.sql` | where its labels are: the label, `lon`, `lat` | a map |
-| `views/<name>.sql` | a query over the runs | a number that no entry of the spec has |
+| `units.yaml` | what each entry is in, and what a label of a scale counts: `{p: MW, hour: h}` | a new quantity |
+| `views/<name>.sql` | a query over the runs | a table that no entry and no expression gives |
 | `dashboards/<name>.yaml` | a board: `title`, `description`, `filters`, `tiles` | a chart somebody should see |
+| `dashboards/overview.yaml` | the board to start on, and for all of them `compare`, the dimension whose labels are the cases, `figures`, the view with the key figures, `colors` and `reference`, the case that the others are held against | another key figure or colour |
 
-`runs/` is what was solved. Never write there.
+`runs/` is what was solved. Never write there. A folder in it that has no `.json` beside it is an
+archive that somebody else solved and put there. It is a case by the name of its folder, or has one
+for each label of what is compared.
 
-- A parameter's binding returns its dimensions and `value`, and a dimension's its labels in order.
-  A lever is `$name` in it. `workbench inputs base <name>` prints what a binding returns.
-- A quantity of the model belongs in a named expression of `model.yaml`, and not in a view.
+- A parameter's source has its dimensions and `value`, and a dimension's its labels in order.
+  `workbench sources <name> scenario=base` prints one as a solve gets it.
+- A number that the entries give, such as `sum(weight * p, over=day)`, is the `show` of a tile. One
+  that several charts need belongs in a named expression of `spec.yaml`, and not in a view.
 - Look at a file of the same kind before you write a new one. Keep its style, and its comments.
 - Change as little as does it. The change is read by a person, next to its effect on the results.
 
 ## The tables of a query
 
-`scenarios` has a row for each scenario with its `run`, and `solves` one for each solve with its
-`objective`. An entry of the spec is `primal.<variable>`, `dual.<constraint>`, `expression.<name>`,
-`source.<input>`, or `terms.<constraint>` for the terms of an equation. Each has its dimensions,
-`value` and `run`, so `join scenarios using (run)` says which scenario a row is of. A query that
-names a table there is none of is answered with those there are.
+Every table has the case it is of in its first column, which is called as what is compared:
+`scenario` with `compare: scenario`, and `run` without. `cases` has a row for each with its
+`archive`, whether it has a solution, as `answered`, and how many were solved `together`. `records`
+has one for each solve with its `objective`, which is null where several cases were solved as one.
+An entry of the spec is `primal.<variable>`, `dual.<constraint>`, `expression.<name>`,
+`source.<name>`, `terms.<constraint>` for the terms of an equation, or `evaluate."<expression>"`
+for any expression over them. Each has its dimensions and `value`, so two are joined by the case
+and what else they share, as `using (scenario, year)`. A query that names a table there is none of is answered with those there are.
 
 ## A change beside the project
 
@@ -59,7 +85,7 @@ workbench draft propose --title 'Solar costs half as much' --text '…'   # comm
 ```
 
 Propose a change only if you were asked to. The pull request says by itself what the change does to
-the results of each scenario that is solved, so solve them first. The text is for why.
+the results of each case that is solved, so solve them first. The text is for why.
 
 ## Tiles
 

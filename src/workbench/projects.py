@@ -37,7 +37,22 @@ def known() -> list[Path]:
         written = json.loads(_list().read_text(encoding='utf-8'))
     except (FileNotFoundError, json.JSONDecodeError):
         return []
-    return [Path(one) for one in written if (Path(one) / 'project.yaml').is_file()]
+    return [root for root in map(Path, written) if there(root, root / 'runs')]
+
+
+def there(root: Path, runs: Path) -> bool:
+    """Whether *root* is a project: it has a model to solve, or *runs* is a folder of what is solved already."""
+    return (root / 'spec.yaml').is_file() or runs.is_dir()
+
+
+def held(root: Path, runs: Path) -> None:
+    """Hold on to a folder that is no project.
+
+    Raises:
+        ProjectError: There is nothing in it to solve or to show.
+    """
+    if not there(root, runs):
+        raise ProjectError(f'{root} has no spec.yaml to solve, and {runs} is no folder of runs')
 
 
 def opened(root: Path) -> None:
@@ -71,7 +86,7 @@ def find(named: str) -> Path:
 def ours(root: Path) -> None:
     """Hold on to a folder that somebody else on this machine has made.
 
-    To open a project is to run it: its bindings may be Python, and git does
+    To open a project is to run it: its sources may be Python, and git does
     what the settings of its repository say. Everybody on a shared machine can
     ask a server on it to open a folder, and none may have it run their own.
 
@@ -87,7 +102,7 @@ def ours(root: Path) -> None:
 
 def examples() -> dict[str, str]:
     """What a new project can start as: the name of each example, and what it is a model of."""
-    return {root.name: _about(root) for root in sorted(_examples().iterdir()) if (root / 'project.yaml').is_file()}
+    return {root.name: _about(root) for root in sorted(_examples().iterdir()) if (root / 'spec.yaml').is_file()}
 
 
 def new(folder: Path, example: str) -> Project:
@@ -99,8 +114,8 @@ def new(folder: Path, example: str) -> Project:
     Raises:
         ProjectError: No such example, a folder that has something in it, or what git refuses.
     """
-    if example not in (there := examples()):
-        raise ProjectError(f"There is no example '{example}'. The examples are: {', '.join(there)}")
+    if example not in (offered := examples()):
+        raise ProjectError(f"There is no example '{example}'. The examples are: {', '.join(offered)}")
     folder = folder.expanduser().absolute()
     if folder.exists() and (not folder.is_dir() or any(folder.iterdir())):
         raise ProjectError(f'{folder} has something in it already. Choose a new folder')
@@ -111,7 +126,7 @@ def new(folder: Path, example: str) -> Project:
     except OSError as error:
         raise ProjectError(f'{folder} cannot be written: {error.strerror}') from error
     (folder / '.gitignore').write_text(
-        '# What `workbench run` writes.\nruns/\n__pycache__/\n', encoding='utf-8', newline='\n'
+        '# What `workbench solve` writes.\nruns/\n__pycache__/\n', encoding='utf-8', newline='\n'
     )
     project = Project(folder)
     if git.here() and git.asked(project.root, 'rev-parse', '--git-dir') is None:
@@ -127,7 +142,7 @@ def _examples() -> Path:
 
 def _about(root: Path) -> str:
     """The first sentence of what the model of *root* says of itself."""
-    said = yaml.safe_load((root / 'model.yaml').read_text(encoding='utf-8')).get('description', '')
+    said = yaml.safe_load((root / 'spec.yaml').read_text(encoding='utf-8')).get('description', '')
     return re.split(r'(?<=\.)\s', ' '.join(said.split()), maxsplit=1)[0]
 
 

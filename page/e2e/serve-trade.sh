@@ -3,10 +3,11 @@ set -e
 cd "$(dirname "$0")/../.."
 work=$(mktemp -d)
 cp -r projects/trade "$work/trade"
-rm -rf "$work/trade/runs" "$work/trade/scenarios/dear_carbon.yaml"
-sed -i.before 's/step: {default: 3/step: {default: 6/' "$work/trade/project.yaml"
-rm "$work/trade/project.yaml.before"
-uv run workbench run --project "$work/trade" --runs "$work/runs" base &
-uv run workbench run --project "$work/trade" --runs "$work/runs" more_grid no_trade
+rm -rf "$work/trade/runs"
+sed -i.before '/dear_carbon/d' "$work/trade/data/scenario.csv"
+rm "$work/trade/data/scenario.csv.before"
+printf 'hours\n6\n' > "$work/trade/data/step.csv"
+uv run workbench solve --project "$work/trade" --runs "$work/runs" scenario=base &
+for one in more_grid no_trade; do uv run workbench solve --project "$work/trade" --runs "$work/runs" scenario=$one; done
 wait $!
 exec uv run workbench serve --project "$work/trade" --runs "$work/runs" --port 8769

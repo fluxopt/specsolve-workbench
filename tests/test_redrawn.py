@@ -4,9 +4,9 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from conftest import git, write
+from conftest import ask, git, only, write
 
-from workbench import Project, ProjectError, changes, dashboards, redrawn, run
+from workbench import Project, ProjectError, changes, dashboards, redrawn, solve
 
 BOARD = """
 title: Units
@@ -20,9 +20,8 @@ tiles:
 FILES = {
     '../.gitignore': 'runs/\n',
     'dashboards/units.yaml': BOARD,
-    'views/bill.sql': 'select scenario, sum(objective) as cost from scenarios join solves using (run) group by all',
+    'views/bill.sql': 'select scenario, sum(objective) as cost from records group by all',
     'views/dear.sql': 'select scenario, cost from bill where cost > 0',
-    'scenarios/impossible.yaml': None,
 }
 PEAK = {'scenario': ['peak']}
 
@@ -30,12 +29,12 @@ PEAK = {'scenario': ['peak']}
 @pytest.fixture
 def boards(dispatch, tmp_path: Path) -> Project:
     """The dispatch project with a dashboard, solved and committed."""
-    project = dispatch(FILES)
+    project = ask(dispatch(FILES).root, impossible=None)
     git(tmp_path, 'init', '-b', 'main')
     git(tmp_path, 'add', 'dispatch', '.gitignore')
     git(tmp_path, 'commit', '-m', 'start')
-    for scenario in project.scenarios:
-        run(project, scenario, runs=project.root / 'runs')
+    for scenario in ('base', 'peak'):
+        solve(project, only(scenario), runs=project.root / 'runs')
     return project
 
 
@@ -96,7 +95,7 @@ def test_a_tile_in_another_place_draws_what_it_did(boards):
 
 
 def test_a_tile_changes_with_its_query_and_with_one_that_it_reads(boards):
-    twice = 'select scenario, 2 * sum(objective) as cost from scenarios join solves using (run) group by all'
+    twice = 'select scenario, 2 * sum(objective) as cost from records group by all'
     found = change(boards, {'views/bill.sql': twice})
     assert told(found) == [('Bill', 'Bill', ['views/bill.sql'])]
     was, now = (found['tiles'][0][side]['rows'].sort('scenario')['cost'] for side in ('was', 'now'))
@@ -113,17 +112,17 @@ def test_a_tile_changes_with_its_query_and_with_one_that_it_reads(boards):
 def test_each_side_is_over_the_results_of_its_time(boards):
     """And one that names what the model has no longer is still drawn as it was."""
     renamed = {
-        'model.yaml': (boards.root / 'model.yaml').read_text().replace('p: {dims', 'output: {dims').replace('sum(p', 'sum(output'),
+        'spec.yaml': (boards.root / 'spec.yaml').read_text().replace('p: {dims', 'output: {dims').replace('sum(p', 'sum(output'),
         'dashboards/units.yaml': BOARD.replace('show: p,', 'show: output,'),
-        'scenarios/peak.yaml': 'levers: {demand: 1.2}',
     }  # fmt: skip
-    project = write(boards.root, renamed)
+    write(boards.root, renamed)
+    project = ask(boards.root, peak={'demand': 1.2})
     found = change(project, {}, chosen=PEAK)
     was, now = found['tiles'][0]['was'], found['tiles'][0]['now']
     assert was['rows']['value'].sum() == pytest.approx(1.4 * 130)
     assert 'output' in now['problem'], 'it is not solved yet'
     assert found['tiles'][0]['by'] == ['show'], 'and its filter is what it was'
-    run(project, 'peak', runs=project.root / 'runs')
+    solve(project, only('peak'), runs=project.root / 'runs')
     found = change(project, {}, chosen=PEAK)
     was, now = found['tiles'][0]['was'], found['tiles'][0]['now']
     assert [side['rows']['value'].sum() for side in (was, now)] == pytest.approx([1.4 * 130, 1.2 * 130])
@@ -142,7 +141,7 @@ def test_a_board_that_is_new_and_one_that_is_gone(boards):
 
 
 def test_the_overview_was_there_before_its_file(boards):
-    found = change(boards, {'dashboards/overview.yaml': BOARD}, 'overview')
+    found = change(boards, {'dashboards/overview.yaml': f'compare: scenario\n{BOARD}'}, 'overview')
     assert told(found)[-2:] == [('Key figures', None, []), ('What makes the difference', None, [])]
     assert found['by'] == ['title', 'description']
 
@@ -157,5 +156,6 @@ def test_a_board_that_could_not_be_read_says_so(boards):
 
 
 def test_what_draws_nothing_reaches_no_board(boards):
-    write(boards.root, {'scenarios/peak.yaml': 'levers: {demand: 1.2}', 'views/other.sql': 'select 1 as one'})
+    write(boards.root, {'views/other.sql': 'select 1 as one'})
+    ask(boards.root, peak={'demand': 1.2})
     assert changes.read(Project(boards.root), boards.root / 'runs')['boards'] == []

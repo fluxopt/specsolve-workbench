@@ -10,23 +10,23 @@ test.beforeEach(({ page }) => {
 type Row = Record<string, string | number>
 const rowsOf = async (request: APIRequestContext, tile: object): Promise<Row[]> =>
   (await (await request.post('/api/tile', { data: { tile: { title: 't', mark: 'table', ...tile } } })).json()).rows
-const PRICE = '/#/explore?show=dual.balance&case=base&case=carbon_cap'
+const PRICE = '/#/explore?show=dual(balance)%20/%20weight&case=base&case=carbon_cap'
 
 test('the typical days are sorted into a year, and the pointer says what holds for how long', async ({ page, request }) => {
   await page.goto(PRICE)
   await page.getByRole('button', { name: 'Duration curve', exact: true }).click()
-  await expect(page.locator('main')).toContainText('Sorted from the highest, over hour (24) and day (3, counted by weight). At year 2045.')
+  await expect(page.locator('main')).toContainText('Sorted from the highest, over hour (24) and day (3), each for as long as weight says. At year 2045.')
   for (const dim of ['hour', 'day']) await expect(column(page, dim)).toContainText('Sorted')
   await expect(page.locator('main figure svg text').filter({ hasText: /^h$/ }), 'what the hours of the days come to').toHaveCount(1)
 
   const at = { year: 2045 }
-  const prices = await rowsOf(request, { show: 'dual.balance', x: 'hour', color: 'day', facet: 'scenario', at: { ...at, scenario: ['base', 'carbon_cap'] } })
+  const prices = await rowsOf(request, { show: 'dual(balance) / weight', x: 'hour', color: 'day', facet: 'scenario', at: { ...at, scenario: ['base', 'carbon_cap'] } })
   const weights = Object.fromEntries((await rowsOf(request, { show: 'weight', x: 'day', at: { scenario: 'base' } })).map((row) => [row.day, row.value as number]))
   expect(prices, 'two scenarios of three days').toHaveLength(144)
   const lasts = (scenario: string, than: (price: number) => boolean) =>
     prices.filter((row) => row.scenario === scenario && than(row.value as number)).reduce((sum, row) => sum + weights[row.day!]!, 0)
 
-  const curve = { show: 'dual.balance', mark: 'line', duration: ['hour', 'day'], color: 'scenario', at: { ...at, scenario: ['base', 'carbon_cap'] } }
+  const curve = { show: 'dual(balance) / weight', mark: 'line', duration: ['hour', 'day'], lasts: 'weight', color: 'scenario', at: { ...at, scenario: ['base', 'carbon_cap'] } }
   const ends = (await rowsOf(request, curve)).map((row) => row.duration as number)
   const box = (await page.locator('main figure svg path[stroke-width="2"]').first().boundingBox())!
   const tip = page.getByRole('status', { name: /^for / })
@@ -81,7 +81,7 @@ test('a drag over a curve does nothing, because its hours are not beside each ot
 })
 
 test('a curve goes to a board, comes back to the explorer, and its numbers are three columns', async ({ page, request }) => {
-  const tile = { title: 'Sorted price', show: 'dual.balance', mark: 'line', duration: ['hour', 'day'], color: 'scenario', at: { year: 2045 } }
+  const tile = { title: 'Sorted price', show: 'dual(balance) / weight', mark: 'line', duration: ['hour', 'day'], lasts: 'weight', color: 'scenario', at: { year: 2045 } }
   const body = { digest: null, title: 'Sorted', filters: { scenario: 'many' }, tiles: [{ tile }] }
   expect((await request.put('/api/dashboards/sorted', { data: body })).ok()).toBe(true)
   const [{ duration, x }] = (await (await request.get('/api/dashboards/sorted')).json()).tiles
@@ -103,7 +103,7 @@ test.describe('of a year', () => {
     const region = page.getByRole('region', { name: 'Price, from the highest hour', exact: true })
     await region.scrollIntoViewIfNeeded()
     await expect(region.locator('figure svg path[stroke-width="2"]').first()).toBeVisible()
-    const { rows, lasting } = await (await request.post('/api/tile', { data: { tile: { title: 't', show: 'load', mark: 'line', duration: ['snapshot'], over: { bus: 'sum' }, at: { scenario: 'base' } } } })).json()
+    const { rows, lasting } = await (await request.post('/api/tile', { data: { tile: { title: 't', show: 'load', mark: 'line', duration: ['snapshot'], lasts: 'hours', over: { bus: 'sum' }, at: { scenario: 'base' } } } })).json()
     expect([rows.at(-1).duration, lasting]).toEqual([8760, 'h'])
     expect(rows.length, 'as many points as a chart has pixels for').toBeLessThan(802)
   })

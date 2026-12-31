@@ -18,7 +18,6 @@ from pathlib import Path
 from typing import Any
 
 import polars as pl
-import specsolve as sps
 from mathspec import program
 
 # The one spelling of a node that mathspec reads back as the same node. It has no public name yet.
@@ -26,8 +25,9 @@ from mathspec._spelling import spelled
 from mathspec.errors import MathSpecError
 from mathspec.spec import Spec
 
-from workbench import nature
-from workbench.project import ProjectError, Settings, whole
+from workbench import maths, nature
+from workbench.project import ProjectError
+from workbench.units import Units
 
 #: The column that says which term a number is of.
 TERM = 'term'
@@ -35,8 +35,6 @@ TERM = 'term'
 KEPT = '.terms-1'
 #: How many labels a sum may have for each to be a term of its own. A chart has no more colours.
 MANY = 8
-
-_NAMED = (program.ParameterReference, program.VariableReference, program.ExpressionReference)
 
 
 @dataclass(frozen=True)
@@ -102,7 +100,7 @@ def of(spec: Spec, name: str, sweep: Mapping[str, Any] | None = None) -> list[Te
     Args:
         spec: The spec that declares it.
         name: A constraint.
-        sweep: The project's sweep, if there is one.
+        sweep: How the spec is solved slice by slice, if it is.
 
     Raises:
         ProjectError: It is a limit, or its terms cannot be told apart.
@@ -143,10 +141,19 @@ def refused(spec: Spec, sweep: Mapping[str, Any] | None = None) -> dict[str, str
     return found
 
 
-def unit(terms: Sequence[Term], settings: Settings) -> str | None:
-    """What the terms are in, which is what any one of them is in that is an entry of its own."""
-    named = [one.each.name for one in terms if isinstance(one.each, _NAMED)]
-    return next((found for name in named if (found := settings.units.get(name))), None)
+def unit(units: Units, written: str, table: str, sweep: Mapping[str, Any] | None = None) -> str | None:
+    """What *table* is in, before any of its numbers are put together, where *units* say enough to know.
+
+    An expression follows from what it is made of, and the terms of a balance are in what any one of them is in.
+
+    Raises:
+        ProjectError: It is an expression that :func:`workbench.maths.read` refuses.
+    """
+    spec, (schema, _, name) = nature.loaded(written), table.partition('.')
+    found = units.entry(spec, table, maths.body(written, table, sweep))
+    if found or schema != 'terms' or name not in spec.constraints:
+        return found
+    return next((one for term in of(spec, name, sweep) if (one := units.of(spec, term.node))), None)
 
 
 def parts(archive: Path, name: str, sweep: Mapping[str, Any] | None = None) -> list[Part]:
@@ -175,29 +182,21 @@ def kept(runs: Path, run: str, name: str, sweep: Mapping[str, Any] | None = None
     Raises:
         ProjectError: As :func:`of`, or specsolve does not read the archive.
     """
-    archive, file = runs / run, runs / KEPT / run / f'{name}.parquet'
-    if not (archive / 'answer' / 'primal').is_dir():
-        return None
-    if not file.is_file():
-        try:
-            rows = _worked_out(archive, name, parts(archive, name, sweep))
-        except MathSpecError as error:
-            raise ProjectError(f"'{name}' cannot be taken apart: {error}") from error
-        file.parent.mkdir(parents=True, exist_ok=True)
-        with whole(file) as part:
-            rows.write_parquet(part)
-    return file
+    archive = runs / run
+    try:
+        return maths.once(runs / KEPT, archive, name, lambda answer: _worked_out(answer, archive, name, sweep))
+    except MathSpecError as error:
+        raise ProjectError(f"'{name}' cannot be taken apart: {error}") from error
 
 
-def _worked_out(archive: Path, name: str, found: Sequence[Part]) -> pl.DataFrame:
+def _worked_out(answer: Any, archive: Path, name: str, sweep: Mapping[str, Any] | None) -> pl.DataFrame:
     """A row for each term wherever the constraint has one, a term with no value of its own there being a zero."""
-    answer = sps.scan_archive(archive)
-    spec = nature.loaded((archive / 'spec.yaml').read_text(encoding='utf-8'))
+    spec, found = nature.loaded((archive / 'spec.yaml').read_text(encoding='utf-8')), parts(archive, name, sweep)
     rule, where = spec.program.constraints[name], spec.constraints[name].where
     there = answer.evaluate(f'({spelled(rule.lhs)}) - ({spelled(rule.rhs)})').rename({'value': 'left'})
     if where is not None:
         holds = {'when': where, 'expression': '1'}
-        asked = answer.evaluate({'dims': [*rule.dims], 'cases': {'holds': holds}, 'otherwise': '0'})
+        asked = answer.evaluate({'dims': [*rule.where.dims], 'cases': {'holds': holds}, 'otherwise': '0'})
         there = _beside(there, asked).filter(pl.col('value') == 1).drop('value')
     values = {id(one.term): answer.evaluate(spelled(one.term.each if one.label is not None else one.term.node)) for one in found}  # fmt: skip
     dims = [column for column in there.columns if column != 'left']
@@ -220,8 +219,8 @@ def _beside(rows: pl.DataFrame, values: pl.DataFrame) -> pl.DataFrame:
 
 
 def _labels(archive: Path, spec: Spec, dim: str) -> list[Any]:
-    source = spec.program.dimensions[dim].alias or dim
-    return pl.read_parquet(archive / 'sources' / f'{source}.parquet')[source].unique(maintain_order=True).to_list()
+    own = spec.program.dimensions[dim].alias or dim
+    return pl.read_parquet(archive / 'sources' / f'{own}.parquet')[own].unique(maintain_order=True).to_list()
 
 
 def _split(node: program.Expression, sign: int) -> Iterator[tuple[program.Expression, int]]:

@@ -87,7 +87,7 @@ function Open() {
   return (
     <section className="panel" aria-label="Open a folder">
       <h2>Open a folder</h2>
-      <p className="note">One that has a project.yaml. To open a project is to run it, as its data may be made by Python. So open only what you trust.</p>
+      <p className="note">One that has a spec.yaml, or the archives of specsolve in runs/. To open a project is to run it, as its data may be made by Python. So open only what you trust.</p>
       <form className="fields" onSubmit={(event) => (event.preventDefault(), submit(folder))}>
         <Folder label="Folder" title="Open a project" folder={folder} setFolder={setFolder} />
         {ask.error && <Problems error={ask.error} />}

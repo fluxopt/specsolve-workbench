@@ -1,0 +1,6 @@
+position,scenario,demand_outlook,solar_cost,co2_policy
+1,base,reference,1.0,none
+2,carbon_cap,reference,1.0,tightening
+3,cheap_solar,reference,0.6,none
+4,high_demand,high,1.0,none
+5,no_new_gas,reference,1.0,none

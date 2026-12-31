@@ -1,0 +1,2 @@
+# One solve per investment period. Each inherits the fleet the last one left standing.
+over: {each: label, dim: year, carry: {existing: total}}

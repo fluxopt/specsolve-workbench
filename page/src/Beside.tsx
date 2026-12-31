@@ -5,7 +5,7 @@ import { useAsk, useChanges, useCommit, useDraftHere, useDrafts, useDropDraft, u
 import { took, when } from './format'
 import { Dialog, Menu, Problems, Words } from './parts'
 import { DRAFT, HOME, link, TOP } from './place'
-import { useWorkspace } from './workspace'
+import { asking, useWorkspace } from './workspace'
 
 const counted = (count: number, what: string) => `${count} ${what}${count === 1 ? '' : 's'}`
 /** The same page over a draft, or over the project, with what is on screen as it is. */
@@ -228,12 +228,13 @@ function Agent({ of: { tasks, busy } }: { of: Beside }) {
 }
 
 function Propose({ of, close }: { of: Beside; close: () => void }) {
+  const { known } = useWorkspace()
   const { data: changes } = useChanges('main')
   const [title, setTitle] = useState(of.about || of.commits.at(-1)?.message.split('\n')[0] || '')
   const [text, setText] = useState('')
   const propose = usePropose()
   const solve = useSolve()
-  const open = changes?.scenarios.filter(({ now }) => now && 'run' in now && !now.solved).map(({ scenario }) => scenario) ?? []
+  const open = known.filter((one) => changes?.cases.some(({ case: name, now }) => name === one.name && now && 'run' in now && now.run === null))
   const { data } = propose
   if (data)
     return (
@@ -269,9 +270,9 @@ function Propose({ of, close }: { of: Beside; close: () => void }) {
       {open.length > 0 && (
         <div className="notice">
           <span className="grow">
-            <b>{open.length > 3 ? counted(open.length, 'case') : open.join(', ')}</b> {open.length === 1 ? 'has' : 'have'} no answer yet, so nothing says what the change does there.
+            <b>{open.length > 3 ? counted(open.length, 'case') : open.map((one) => one.name).join(', ')}</b> {open.length === 1 ? 'has' : 'have'} no answer yet, so nothing says what the change does there.
           </span>
-          <button className="btn" onClick={() => (solve.mutate(open.map((scenario) => ({ scenario, levers: {} }))), close())}>
+          <button className="btn" onClick={() => (solve.mutate(asking(open)), close())}>
             Solve first
           </button>
         </div>

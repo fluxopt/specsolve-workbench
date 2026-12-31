@@ -5,14 +5,13 @@ import { TileChart } from './chart'
 import { DataTable } from './DataTable'
 import { Menu, Problems, Snippet } from './parts'
 import { go, link } from './place'
-import { BLANK, nameOf } from './view'
+import { BLANK, KINDS, nameOf } from './view'
 import { useWorkspace } from './workspace'
 
-const FIRST = 'select * from scenarios'
+const FIRST = 'select * from cases'
 const MARKS: Mark[] = ['table', 'bar', 'grouped', 'line', 'area', 'cells', 'map', 'sankey']
 const CHANNELS = ['x', 'y', 'color', 'facet', 'to'] as const
 const NONE: Tile = { ...BLANK, title: 'Your chart', view: 'your_view' }
-const SCHEMAS = { source: 'inputs', primal: 'decisions', expression: 'results', terms: 'balances', dual: 'prices' }
 
 /** What was typed outlives a visit to another tab, and a board's tile can be opened here. */
 let kept = { sql: FIRST, tile: NONE }
@@ -55,9 +54,9 @@ export function Sql() {
         <summary>Tables</summary>
         <dl className="facts">
           <Names title="views" names={project.views} pick={(name) => run({ sql: name, tile: NONE })} />
-          <Names title="runs" names={['scenarios', 'solves']} pick={(name) => run({ sql: `from ${name}`, tile: NONE })} />
-          {Object.entries(SCHEMAS).map(([schema, title]) => (
-            <Names key={schema} title={title} names={entries.filter((one) => one.table.startsWith(`${schema}.`)).map((one) => nameOf(one.table))} pick={(name) => run({ sql: `from ${schema}.${name}`, tile: NONE })} />
+          <Names title="runs" names={['cases', 'records']} pick={(name) => run({ sql: `from ${name}`, tile: NONE })} />
+          {Object.entries(KINDS).map(([schema, title]) => (
+            <Names key={schema} title={title.toLowerCase()} names={entries.filter((one) => one.table.startsWith(`${schema}.`)).map((one) => nameOf(one.table))} pick={(name) => run({ sql: `from ${schema}.${name}`, tile: NONE })} />
           ))}
         </dl>
       </details>

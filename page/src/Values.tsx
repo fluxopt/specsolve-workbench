@@ -3,10 +3,10 @@ import { useRef, useState, type ReactNode } from 'react'
 
 import { label } from './format'
 import { isPart } from './steps'
-import { isLong, keeping, labels, ranged, SCENARIO, stepping, type Scope, type View } from './view'
+import { isLong, keeping, labels, ranged, stepping, type Scope, type View } from './view'
 
 /** How many labels are a list that is seen at once. In a longer one a reader types to find some. */
-const SEEN = 12
+export const SEEN = 12
 /** How many rows a list has at most, so that it opens at once whatever it is of. */
 const ROWS = 200
 
@@ -25,7 +25,7 @@ interface Choosing {
 /** Which labels of *dim* are drawn, in a few words, or `null` where that is all of them. */
 export function narrowed(scope: Scope, dim: string): string | null {
   const some = labels(scope, dim)
-  if (dim === SCENARIO || some.length === scope.dims[dim]!.labels.length) return null
+  if (dim === scope.by || some.length === scope.dims[dim]!.labels.length) return null
   if (dim in scope.range && !(dim in scope.keep)) return `only ${scope.range[dim]!.map((one) => label(one)).join(' to ')}`
   const others = scope.dims[dim]!.labels.map(String).filter((one) => !some.includes(one))
   return some.length > 3 && others.length <= 3 ? `all but ${listed(others)}` : `only ${listed(some)}`
@@ -48,7 +48,7 @@ export function Values({ dim, every, scope, view, choose, cut }: Choosing) {
         {at === undefined && view.x === dim && (view.mark === 'line' || view.mark === 'area') && !isPart(stepping(view, scope, dim).on) && <small className="why">Or drag over the chart to look closer.</small>}
       </>
     ) // prettier-ignore
-  const part = dim === SCENARIO ? listed(some) : narrowed(scope, dim)?.replace(/^only /, '')
+  const part = dim === scope.by ? listed(some) : narrowed(scope, dim)?.replace(/^only /, '')
   const said = some.length === 1 ? label(some[0]) : isAll ? all : `${some.length} of ${every.length}: ${part}`
   return (
     <>
@@ -121,7 +121,7 @@ function Range({ dim, scope, cut }: { dim: string; scope: Scope; cut: (scope: Sc
 }
 
 /** One end of a range. What is typed counts once it is on the scale, so that half a year is not a year. */
-function End({ name, kind, on, first, last, pick }: { name: string; kind: string; on: string; first: string; last: string; pick: (one: string) => void }) {
+export function End({ name, kind, on, first, last, pick }: { name: string; kind: string; on: string; first: string; last: string; pick: (one: string) => void }) {
   const [typed, setTyped] = useState({ on, text: on })
   // The end is moved elsewhere too, as by a drag over the chart, and the field stays the same one, so that it keeps the focus.
   if (typed.on !== on) setTyped({ on, text: on })

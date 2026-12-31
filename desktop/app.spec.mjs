@@ -47,7 +47,7 @@ test('it starts on the list of projects, and makes one in a folder that is chose
   await form.getByLabel('Name').fill('Study')
   await form.getByRole('button', { name: 'Make the project' }).click()
   await expect(page.getByRole('button', { name: 'The project and its drafts' })).toHaveText(/Study/)
-  expect(existsSync(join(work, 'Study', 'project.yaml'))).toBe(true)
+  expect(existsSync(join(work, 'Study', 'spec.yaml'))).toBe(true)
   const { agent, git } = await page.evaluate(() => fetch('api/drafts').then((answer) => answer.json()))
   expect({ agent, git }, 'it has the agent of the settings, and finds what is installed').toEqual({ agent: true, git: true })
 })

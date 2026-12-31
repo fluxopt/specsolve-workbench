@@ -6,4 +6,4 @@ work=$(mktemp -d)
 cp -r projects/pathway "$work/found"
 rm -rf "$work/found/runs"
 cd "$work"
-WORKBENCH_HOME="$work/machine" HOME="$work" exec uv run --project "$here" workbench serve --port 8770
+WORKBENCH_HOME="$work/machine" HOME="$work" exec uv run --project "$here" workbench serve --port 8771

@@ -14,7 +14,7 @@ from typing import Any
 import duckdb
 import polars as pl
 
-from workbench import bindings, sql
+from workbench import source, sql
 from workbench.project import Project, ProjectError, Tile
 
 #: What is wrong with a map of a column that has no such query.
@@ -23,7 +23,7 @@ NOWHERE = 'places/{0}.sql does not exist, so nothing says where each {0} is'
 
 def files(project: Project) -> dict[str, Path]:
     """The query for the places of each column that has one."""
-    return bindings.by_name(project.root / 'places', ['.sql'])
+    return source.by_name(project.root / 'places', ['.sql'])
 
 
 def missing(project: Project, tile: Tile, aliases: Mapping[str, str]) -> str | None:
@@ -75,7 +75,7 @@ def read(project: Project, column: str) -> dict[str, tuple[float, float]]:
     where = f'places/{column}.sql'
     if column not in (known := files(project)):
         raise ProjectError(NOWHERE.format(column))
-    con = bindings.raw(project)
+    con = source.raw(project)
     try:
         rows = con.sql(sql.statement(con, known[column].read_text(encoding='utf-8'))).pl()
     except duckdb.Error as error:

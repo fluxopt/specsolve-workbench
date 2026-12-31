@@ -29,6 +29,9 @@ const digits = (size: number) => (size >= 1000 ? 0 : size >= 10 ? 2 : size >= 1 
 /** What a solver leaves instead of a zero. */
 const isNoise = (value: number) => Math.abs(value) < 1e-9
 
+/** A unit as a reader sees it. That of a count or a ratio, which is 1, is no word. */
+export const inUnit = (unit: string | null | undefined) => (unit && unit !== '1' ? unit : '')
+
 export const quantity = (value: number) =>
   fixed[Number.isInteger(value) || isNoise(value) ? 0 : digits(Math.abs(value))]!.format(value)
 

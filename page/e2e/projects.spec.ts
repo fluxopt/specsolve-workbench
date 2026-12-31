@@ -1,7 +1,7 @@
 /** The projects of a machine: a new one, one that is there, and the way from one to another. */
 import { expect, test, type Page } from '@playwright/test'
 
-test.use({ baseURL: 'http://localhost:8770' })
+test.use({ baseURL: 'http://localhost:8771' })
 test.describe.configure({ mode: 'serial' })
 test.beforeEach(({ page }) => {
   page.on('pageerror', (error) => expect.soft(error.message, 'an uncaught error on the page').toBe(''))
@@ -13,7 +13,7 @@ let home = ''
 
 test('a machine without a project starts with a new one', async ({ page }) => {
   await page.goto('/')
-  await expect(page).toHaveURL(/8770\/projects\/$/)
+  await expect(page).toHaveURL(/8771\/projects\/$/)
   await expect(page).toHaveTitle('Projects · workbench')
   await expect(page.locator('main')).toContainText('None was opened on this computer yet')
   const form = region(page, 'New project')
@@ -37,13 +37,13 @@ test('a draft of it leads back to all of them, and a folder that is there is ope
   await expect(switcher(page), 'a draft may be called as the list is').toHaveText(/My study\s*projects/)
   await switcher(page).click()
   await page.getByRole('link', { name: /Other projects/ }).click()
-  await expect(page).toHaveURL(/8770\/projects\/$/)
+  await expect(page).toHaveURL(/8771\/projects\/$/)
   await expect(page.getByRole('list', { name: 'Opened before' }).getByRole('listitem')).toHaveCount(1)
   const form = region(page, 'Open a folder')
   await expect(form.getByRole('button', { name: 'Choose…' }), 'a browser does not say where a folder is').toHaveCount(0)
   await form.getByLabel('Folder').fill(home)
   await form.getByRole('button', { name: 'Open' }).click()
-  await expect(form.getByRole('alert')).toContainText('has no project.yaml')
+  await expect(form.getByRole('alert')).toContainText('has no spec.yaml to solve')
   await expect(form.getByLabel('Folder'), 'what was typed stays').toHaveValue(home)
   await form.getByLabel('Folder').fill('~/found')
   await form.getByRole('button', { name: 'Open' }).click()

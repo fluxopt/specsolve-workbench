@@ -1,0 +1,5 @@
+position,scenario,gas_price,carbon_price,grid
+1,base,32.0,45.0,1.0
+2,dear_carbon,32.0,120.0,1.0
+3,more_grid,32.0,45.0,1.5
+4,no_trade,32.0,45.0,0.0

@@ -1,4 +1,4 @@
-"""What has changed in the project folder since a commit, and which scenarios ask something else because of it."""
+"""What has changed in the project folder since a commit, and which cases ask something else because of it."""
 
 from __future__ import annotations
 
@@ -8,16 +8,17 @@ import re
 import subprocess
 import tarfile
 import tempfile
-from collections.abc import Iterator, Mapping
+from collections.abc import Iterator
 from contextlib import contextmanager, suppress
+from dataclasses import replace
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
 from workbench import git
 from workbench.memory import ASKING
-from workbench.project import Project, ProjectError, Value
-from workbench.runs import Asked, Run, every, held, named, note
+from workbench.project import Project, ProjectError
+from workbench.runs import Asked, Case, Select, asks, cases, every, held, last, named, note, said
 
 #: What the branch of a draft starts with, before the draft's name.
 DRAFT = 'draft/'
@@ -37,8 +38,9 @@ def read(project: Project, runs: Path, since: str = 'HEAD') -> dict[str, Any] | 
     Returns:
         ``commit``, the one compared with; ``branch``, whether ``main`` would be
         another; ``files``, each with its ``path``, ``state`` and ``diff``;
-        ``scenarios``, each that asks another question now, with the run that
-        would answer it ``before`` and ``now`` and whether each is there; and
+        ``cases``, each that asks another question now, with what kept it
+        from being asked ``before`` and ``now``, or the ``run`` that answers it,
+        as :func:`workbench.runs.find` takes it, or ``None`` where it is not solved; and
         ``boards``, the dashboards that are written otherwise or draw a view
         that is, which :func:`workbench.redrawn.read` has with their charts.
         ``None`` outside a git repository, or before its first commit.
@@ -53,7 +55,7 @@ def read(project: Project, runs: Path, since: str = 'HEAD') -> dict[str, Any] | 
         'commit': commit[:12],
         'branch': left(root) is not None,
         'files': files,
-        'scenarios': _scenarios(project, runs, commit) if asks(changed) else [],
+        'cases': _cases(project, runs, commit) if asking(changed) else [],
         'boards': _boards(project, changed),
     }
 
@@ -64,8 +66,8 @@ def compared(root: Path, since: str) -> str | None:
     return head and ((left(root) if since == 'main' else None) or head).strip()
 
 
-def asks(changed: list[str]) -> bool:
-    """Whether a scenario may ask something else once the files *changed* are other ones."""
+def asking(changed: list[str]) -> bool:
+    """Whether a case may ask something else once the files *changed* are other ones."""
     return any(path.split('/')[0] in ASKING for path in changed)
 
 
@@ -134,38 +136,53 @@ def _text(file: Path) -> str | None:
     return file.read_bytes().decode(errors='replace').strip('\n') if file.is_file() else None
 
 
-def _scenarios(project: Project, runs: Path, commit: str) -> list[dict[str, Any]]:
-    """Every scenario whose question is another than it was at *commit*."""
-    now = {name: _asked(project, name) for name in project.scenarios}
+def _cases(project: Project, runs: Path, commit: str) -> list[dict[str, Any]]:
+    """Every case whose question is another than it was at *commit*."""
+    beside = {name: one.asked.select for name, one in cases(project, runs).items() if not one.run.given}
+    beside = {name: select for name, select in beside.items() if name not in asks(project)}
+    now = {name: _asked(project, select) for name, select in (asks(project) | beside).items()}
     with committed(project.root, commit) as old:
-        before = {name: _asked(old, name) for name in old.scenarios} if old else {}
-        for name, asked in before.items():
-            if isinstance(asked, str) and asked != now.get(name) and (one := held(project, runs, asked)):
-                note(runs, one, name, one.asked.get(name) or _then(old.case(name).levers, project.root, commit))
-    solved = {one.run for one in every(runs)}
+        before = {name: _asked(old, select) for name, select in (asks(old) | beside).items()} if old else {}
+        if old:
+            _remember(project, old, runs, commit)
+        then = answers(old, runs) if old else {}
+    solved = answers(project, runs)
     return [
         {
-            'scenario': name,
+            'case': name,
             'state': 'added' if name not in before else 'removed' if name not in now else 'changed',
-            'before': _known(before.get(name), solved),
-            'now': _known(now.get(name), solved),
+            'before': _known(before.get(name), then.get(name)),
+            'now': _known(now.get(name), solved.get(name)),
         }
         for name in [*now, *(name for name in before if name not in now)]
         if before.get(name) != now.get(name)
     ]
 
 
-def _then(levers: Mapping[str, Value], root: Path, commit: str) -> Asked:
-    """Who asked a run that was solved elsewhere: the project as it was at *commit*, which is before anybody here did."""
-    at = datetime.fromtimestamp(int(git.asked(root, 'show', '-s', '--format=%ct', commit) or 0), UTC)
-    return Asked(dict(levers), at.isoformat(timespec='milliseconds'), commit[:12])
+def answers(project: Project, runs: Path) -> dict[str, Case]:
+    """The cases that the runs have an answer to as the files of *project* ask for them now."""
+    known, found = {one.run: one for one in every(runs) if not one.given}, []
+    for label, select in _asking(project, runs).items():
+        with suppress(ProjectError):
+            if one := known.get(named(project, select)):
+                found.append(replace(one, asked={label: one.asked.get(label) or last(one)}))
+    return cases(project, runs, found)
 
 
-def answers(old: Project, runs: Path) -> dict[str, Run]:
-    """The run that each scenario of *old* asks for, where it was solved."""
-    known = {one.run: one for one in every(runs)}
-    asked = {name: _asked(old, name) for name in old.scenarios}
-    return {name: known[run] for name, run in asked.items() if isinstance(run, str) and run in known}
+def _asking(project: Project, runs: Path) -> dict[str, Select]:
+    """Every selection that may have been asked of *project*, as it is typed: all of it, each case alone, and what anybody asked."""
+    known = {label: asked.select for one in every(runs) if not one.given for label, asked in one.asked.items()}
+    return {said(select): select for select in [{}, *asks(project).values()]} | known
+
+
+def _remember(project: Project, old: Project, runs: Path, commit: str) -> None:
+    """Have in *runs* what answers *old*, the project as it was at *commit*, where only the project or another draft has solved it."""
+    at = datetime.fromtimestamp(int(git.asked(project.root, 'show', '-s', '--format=%ct', commit) or 0), UTC)
+    for label, select in _asking(old, runs).items():
+        with suppress(ProjectError):
+            one = held(project, runs, named(old, select))
+            if one and label not in one.asked:
+                note(runs, one, label, Asked({**select}, at.isoformat(timespec='milliseconds'), commit[:12]))
 
 
 @contextmanager
@@ -178,20 +195,20 @@ def committed(root: Path, commit: str) -> Iterator[Project | None]:
             with tarfile.open(fileobj=io.BytesIO(packed.stdout)) as tar:
                 tar.extractall(folder, filter='data')
             with suppress(ProjectError):
-                old = Project(folder)
-                old = old if old.scenarios else None
+                found = Project(folder)
+                old = found if found.solves else None
         yield old
 
 
-def _asked(project: Project, scenario: str) -> str | list[str]:
-    """The run that would answer *scenario*, or the problems that keep it from being asked."""
+def _asked(project: Project, select: Select) -> str | list[str]:
+    """The run that would answer *select*, or the problems that keep it from being asked."""
     try:
-        return named(project, scenario)
+        return named(project, select)
     except ProjectError as error:
         return error.problems
 
 
-def _known(asked: str | list[str] | None, solved: set[str]) -> dict[str, Any] | None:
+def _known(asked: str | list[str] | None, one: Case | None) -> dict[str, Any] | None:
     if asked is None:
         return None
-    return {'problems': asked} if isinstance(asked, list) else {'run': asked, 'solved': asked in solved}
+    return {'problems': asked} if isinstance(asked, list) else {'run': one and one.id}
