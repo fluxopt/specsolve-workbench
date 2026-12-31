@@ -26,8 +26,9 @@ export function SolveDialog({ close }: { close: () => void }) {
 /** How the labels of a dimension are solved: in one model, each in a solve of its own, or as the axis of every solve. */
 type Way = 'together' | 'each' | 'axis'
 
-function Asking({ digest, arguments: before, dimensions, close }: Solving & { close: () => void }) {
+function Asking({ dimensions, close, ...read }: Solving & { close: () => void }) {
   const { await: awaits } = useWorkspace()
+  const [{ digest, arguments: before }, setBefore] = useState(read)
   const [select, setSelect] = useState<Select>({})
   const [each, setEach] = useState<string[]>([])
   const [over, setOver] = useState(before.over)
@@ -61,7 +62,7 @@ function Asking({ digest, arguments: before, dimensions, close }: Solving & { cl
     if (to !== 'axis' && over?.dim === dim) setOver(null)
   }
   const submit = async () => {
-    if (changed) await save.mutateAsync({ digest, arguments: now })
+    if (changed) setBefore({ ...(await save.mutateAsync({ digest, arguments: now })), arguments: now })
     for (const job of await solve.mutateAsync(asked)) awaits(job)
     close()
   }

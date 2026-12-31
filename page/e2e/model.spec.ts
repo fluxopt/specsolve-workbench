@@ -183,6 +183,19 @@ test('how the model is solved is changed where it is solved, and kept in its fil
   expect(await read()).toBe(`${before}solver_options: {time_limit: 60}\nstart:\n`)
   await expect(page.locator('.row', { has: page.getByRole('button', { name: 'Compare base' }) }), 'and it is solved that way').not.toContainText('changed', { timeout: 30_000 })
   await change('', 'previous')
+  const theirs = (await (await page.request.get('/api/files/solve.yaml')).json()) as { text: string; digest: string }
+  expect((await page.request.put('/api/files/solve.yaml', { data: { ...theirs, text: `${theirs.text}# somebody else\n` } })).ok()).toBe(true)
+  const reads = page.waitForResponse('**/api/solving')
+  await page.evaluate(() => window.dispatchEvent(new Event('visibilitychange')))
+  await reads
+  page.removeAllListeners('console')
+  await dialog.getByRole('button', { name: 'Save and solve' }).click()
+  await expect(dialog.getByRole('alert'), 'theirs is not written over').toContainText('solve.yaml has changed since this page read it')
+  await dialog.getByRole('button', { name: 'Close' }).click()
+  const now = (await (await page.request.get('/api/files/solve.yaml')).json()) as { text: string; digest: string }
+  expect((await page.request.put('/api/files/solve.yaml', { data: { ...now, text: theirs.text } })).ok()).toBe(true)
+  await page.reload()
+  await change('', 'previous')
   await dialog.getByRole('button', { name: 'Save and solve' }).click()
   await expect(dialog).toHaveCount(0)
   expect(await read(), 'what is as by default is not said').toBe(before)
