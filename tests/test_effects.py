@@ -3,22 +3,20 @@
 from pathlib import Path
 
 import pytest
+from conftest import DISPATCH, only
 
 from workbench import dashboards, effects, query, run
+from workbench.runs import asks, ordered
 from workbench.warehouse import Warehouse
 
 #: Two scenarios that ask less or more of the same two units, one in which gas is the cheap one, and one without an answer.
 FILES = {
-    'scenarios.yaml': """
-        levers: {demand: {default: 1.0}, gas: {default: 1.0}}
-        scenarios:
-          base:
-          dear: {levers: {gas: 1.1}}
-          impossible: {levers: {demand: 2}}
-          peak: {levers: {demand: 1.4}}
-          swap: {levers: {gas: 0.1}}
+    'data/scenario.csv': 'scenario,demand,gas\nbase,1,1.0\ndear,1,1.1\nimpossible,2,1.0\npeak,1.4,1.0\nswap,1,0.1\n',
+    'model.yaml': DISPATCH['model.yaml'].replace('cost: {dims: [unit]}', 'cost: {dims: [scenario, unit]}'),
+    'bindings/cost.sql': """
+        select scenario, unit, case when unit = 'gas' then cost * gas else cost end as value
+        from raw.units cross join raw.scenario
         """,
-    'bindings/cost.sql': "select unit, case when unit = 'gas' then cost * $gas else cost end as value from raw.units",
 }
 
 
@@ -29,7 +27,7 @@ def moved(dispatch, tmp_path: Path):
     def solve(files: dict[str, str | None], *cases: str, of: str = 'quantities') -> dict[str, list[effects.Move]]:
         project = dispatch(FILES | files)
         for case in cases:
-            run(project, case, runs=tmp_path / 'runs')
+            run(project, only(case), runs=tmp_path / 'runs')
         return effects.moved(Warehouse(project, tmp_path / 'runs'), cases, of)
 
     return solve
@@ -61,7 +59,7 @@ def test_a_cap_is_met_with_wind_in_place_of_gas(solved):
     )
     assert (capex.at, opex.at) == ({'generator': 'wind'}, {'generator': 'gas'})
     assert capex.after > capex.before and opex.after < opex.before
-    yearly = query(project, "select avg(value) from opex join scenarios using (run) where scenario = 'base' and generator = 'gas'", runs=runs)  # fmt: skip
+    yearly = query(project, "select avg(value) from opex where scenario = 'base' and generator = 'gas'", runs=runs)  # fmt: skip
     assert opex.before == pytest.approx(yearly.item()), 'the years of the sweep are averaged, and not added up'
     assert (carbon.before, carbon.at) == (0, {}) and carbon.after < 0
     shares = [move.share for move in found['quantities'].values()]
@@ -87,13 +85,13 @@ def test_an_entry_is_shown_at_the_label_that_has_its_change_and_whole_without_on
 #: Twice the output in all but size.
 TRIFLE = {
     'model.yaml': """
-        dimensions: {time: {dtype: datetime, ordered: true}, unit: {dtype: str}, site: {dtype: str}}
+        dimensions: {scenario: {dtype: str}, time: {dtype: datetime, ordered: true}, unit: {dtype: str}, site: {dtype: str}}
         mappings: {unit: {located: {dim: site}}}
-        parameters: {cost: {dims: [unit]}, size: {dims: [unit], dtype: int}, load: {dims: [time]}}
-        variables: {p: {dims: [time, unit], bounds: {lower: 0, upper: size}}}
+        parameters: {cost: {dims: [scenario, unit]}, size: {dims: [unit], dtype: int}, load: {dims: [scenario, time]}}
+        variables: {p: {dims: [scenario, time, unit], bounds: {lower: 0, upper: size}}}
         expressions:
-          spend: {expression: 0.0001 * sum(p * cost)}
-        constraints: {balance: {dims: [time], expression: "sum(p, over=unit) == load"}}
+          spend: {expression: "0.0001 * sum(p * cost, over=[time, unit])"}
+        constraints: {balance: {dims: [scenario, time], expression: "sum(p, over=unit) == load"}}
         objective: {sense: minimize, expression: sum(p * cost)}
         """,
 }
@@ -124,15 +122,15 @@ def test_a_trifle_does_not_come_before_what_is_large_in_the_same_unit(
 #: One day of the year is a cold one, and gas is needed on that day alone.
 SEASONS = {
     'model.yaml': """
-        dimensions: {day: {dtype: str}, unit: {dtype: str}}
-        parameters: {cost: {dims: [unit]}, size: {dims: [unit], dtype: int}, load: {dims: [day]}, often: {dims: [day]}}
-        variables: {p: {dims: [day, unit], bounds: {lower: 0, upper: size}}}
-        constraints: {balance: {dims: [day], expression: "sum(p, over=unit) == load"}}
+        dimensions: {scenario: {dtype: str}, day: {dtype: str}, unit: {dtype: str}}
+        parameters: {cost: {dims: [scenario, unit]}, size: {dims: [unit], dtype: int}, load: {dims: [scenario, day]}, often: {dims: [day]}}
+        variables: {p: {dims: [scenario, day, unit], bounds: {lower: 0, upper: size}}}
+        constraints: {balance: {dims: [scenario, day], expression: "sum(p, over=unit) == load"}}
         objective: {sense: minimize, expression: sum(p * cost * often)}
         """,
     'data/days.csv': 'day,mwh,often\nusual,10,364\ncold,40,1\n',
     'bindings/day.sql': 'select day from raw.days order by day desc',
-    'bindings/load.sql': 'select day, mwh * $demand as value from raw.days',
+    'bindings/load.sql': 'select scenario, day, mwh * demand as value from raw.days cross join raw.scenario',
     'bindings/often.sql': 'select day, often as value from raw.days',
     'bindings/time.sql': None,
     'bindings/site.sql': None,
@@ -185,15 +183,15 @@ def test_a_case_beside_itself_moves_nothing_and_one_alone_has_no_other(solved):
 
 
 def test_the_reference_comes_first_and_what_has_no_answer_is_left_out(dispatch, tmp_path: Path):
-    project = dispatch(FILES | {'dashboards/overview.yaml': 'reference: peak'})
+    project = dispatch(FILES | {'dashboards/overview.yaml': '{compare: scenario, reference: peak}'})
     runs = tmp_path / 'runs'
     for scenario in ('swap', 'peak', 'impossible', 'base'):
-        run(project, scenario, runs=runs)
-    run(project, 'base', {'demand': 0.5}, runs=runs)
+        run(project, only(scenario), runs=runs)
+    run(project, only('base') | {'time': ['2030-01-01 00:00:00']}, runs=runs)
     warehouse = Warehouse(project, runs)
-    assert project.ordered(project.scenarios) == ['peak', 'base', 'dear', 'impossible', 'swap'], 'then as in the file'
-    everything = ['peak', 'base', 'swap', 'base demand=0.5']
-    assert effects.answered(warehouse) == everything, 'what was tried comes last, and impossible not at all'
+    assert ordered(project, []) == ['peak', 'base', 'dear', 'impossible', 'swap'], 'then as the binding has them'
+    everything = ['peak', 'base', 'swap', 'base time=2030-01-01 00:00:00']
+    assert effects.answered(warehouse) == everything, 'a part of one comes last, and impossible not at all'
     assert effects.answered(warehouse, ['swap', 'peak', 'nope']) == ['peak', 'swap'], 'in order, whoever asks'
 
 
@@ -207,7 +205,7 @@ def test_the_effect_of_a_change_has_the_figures_of_both(solved):
 def test_a_run_without_an_answer_has_no_effect_to_tell(dispatch, tmp_path: Path):
     project = dispatch({})
     for scenario in ('base', 'impossible'):
-        run(project, scenario, runs=tmp_path / 'runs')
+        run(project, only(scenario), runs=tmp_path / 'runs')
     nothing = {'figures': None, 'quantities': [], 'prices': []}
     assert effects.read(project, tmp_path / 'runs', 'base', 'impossible') == nothing
 
@@ -215,7 +213,7 @@ def test_a_run_without_an_answer_has_no_effect_to_tell(dispatch, tmp_path: Path)
 def test_a_project_without_figures_has_the_objective_and_a_sweep_has_none(dispatch, pathway, solved, tmp_path: Path):
     project = dispatch({})
     for scenario in ('base', 'peak', 'impossible'):
-        run(project, scenario, runs=tmp_path / 'runs')
+        run(project, only(scenario), runs=tmp_path / 'runs')
     rows = effects.figures(Warehouse(project, tmp_path / 'runs')).sort('scenario').rows()
     assert rows == [('base', pytest.approx(3620)), ('peak', pytest.approx(5731))], 'no row for what has no answer'
     without = pathway({'dashboards/overview.yaml': None})
@@ -231,4 +229,21 @@ def test_the_parts_of_the_cost_add_up_to_it(solved):
         runs=runs,
     )
     assert parts['parts'].to_list() == pytest.approx(parts['cost'].to_list())
-    assert set(parts['scenario']) == set(project.scenarios)
+    assert set(parts['scenario']) == set(asks(project))
+
+
+def test_what_was_given_otherwise_is_told_once_and_short(solved):
+    warehouse = Warehouse(*solved)
+    given = effects.given(warehouse, effects.answered(warehouse))
+    assert {name: [effects.told(one) for one in some] for name, some in given.items()} == {
+        'carbon_cap': ['cap: 4 of 4 rows'],
+        'cheap_solar': ['invest, generator solar: x 0.6'],
+        'high_demand': ['load: 216 of 288 rows'],
+        'no_new_gas': [],
+    }, 'and what differs by a rule of the model alone has no other input'
+
+
+def test_scenarios_that_were_solved_as_one_have_no_objective_each(dispatch, tmp_path: Path):
+    project = dispatch({})
+    run(project, only('base', 'peak'), runs=tmp_path / 'runs')
+    assert effects.figures(Warehouse(project, tmp_path / 'runs')) is None

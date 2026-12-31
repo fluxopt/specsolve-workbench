@@ -2,69 +2,78 @@
 
 from __future__ import annotations
 
+from collections import Counter
 from pathlib import Path
 
 import polars as pl
 import polars.selectors as cs
 
 from workbench import bindings, dashboards, places, runs, warehouse
-from workbench.project import Project, ProjectError
+from workbench.project import RUN, Project, ProjectError
 from workbench.runs import Model
 
 
-def check(project: Project, folder: Path) -> dict[str, list[str]]:
-    """Every problem, with the scenarios it is in where that is not all of them.
+def check(project: Project, folder: Path) -> list[str]:
+    """Every problem.
 
     Args:
         project: The project folder.
-        folder: Its runs. Where there is no scenario to solve, the views and
+        folder: Its runs. Where there is no model to solve, the views and
             the dashboards are held to the archives there instead. One of them
             may lack what another has, so only what fits none is a problem.
     """
-    given = [one.run for one in runs.every(folder) if one.given]
+    given = [] if project.solves else [one.run for one in runs.every(folder) if one.given]
+    if not project.solves and not given:
+        return runs.nothing(folder).problems
     try:
-        scenarios, unread, _ = list(project.scenarios), set(bindings.files(project)), project.dashboards
-        unmeasured, prices, first = set(project.units.root), set(), project.overview.reference
-        found: dict[str, list[str]] = {problem: [] for problem in places.check(project)}
+        unread, _ = set(bindings.files(project)), project.dashboards
+        unmeasured, prices = set(project.units.root), set()
+        problems = [*places.check(project), *_compared(project)]
+        known = [*runs.asks(project), *runs.cases(project, folder)]
     except ProjectError as error:
-        return {problem: [] for problem in error.problems}
-    known = [*scenarios, *given]
-    if not known:
-        return {problem: [] for problem in runs.nothing(folder).problems}
-    if first is not None and first not in known:
-        return {f"dashboards/overview.yaml: reference: there is no case '{first}'": []}
-    for case in scenarios or given:
+        return error.problems
+    first = project.overview.reference
+    if first is not None and first not in known and not problems:
+        problems.append(f"dashboards/overview.yaml: reference: there is no case '{first}'")
+    found: Counter[str] = Counter()
+    for archive in given or [None]:
         try:
-            model, schemas, problems = _solving(project, case) if scenarios else _solved(folder / case)
+            model, schemas, amiss = _solved(folder / archive) if archive else _solving(project)
             unmeasured -= _measured(model)
             prices |= {name for name in unmeasured if name in model.spec.constraints}
             unread -= bindings.columns(model.spec).keys()
-            if not problems:
-                shapes = warehouse.Shapes.read(model, schemas)
-                problems, views = warehouse.check(project, shapes)
-                problems += _figures(project, views) + dashboards.check(project, views, shapes, known)
+            if not amiss:
+                shapes = warehouse.Shapes.read(model, schemas, project.by)
+                amiss, views = warehouse.check(project, shapes)
+                amiss += _figures(project, views) + dashboards.check(project, views, shapes, known)
         except ProjectError as error:
-            problems = error.problems
-        for problem in problems:
-            found.setdefault(problem, []).append(case)
-    if not scenarios:
-        found = {problem: some for problem, some in found.items() if len(some) in (0, len(given))}
-    if not found:
-        idle = [f"bindings/{name}: no spec declares '{name}'" for name in sorted(unread)]
-        idle += [
-            f"units.yaml: no spec has '{name}'" + (f". Its price is 'dual.{name}'" if name in prices else '')
-            for name in sorted(unmeasured)
-        ]
-        return {problem: [] for problem in idle}
-    return {problem: some if len(some) < len(scenarios) else [] for problem, some in found.items()}
+            amiss = error.problems
+        found.update(dict.fromkeys(amiss, 1))
+    problems += [problem for problem, times in found.items() if times == max(1, len(given))]
+    if problems:
+        return problems
+    return [f"bindings/{name}: model.yaml does not declare '{name}'" for name in sorted(unread)] + [
+        f"units.yaml: no spec has '{name}'" + (f". Its price is 'dual.{name}'" if name in prices else '')
+        for name in sorted(unmeasured)
+    ]
 
 
-def _solving(project: Project, scenario: str) -> tuple[Model, dict[str, pl.Schema], list[str]]:
-    """What *scenario* is solved by, the columns of its sources, and what is wrong with the bindings that make them."""
-    case = project.case(scenario)
-    bound = bindings.Bindings(project, case)
+def _compared(project: Project) -> list[str]:
+    """What keeps the dimension under ``compare`` from telling any case from another."""
+    dim = project.by
+    if dim == RUN or not project.solves:
+        return []
+    names = [*project.spec.dimensions, *filter(None, [bindings.sliced(project.solving.sweep)])]
+    if dim in names:
+        return []
+    return [f"dashboards/overview.yaml: compare: model.yaml has no dimension '{dim}'. It has: {', '.join(names)}"]
+
+
+def _solving(project: Project) -> tuple[Model, dict[str, pl.Schema], list[str]]:
+    """What the project is solved by, the columns of its sources, and what is wrong with the bindings that make them."""
+    bound = bindings.Bindings(project)
     problems = bound.check()
-    return Model(case.spec.to_yaml(), project.plan.sweep), bound.schemas, problems
+    return Model(project.spec.to_yaml(), project.solving.sweep), bound.schemas, problems
 
 
 def _solved(archive: Path) -> tuple[Model, dict[str, pl.Schema], list[str]]:
@@ -89,14 +98,14 @@ def _measured(model: Model) -> set[str]:
 
 
 def _figures(project: Project, views: dict[str, pl.Schema]) -> list[str]:
-    """What keeps ``figures`` from being a view with a row per scenario, one that is reported already aside."""
+    """What keeps ``figures`` from being a view with a row per case, one that is reported already aside."""
     name = project.overview.figures
     if name is None:
         return []
     if name not in project.views:
         return [f'dashboards/overview.yaml: figures: views/{name}.sql does not exist']
-    if name in views and 'scenario' not in views[name]:
+    if name in views and project.by not in views[name]:
         return [
-            f"dashboards/overview.yaml: figures: views/{name}.sql returns no column 'scenario', so its rows belong to none"
+            f"dashboards/overview.yaml: figures: views/{name}.sql returns no column '{project.by}', so its rows belong to none"
         ]
     return []

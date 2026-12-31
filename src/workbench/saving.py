@@ -1,13 +1,14 @@
-"""What the page writes into the project folder: dashboards, scenarios and the model, as the files a person would write.
+"""What the page writes into the project folder: dashboards, the model and its raw tables, as the files a person would write.
 
 Nothing else in a project folder is ever written. A dashboard keeps its
 comments and the layout of every tile that did not change, so that its
-difference to the last commit is the change that was made. The model is the
-text a person typed.
+difference to the last commit is the change that was made. The model and a
+table are the text a person typed.
 """
 
 from __future__ import annotations
 
+import csv
 import hashlib
 import io
 import re
@@ -22,7 +23,7 @@ from ruamel.yaml import YAML
 from ruamel.yaml.comments import CommentedMap, CommentedSeq
 from ruamel.yaml.scalarstring import LiteralScalarString
 
-from workbench.project import OVERVIEW, Plan, Project, ProjectError, Scenario, Tile, board, parsed, whole
+from workbench.project import Project, ProjectError, Solving, Tile, board, parsed, said, whole
 
 #: Held from reading a file's digest to writing the file, so that of two changes at once the second is refused.
 SAVING = threading.Lock()
@@ -51,7 +52,7 @@ class Board(BaseModel):
 
 
 class Text(BaseModel):
-    """``model.yaml`` to save, and the file it was read from, by :func:`digest`."""
+    """A file to save, and the one it was read from, by :func:`digest`."""
 
     digest: str | None
     text: str
@@ -129,7 +130,7 @@ def _board(project: Project, name: str, sketch: Board) -> str:
     written = (yaml.load(file.read_text()) if file.is_file() else None) or CommentedMap()
     before, filters = written.get('tiles', CommentedSeq()), sketch.filters
     if 'tiles' not in written and file.is_file():
-        filters = written.get('filters', OVERVIEW['filters'])
+        filters = written.get('filters', project.overview.filters)
     _set(written, 'title', sketch.title, first=True)
     _set(written, 'description', sketch.description, after='title')
     if 'tiles' not in written and filters:
@@ -144,44 +145,62 @@ def _board(project: Project, name: str, sketch: Board) -> str:
     return _dumped(file, yaml, written, board(name))
 
 
-def scenario(project: Project, name: str, one: Scenario) -> None:
-    """Add a scenario to ``scenarios.yaml``, below those that are there.
+def files(project: Project) -> list[str]:
+    """The files that a person may type into, by their path in the project folder: the model, how it is solved, and each table that is a text."""
+    tables = sorted((project.root / 'data').glob('*.csv'))
+    return [
+        'model.yaml',
+        *(['solve.yaml'] if (project.root / 'solve.yaml').is_file() else []),
+        *(f'data/{one.name}' for one in tables),
+    ]
+
+
+def text(project: Project, name: str) -> dict[str, str | None]:
+    """The file *name* as it stands. The digest is taken first, so a change in between is not saved over.
 
     Raises:
-        ProjectError: A name that is taken or that no page could ask for, or a scenario the project would refuse.
+        ProjectError: It is none of :func:`files`.
     """
-    if not re.fullmatch(r'\w[\w-]*', name):
-        raise ProjectError(f"'{name}' cannot be the name of a scenario. Use letters, digits, - and _")
-    if name in project.scenarios:
-        raise ProjectError(f"scenarios.yaml has a scenario '{name}' already. Choose another name")
-    file, yaml = project.root / 'scenarios.yaml', _yaml()
-    written = (yaml.load(file.read_text()) if file.is_file() else None) or CommentedMap()
-    if not written.get('scenarios'):
-        written['scenarios'] = CommentedMap(base=CommentedMap())
-    said = one.model_dump(exclude_defaults=True)
-    written['scenarios'][name] = CommentedMap((key, _flow(some)) for key, some in said.items())
-    text = _dumped(file, yaml, written, Plan)
-    tried = Project(project.root)
-    tried.plan = Plan.model_validate(YAML(typ='safe').load(text))
-    tried.case(name)
+    file = _typed(project, name)
+    return {'digest': digest(project, name), 'text': file.read_text() if file.is_file() else ''}
+
+
+def write(project: Project, name: str, typed: Text) -> None:
+    """Write the file *name* as it was typed, once it can be read: by mathspec where it is the model, and as a table where it is one.
+
+    A binding or a dashboard that no longer fits does not keep it from being
+    written, because a change may take more than one file. ``check`` names them.
+
+    Raises:
+        ProjectError: It is none of :func:`files`, it has changed since it was read, or its text cannot be read.
+    """
+    file = _typed(project, name)
+    if typed.digest != digest(project, name):
+        raise ProjectError(f'{name} has changed since this page read it. Read it again, and repeat your change')
+    text = typed.text.removesuffix('\n') + '\n'
+    if name == 'model.yaml':
+        parsed(name, lambda: mathspec.to_spec(text))
+    elif file.suffix == '.csv':
+        _table(name, text)
+    else:
+        said(name, text, Solving)
     _put(file, text)
 
 
-def model(project: Project, typed: Text) -> None:
-    """Write ``model.yaml`` as it was typed, once mathspec loads it.
+def _typed(project: Project, name: str) -> Path:
+    if name not in (there := files(project)):
+        raise ProjectError(f"'{name}' is no file to write here. There are: {', '.join(there)}")
+    return project.root / name
 
-    A binding, a patch or a dashboard that no longer fits does not keep it
-    from being written, because a change may take more than one file.
-    ``check`` names them.
 
-    Raises:
-        ProjectError: A file that has changed since it was read, or a text that mathspec refuses.
-    """
-    if typed.digest != digest(project, 'model.yaml'):
-        raise ProjectError('model.yaml has changed since this page read it. Read it again, and repeat your change')
-    text = typed.text.removesuffix('\n') + '\n'
-    parsed('model.yaml', lambda: mathspec.to_spec(text))
-    _put(project.root / 'model.yaml', text)
+def _table(name: str, text: str) -> None:
+    """Refuse *text* that is no table, naming the first row that has another number of cells than the head."""
+    rows = [*csv.reader(io.StringIO(text))]
+    if not rows[0]:
+        raise ProjectError(f'{name}: the first line has to name the columns, and it is empty')
+    for at, row in enumerate(rows, 1):
+        if len(row) != len(rows[0]):
+            raise ProjectError(f'{name}: line {at} has {len(row)} cells, and the first has {len(rows[0])}')
 
 
 def _file(project: Project, folder: str, name: str) -> Path:

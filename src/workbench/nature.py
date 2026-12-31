@@ -61,8 +61,6 @@ class Nature:
             dim: One of its dimensions.
             handed: The entries that a sweep hands on from slice to slice, with the dimension it does so along.
         """
-        if dim == 'scenario':
-            return None
         if dim in self.stocks.get(table, ()) or (handed or {}).get(table) == dim:
             return Usual('mean', f'a stock along {dim}')
         if table in self.rates:
@@ -73,7 +71,7 @@ class Nature:
 
 
 def handed(sweep: Mapping[str, Any] | None) -> dict[str, str]:
-    """The variables that *sweep*, as ``scenarios.yaml`` or an archive has it, hands on from slice to slice, with its dimension."""
+    """The variables that *sweep*, as ``solve.yaml`` or an archive has it, hands on from slice to slice, with its dimension."""
     return {f'primal.{by}': sweep['dim'] for by in _carried(sweep).values()}
 
 

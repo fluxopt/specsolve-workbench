@@ -8,7 +8,7 @@ import mathspec
 import polars as pl
 import pytest
 import yaml
-from conftest import PATHWAY, ask, write
+from conftest import PATHWAY, added, only, write
 from mathspec.spec import Spec
 
 from workbench import Project, dashboards, entries, run, terms
@@ -90,44 +90,47 @@ def test_a_dimension_called_term_keeps_its_name():
 def test_what_a_sweep_hands_on_is_in_no_run(solved):
     """Of ``total == existing + build``, a run has no ``existing`` but the first."""
     project, _ = solved
-    refused = terms.refused(project.case('base').spec, project.plan.sweep)
+    refused = terms.refused(project.spec, project.solving.sweep)
     assert "'accumulate' reads 'existing', which each year takes from the one before it" in refused['accumulate']
-    assert 'accumulate' not in terms.refused(project.case('base').spec), 'as one solve it would be a balance'
+    assert 'accumulate' not in terms.refused(project.spec), 'as one solve it would be a balance'
     assert 'balance' not in refused
 
 
 #: Units at two sites, and a load that one of the sites has only at times.
 SITES = {
-    'scenarios.yaml': 'levers: {demand: {default: 1.0}}\nscenarios: {base: , more: {levers: {demand: 1.2}}}',
+    'dashboards/overview.yaml': 'compare: scenario',
+    'data/scenario.csv': 'scenario,demand\nbase,1.0\nmore,1.2\n',
     'units.yaml': '{q: MW}',
     'model.yaml': """
         dimensions:
+          scenario: {dtype: str}
           time: {dtype: int, ordered: true}
           unit: {dtype: str}
           site: {dtype: str}
         mappings:
           unit: {located: {dim: site}}
         parameters:
-          load: {dims: [time, site], missing: absent}
+          load: {dims: [scenario, time, site], missing: absent}
           cost: {dims: [unit]}
           can: {dims: [time, unit], dtype: bool}
         variables:
-          p: {dims: [time, unit], where: can, bounds: {lower: 0, upper: 10}}
-          q: {dims: [time, site], bounds: {lower: 0}}
-          r: {dims: [time, site], bounds: {lower: 0}}
-          s: {dims: [time], bounds: {lower: 1}}
-          made: {dims: [unit]}
+          p: {dims: [scenario, time, unit], where: can, bounds: {lower: 0, upper: 10}}
+          q: {dims: [scenario, time, site], bounds: {lower: 0}}
+          r: {dims: [scenario, time, site], bounds: {lower: 0}}
+          s: {dims: [scenario, time], bounds: {lower: 1}}
+          made: {dims: [scenario, unit]}
         constraints:
-          met: {dims: [time, site], where: load, expression: "load - q == sum(p, over=unit, by=unit[located])"}
-          whole: {dims: [time], where: "time > 1", expression: "sum(q, over=site) + s + s == sum(r, over=site) + 2 * s"}
-          all: {dims: [unit], expression: "made == sum(p, over=time)"}
+          met: {dims: [scenario, time, site], where: load, expression: "load - q == sum(p, over=unit, by=unit[located])"}
+          whole: {dims: [scenario, time], where: "time > 1", expression: "sum(q, over=site) + s + s == sum(r, over=site) + 2 * s"}
+          all: {dims: [scenario, unit], expression: "made == sum(p, over=time)"}
         objective: {sense: minimize, expression: "sum(p * cost) + sum(100 * q) + sum(s)"}
         """,
+    'bindings/scenario.sql': 'select scenario from raw.scenario order by scenario',
     'bindings/time.sql': 'select unnest([1, 2, 3]) as time order by time',
     'bindings/unit.sql': "select unnest(['a', 'b', 'c']) as unit order by unit",
     'bindings/site.sql': "select unnest(['x', 'y']) as site order by site",
     'bindings/unit.located.sql': "select * from (values ('a', 'x'), ('b', 'x'), ('c', 'y')) as t(unit, located)",
-    'bindings/load.sql': "select time, site, value * $demand as value from (values (1, 'x', 5.0), (2, 'x', 19.0), (3, 'x', 3.0), (1, 'y', 2.0)) as t(time, site, value)",
+    'bindings/load.sql': "select scenario, time, site, value * demand as value from (values (1, 'x', 5.0), (2, 'x', 19.0), (3, 'x', 3.0), (1, 'y', 2.0)) as t(time, site, value) cross join raw.scenario",
     'bindings/cost.sql': "select * from (values ('a', 1.0), ('b', 2.0), ('c', 3.0)) as t(unit, value)",
     'bindings/can.sql': "select time, unit, unit <> 'a' or time < 3 as value from (select unnest([1, 2, 3]) as time) cross join (select unnest(['a', 'b', 'c']) as unit)",
 }  # fmt: skip
@@ -138,7 +141,7 @@ def sites(tmp_path_factory: pytest.TempPathFactory) -> tuple[Project, Path]:
     root = tmp_path_factory.mktemp('sites')
     project, runs = write(root / 'project', SITES), root / 'runs'
     for scenario in ('base', 'more'):
-        assert run(project, scenario, runs=runs)[0].status == 'optimal'
+        assert run(project, only(scenario), runs=runs)[0].status == 'optimal'
     return project, runs
 
 
@@ -147,26 +150,24 @@ def regional(tmp_path_factory: pytest.TempPathFactory) -> tuple[Project, Path]:
     """The ten regions, in steps of six hours."""
     root = tmp_path_factory.mktemp('regional')
     shutil.copytree(PATHWAY.parent / 'regions', root / 'regions', ignore=shutil.ignore_patterns('runs'))
-    project = ask(root / 'regions', base={'levers': {'step': 6}})
-    run(project, 'base', runs=root / 'runs')
+    project = write(root / 'regions', {'data/step.csv': 'hours\n6\n'})
+    run(project, only('base'), runs=root / 'runs')
     return project, root / 'runs'
 
 
-def answer(runs: Path, table: str) -> pl.DataFrame:
-    return pl.read_parquet(runs / find(runs, 'base').run / f'{table}.parquet')
+def answer(solved: tuple[Project, Path], table: str) -> pl.DataFrame:
+    return pl.read_parquet(solved[1] / find(*solved, 'base').run.run / f'{table}.parquet')
 
 
 def test_a_term_has_a_number_wherever_the_rule_is_and_nowhere_else(sites):
     """Site ``y`` has a load at one time, and its unit runs beside it at others, where nothing has to balance."""
     warehouse = Warehouse(*sites)
-    found = warehouse.query(
-        "select time, site, term, value from terms.met join scenarios using (run) where scenario = 'base'"
-    )
+    found = warehouse.query("select time, site, term, value from terms.met where scenario = 'base'")
     met = {(1, 'x'), (2, 'x'), (3, 'x'), (1, 'y')}
     assert set(found.select('time', 'site').iter_rows()) == met
     assert found.height == 3 * len(met), 'a unit that cannot run at a site is a zero there, and no gap'
     assert found.group_by('time', 'site').agg(pl.col('value').sum())['value'].to_list() == pytest.approx([0] * len(met))
-    p = answer(sites[1], 'answer/primal/p').join(answer(sites[1], 'sources/unit.located'), on='unit')
+    p = answer(sites, 'answer/primal/p').join(answer(sites, 'sources/unit.located'), on='unit')
     made = p.group_by('time', site='located').agg(pl.col('value').sum())
     wanted = {(time, site): value for time, site, value in made.iter_rows() if (time, site) in met}
     have = found.filter(pl.col('term') == 'p').select('time', 'site', 'value').iter_rows()
@@ -198,7 +199,7 @@ def test_a_sum_over_time_is_one_term(sites):
 def test_a_sum_is_as_many_terms_as_a_chart_can_tell_apart(dispatch, tmp_path: Path, units: int, names: list[str]):
     rows = '\n'.join(f'{one},north,{20 + at},50' for at, one in enumerate('abcdefghi'[:units]))
     project = dispatch({'data/units.csv': f'unit,site,cost,size\n{rows}\n'})
-    run(project, 'base', runs=tmp_path)
+    run(project, only('base'), runs=tmp_path)
     found = Warehouse(project, tmp_path).parts('balance')
     assert [one.name for one in found] == names
     assert {one.of for one in found if one.label} <= {'unit'}
@@ -207,10 +208,10 @@ def test_a_sum_is_as_many_terms_as_a_chart_can_tell_apart(dispatch, tmp_path: Pa
 def test_terms_are_worked_out_once_and_for_the_scenarios_that_are_drawn(dispatch, tmp_path: Path, monkeypatch):
     project = dispatch({})
     for scenario in ('base', 'peak'):
-        run(project, scenario, runs=tmp_path)
+        run(project, only(scenario), runs=tmp_path)
     tile = Tile(title='t', show='terms.balance', mark='bar', x='time', color='term', at={'scenario': 'peak'})
     before = dashboards.draw(Warehouse(project, tmp_path), tile)['rows']
-    assert [file.parent.name for file in tmp_path.glob('.terms-*/*/*')] == [find(tmp_path, 'peak').run]
+    assert [file.parent.name for file in tmp_path.glob('.terms-*/*/*')] == [find(project, tmp_path, 'peak').run.run]
     monkeypatch.setattr(terms, '_worked_out', lambda *_: pytest.fail('it is in the file'))
     assert dashboards.draw(Warehouse(project, tmp_path), tile)['rows'].equals(before)
 
@@ -225,7 +226,7 @@ def test_a_board_widens_what_is_worked_out_tile_by_tile(dispatch, tmp_path: Path
             """
     })  # fmt: skip
     for scenario in ('base', 'peak'):
-        run(project, scenario, runs=tmp_path)
+        run(project, only(scenario), runs=tmp_path)
     one, other = dashboards.read(project, 'both', {}, runs=tmp_path)['tiles']
     loads = [found['rows'].filter(pl.col('term') == 'load')['value'].to_list() for found in (one, other)]
     assert loads == [[-40, -90], pytest.approx([-56, -126])]
@@ -234,19 +235,19 @@ def test_a_board_widens_what_is_worked_out_tile_by_tile(dispatch, tmp_path: Path
 def test_a_run_without_a_solution_has_no_terms(dispatch, tmp_path: Path):
     project = dispatch({})
     tile = Tile(title='t', show='terms.balance', mark='bar', x='time', color='term', facet='scenario')
-    run(project, 'impossible', runs=tmp_path)
+    run(project, only('impossible'), runs=tmp_path)
     found = dashboards.draw(Warehouse(project, tmp_path), tile)
     assert found['problem'] == "No run has a solution to take 'balance' apart at"
-    run(project, 'base', runs=tmp_path)
+    run(project, only('base'), runs=tmp_path)
     found = dashboards.draw(Warehouse(project, tmp_path), tile)
     assert found['rows']['scenario'].unique().to_list() == ['base'], 'and it does not keep the others from theirs'
 
 
 def test_a_sweep_without_a_solution_has_no_terms_either(pathway, tmp_path: Path):
-    never = 'constraints: {no_power: {dims: [], expression: sum(p) <= 1}}'
-    project = ask(pathway({'patches/never.yaml': never}).root, never={'patches': ['never']})
-    run(project, 'never', runs=tmp_path)
-    at = {'year': 2030, 'day': 'winter', 'scenario': 'never'}
+    never = (PATHWAY / 'model.yaml').read_text().replace('expression: build <= 0', 'expression: build <= -1')
+    project = pathway({'model.yaml': never})
+    run(project, only('no_new_gas'), runs=tmp_path)
+    at = {'year': 2030, 'day': 'winter', 'scenario': 'no_new_gas'}
     tile = Tile(title='t', show='terms.balance', mark='bar', x='hour', color='term', at=at)
     found = dashboards.draw(Warehouse(project, tmp_path), tile)
     assert found['problem'] == "No run has a solution to take 'balance' apart at"
@@ -325,6 +326,20 @@ def test_the_terms_of_a_sweep_are_cut_by_what_it_sweeps(solved, monkeypatch):
     assert found['terms.balance'].dims == ['year', 'day', 'hour', 'term']
     assert 'terms.accumulate' not in found, 'it reads what each year takes from the one before it'
     off = Warehouse(*solved).query(
-        'select max(abs(together)) as off from (select sum(value) as together from terms.balance group by run, year, day, hour)'
+        'select max(abs(together)) as off from (select sum(value) as together from terms.balance group by scenario, year, day, hour)'
     )
     assert off['off'][0] == pytest.approx(0, abs=1e-6), 'supply is what the load is, in every hour of every year'
+
+
+def test_a_rule_that_holds_by_a_switch_alone_is_taken_apart(dispatch, tmp_path: Path):
+    """The condition is of no dimension, and that of a rule of two was asked for along both."""
+    files = added('parameters: {switch: {dims: [], dtype: bool}}')
+    files['model.yaml'] = files['model.yaml'].replace(
+        'expression: sum(p, over=unit) == load', 'where: switch\n    expression: sum(p, over=unit) == load'
+    )
+    project = dispatch(files | {'bindings/switch.sql': 'select true as value'})
+    run(project, only('base'), runs=tmp_path)
+    found = Warehouse(project, tmp_path).query(
+        'select term, sum(value) as n from terms.balance group by all order by n'
+    )
+    assert found.rows() == [('load', -130.0), ('gas', pytest.approx(40)), ('coal', pytest.approx(90))]

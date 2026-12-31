@@ -13,6 +13,7 @@ output: MW
 arriving: MW
 leaving: MW
 spend: EUR
+unmet: EUR
 emissions: t
 dual.balance: EUR/MW
 dual.transfer: EUR/MW

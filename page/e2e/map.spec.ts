@@ -198,7 +198,7 @@ test('the keyboard goes from place to place, the largest first', async ({ page }
 
 test('a query is drawn on the map by the name of its column', async ({ page }) => {
   await page.goto('/#/sql')
-  await page.getByRole('textbox').first().fill('select bus, sum(value) as mw from p join scenarios using (run) where scenario = \'base\' group by bus')
+  await page.getByRole('textbox').first().fill('select bus, sum(value) as mw from p where scenario = \'base\' group by bus')
   await page.getByRole('button', { name: 'Run' }).click()
   await page.getByLabel('draw as').selectOption('map')
   await page.getByLabel('x', { exact: true }).selectOption('bus')

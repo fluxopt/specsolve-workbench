@@ -10,11 +10,12 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 import pytest
-from conftest import git
+from conftest import git, only
 from fastapi.testclient import TestClient
 
 from workbench import Project, run
 from workbench.cli import main
+from workbench.runs import asks
 from workbench.serve import create_app
 
 #: An agent that writes down what it is told, does what the first word of it says, and speaks.
@@ -24,8 +25,8 @@ told = sys.stdin.read()
 print('I read', len(told.splitlines()), 'lines', flush=True)
 pathlib.Path('told.txt').write_text(told)
 if told.startswith('Add'):
-    with open('scenarios.yaml', 'a') as file:
-        file.write('  added: {levers: {demand: 0.7}}\\n')
+    with open('data/scenario.csv', 'a') as file:
+        file.write('added,0.7\\n')
 if told.startswith('Leave'):
     subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(60)'])
 if told.startswith('Fail'):
@@ -61,25 +62,32 @@ def until(ask: Callable[[], object]) -> object:
     raise AssertionError('nothing after 10 seconds')
 
 
+def scenario(client: TestClient, api: str, name: str, demand: float) -> None:
+    """Add a row to the table of scenarios, as the page does."""
+    file = f'{api}/files/data/scenario.csv'
+    read = client.get(file).json()
+    assert client.put(file, json=read | {'text': f'{read["text"]}{name},{demand}'}).is_success
+
+
 def rested(client: TestClient, name: str = 'one') -> dict:
     """The draft, once no agent is at work in it."""
     return until(lambda: (now := client.get(f'/api/drafts/{name}').json()) and not now['busy'] and now)
 
 
 def test_a_draft_is_served_like_the_project(server, home):
-    run(home, 'base', runs=home.root / 'runs')
+    run(home, only('base'), runs=home.root / 'runs')
     client = server()
     assert client.get('/api/project').json()['name'] == home.root.name
     made = client.post('/api/drafts', json={'name': 'one', 'about': 'a try'})
     assert (made.status_code, made.json()['about'], made.json()['commits']) == (201, 'a try', [])
     draft = '/drafts/one/api'
     assert client.get(f'{draft}/figures').json() == client.get('/api/figures').json(), 'the same runs answer both'
-    assert client.put(f'{draft}/scenarios/new', json={'levers': {'demand': 0.5}}).status_code == 204
-    job = client.post(f'{draft}/jobs', json={'scenario': 'new'}).json()
+    scenario(client, draft, 'new', 0.5)
+    job = client.post(f'{draft}/jobs', json={'select': only('new')}).json()
     assert 'root' not in job and client.get('/api/jobs').json() == [], 'the project does not see the solves of a draft'
     until(lambda: client.get(f'{draft}/jobs').json()[0]['state'] == 'done')
     assert [one['scenario'] for one in client.get(f'{draft}/figures').json()['rows']] == ['base', 'new']
-    assert 'new' not in client.get('/api/project').json()['scenarios'], 'the project stays as it is'
+    assert 'new' not in client.get('/api/labels').json()['scenario'], 'the project stays as it is'
     (one,) = client.get('/api/drafts').json()['drafts']
     assert (len(one['commits']), one['files'], one['base']) == (1, [], 'main'), 'a save is a commit'
 
@@ -91,7 +99,7 @@ def test_a_draft_has_the_name_of_its_project(server, home, tmp_path: Path):
     git(
         whole,
         'mv',
-        *(f'dispatch/{one}' for one in ('model.yaml', 'data', 'bindings', 'scenarios.yaml')),
+        *(f'dispatch/{one}' for one in ('model.yaml', 'data', 'bindings', 'dashboards')),
         '.',
     )
     git(whole, '-c', 'user.name=a', '-c', 'user.email=a@b', 'commit', '-qm', 'the project alone')
@@ -101,15 +109,15 @@ def test_a_draft_has_the_name_of_its_project(server, home, tmp_path: Path):
 
 
 def test_every_save_in_a_draft_is_a_commit_that_says_what_it_is_of(server, home):
-    run(home, 'base', runs=home.root / 'runs')
+    run(home, only('base'), runs=home.root / 'runs')
     client = server()
     root = Path(client.post('/api/drafts', json={'name': 'one'}).json()['path'])
     draft = '/drafts/one/api'
     board = {'digest': None, 'title': 'Mine', 'tiles': [{'tile': {'text': 'Hello'}}]}
     saved = client.put(f'{draft}/dashboards/mine', json=board).json()
     client.put(f'{draft}/dashboards/mine', json=board | saved | {'title': 'Ours'})
-    model = client.get(f'{draft}/model').json()
-    client.put(f'{draft}/model', json=model | {'text': model['text'] + '\n# mine\n'})
+    model = client.get(f'{draft}/files/model.yaml').json()
+    client.put(f'{draft}/files/model.yaml', json=model | {'text': model['text'] + '\n# mine\n'})
     assert git(root, 'log', '--format=%s', 'main..').splitlines() == [
         'Change model.yaml',
         'Change dashboards/mine.yaml',
@@ -124,9 +132,9 @@ def test_a_save_that_git_refuses_is_a_save_all_the_same(server, home):
     hook = home.root.parent / '.git' / 'hooks' / 'pre-commit'
     hook.write_text('#!/bin/sh\necho "the hook says no" >&2\nexit 1\n')
     hook.chmod(0o755)
-    assert client.put('/drafts/one/api/scenarios/new', json={'levers': {'demand': 0.5}}).status_code == 204
-    assert 'new' in Project(root).scenarios
-    assert client.get('/api/drafts/one').json()['files'] == ['scenarios.yaml'], 'the page says that it is open'
+    scenario(client, '/drafts/one/api', 'new', 0.5)
+    assert 'new' in asks(Project(root))
+    assert client.get('/api/drafts/one').json()['files'] == ['data/scenario.csv'], 'the page says that it is open'
     refused = client.post('/api/drafts/one/commit', json={'text': 'mine'})
     assert (refused.status_code, refused.json()) == (422, {'problems': ['git says: the hook says no']})
     hook.unlink()
@@ -137,7 +145,7 @@ def test_a_draft_ends_in_a_pull_request_or_nowhere(server, home, gh: Path):
     client = server()
     for name, demand in (('one', 0.5), ('two', 0.6)):
         client.post('/api/drafts', json={'name': name})
-        client.put(f'/drafts/{name}/api/scenarios/new', json={'levers': {'demand': demand}})
+        scenario(client, f'/drafts/{name}/api', 'new', demand)
     found = client.post('/api/drafts/one/propose', json={'title': 'New', 'text': 'It is.'}).json()
     assert found['pull'] == client.get('/api/drafts/one').json()['pull'] == 'https://github.com/o/r/pull/7'
     kept = client.delete('/api/drafts/two')
@@ -149,17 +157,17 @@ def test_a_draft_ends_in_a_pull_request_or_nowhere(server, home, gh: Path):
 def test_a_draft_and_the_project_solve_the_same_name_each(server):
     client = server()
     client.post('/api/drafts', json={'name': 'one'})
-    jobs = [client.post(f'{at}/api/jobs', json={'scenario': 'peak'}).json()['id'] for at in ('', '/drafts/one', '')]
+    jobs = [client.post(f'{at}/api/jobs', json={'select': only('peak')}).json()['id'] for at in ('', '/drafts/one', '')]
     assert jobs == [1, 2, 1], 'the project waits for the solve that it has asked for, and not for that of a draft'
 
 
 def test_a_draft_that_is_dropped_takes_its_solves_along(server, home):
     client = server()
     client.post('/api/drafts', json={'name': 'one'})
-    for scenario in ('base', 'peak'):
-        client.post('/drafts/one/api/jobs', json={'scenario': scenario})
+    for name in ('base', 'peak'):
+        client.post('/drafts/one/api/jobs', json={'select': only(name)})
     client.delete('/api/drafts/one')
-    job = client.post('/api/jobs', json={'scenario': 'base'}).json()['id']
+    job = client.post('/api/jobs', json={'select': only('base')}).json()['id']
     until(lambda: next(one for one in client.get('/api/jobs').json() if one['id'] == job)['state'] == 'done')
     client.post('/api/drafts', json={'name': 'one'})
     assert {one['state'] for one in client.get('/drafts/one/api/jobs').json()} == {'cancelled'}
@@ -210,7 +218,7 @@ def test_the_page_of_a_draft_is_the_one_of_the_project(server):
 @pytest.mark.parametrize('site', ['cross-site', 'same-site'])
 def test_a_page_of_another_site_changes_nothing(server, site: str):
     client = server()
-    for method, path in (('POST', '/api/drafts'), ('PUT', '/api/scenarios/x'), ('DELETE', '/api/jobs/1')):
+    for method, path in (('POST', '/api/drafts'), ('PUT', '/api/files/model.yaml'), ('DELETE', '/api/jobs/1')):
         sent = client.request(method, path, json={'name': 'one'}, headers={'sec-fetch-site': site})
         assert sent.status_code == 403
     assert client.get('/api/drafts', headers={'sec-fetch-site': site}).json()['drafts'] == [], 'to read is no change'

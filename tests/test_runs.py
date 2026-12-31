@@ -1,13 +1,15 @@
 """A run is named by its question, so the same question is one run however it was asked."""
 
 import json
+import re
 import shutil
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 import polars as pl
 import pytest
-from conftest import ask
+from conftest import DISPATCH, ask, only
+from polars.testing import assert_frame_equal
 from specsolve.errors import SpecsolveError
 
 from workbench import ProjectError, compare, query, run, runs
@@ -16,21 +18,85 @@ from workbench.project import whole
 
 def test_a_question_asked_again_is_read_back(dispatch, tmp_path: Path):
     project = dispatch({})
-    first, solved = run(project, 'base', runs=tmp_path / 'runs')
+    first, solved = run(project, only('base'), runs=tmp_path / 'runs')
     archive = tmp_path / 'runs' / first.run / 'answer' / 'record.parquet'
     written = archive.stat().st_mtime_ns
-    again, solved_again = run(project, 'base', runs=tmp_path / 'runs')
+    again, solved_again = run(project, only('base'), runs=tmp_path / 'runs')
     assert (solved, solved_again, again.run) == (True, False, first.run)
     assert archive.stat().st_mtime_ns == written, 'the archive is left as it was'
 
 
-def test_two_scenarios_with_one_question_are_one_run(solved, tmp_path: Path):
-    project, shared = solved
-    folder = shutil.copytree(shared, tmp_path / 'runs')
-    scenario, _ = run(project, 'cheap_solar', runs=folder)
-    by_hand, solved_now = run(project, 'base', {'solar_cost': 0.6}, runs=folder)
-    assert (by_hand.run, solved_now) == (scenario.run, False)
-    assert {'cheap_solar', 'base solar_cost=0.6'} <= by_hand.asked.keys(), 'the run lists everyone who asked'
+def test_two_selections_with_one_question_are_one_run(dispatch, tmp_path: Path):
+    """Both units are all there are, so leaving none out and naming both ask the same."""
+    project, folder = dispatch({}), tmp_path / 'runs'
+    first, _ = run(project, only('base'), runs=folder)
+    named, solved_now = run(project, only('base') | {'unit': ['coal', 'gas']}, runs=folder)
+    assert (named.run, solved_now) == (first.run, False)
+    assert set(named.asked) == {'scenario=base', 'scenario=base unit=coal,gas'}, 'the run lists everyone who asked'
+
+
+@pytest.mark.parametrize(
+    'select',
+    [
+        pytest.param({}, id='nothing'),
+        pytest.param({'scenario': ['base', 'dear gas'], 'bus': ['north']}, id='several'),
+        pytest.param({'bus': ['Rhine, lower', 'the "Elbe"']}, id='a label with a comma'),
+    ],
+)
+def test_a_selection_is_read_as_it_is_typed(select: dict):
+    assert runs.selected(runs.typed(select)) == select
+
+
+@pytest.mark.parametrize(
+    ('select', 'message'),
+    [
+        pytest.param(only('bas'), "There is no scenario 'bas'. There are: base, impossible, peak", id='no such label'),
+        pytest.param({'region': ['north']}, "There is no dimension 'region' to select from. There are: scenario, site, time, unit", id='no such dimension'),
+    ],
+)  # fmt: skip
+def test_a_selection_of_nothing_is_refused(dispatch, tmp_path: Path, select: dict, message: str):
+    with pytest.raises(ProjectError, match=re.escape(message)):
+        run(dispatch({}), select, runs=tmp_path / 'runs')
+
+
+def test_scenarios_solved_as_one_are_cases_each(pathway, solved, tmp_path: Path):
+    """No rule ties one scenario to another here, so solving them together changes no number."""
+    project, apart = solved
+    together, _ = run(project, runs=tmp_path / 'runs')
+    found = runs.cases(project, tmp_path / 'runs')
+    assert list(found) == list(runs.cases(project, apart)), 'the same cases, in the same order'
+    assert {(case.run.run, case.together) for case in found.values()} == {(together.run, 5)}
+    one, other = (
+        query(project, 'from total order by scenario, year, generator', runs=at) for at in (tmp_path / 'runs', apart)
+    )
+    assert_frame_equal(one, other, abs_tol=1e-6)
+
+
+def test_a_selection_of_another_dimension_is_a_case_beside_the_whole(dispatch, tmp_path: Path):
+    project, folder = dispatch({}), tmp_path / 'runs'
+    run(project, only('base', 'peak'), runs=folder)
+    run(project, only('base') | {'time': ['2030-01-01 00:00:00']}, runs=folder)
+    assert list(runs.cases(project, folder)) == ['base', 'peak', 'base time=2030-01-01 00:00:00']
+
+
+def test_a_project_that_compares_nothing_has_a_case_per_selection(dispatch, tmp_path: Path):
+    project, folder = dispatch({'dashboards/overview.yaml': None}), tmp_path / 'runs'
+    run(project, only('base', 'peak'), runs=folder)
+    assert [one['case'] for one in runs.status(project, folder)] == ['all', 'scenario=base,peak']
+    rows = query(project, 'select run, scenario, value from load order by all', runs=folder)
+    assert rows.columns == ['run', 'scenario', 'value'], 'run is the only name of its own'
+    assert set(rows['run']) == {'scenario=base,peak'}
+
+
+def test_any_dimension_can_be_compared(dispatch, tmp_path: Path):
+    files = {
+        name.replace('scenario', 'weather'): text.replace('scenario', 'weather') for name, text in DISPATCH.items()
+    }
+    project, folder = dispatch(dict.fromkeys(DISPATCH) | files), tmp_path / 'runs'
+    run(project, {'weather': ['base']}, runs=folder)
+    run(project, {'weather': ['peak']}, runs=folder)
+    assert list(runs.cases(project, folder)) == ['base', 'peak']
+    assert query(project, 'from load', runs=folder).columns == ['weather', 'time', 'value']
 
 
 def test_requests_that_note_one_run_at_once_leave_it_whole(tmp_path: Path):
@@ -56,18 +122,18 @@ def test_a_file_that_is_not_written_to_the_end_leaves_the_one_before(tmp_path: P
     ('files', 'same'),
     [
         pytest.param({'data/demand.csv': 'time,mw\n2030-01-01 00:00:00,40\n2030-01-01 01:00:00,90\n'}, True, id='rows in another order'),
-        pytest.param({'bindings/load.sql': 'select mw * $demand as value, time, 1 as spare from raw.demand'}, False, id='refused: another column'),
-        pytest.param({'bindings/load.sql': 'select mw * $demand as value, time from raw.demand order by mw'}, True, id='a query written differently'),
+        pytest.param({'bindings/load.sql': 'select scenario, mw * demand as value, time, 1 as spare from raw.demand cross join raw.scenario'}, False, id='refused: another column'),
+        pytest.param({'bindings/load.sql': 'select mw * demand as value, time, scenario from raw.scenario cross join raw.demand order by mw'}, True, id='a query written differently'),
         pytest.param({'model.yaml': None}, False, id='refused: no spec'),
         pytest.param({'data/demand.csv': 'time,mw\n2030-01-01 00:00:00,40\n2030-01-01 01:00:00,91\n'}, False, id='another value'),
         pytest.param({'bindings/unit.sql': 'select unit from raw.units order by unit desc'}, False, id='labels in another order'),
-        pytest.param({'scenarios.yaml': 'levers: {demand: {default: 1.0}}\nsolver: {options: {time_limit: 60.0}}'}, False, id='another solver option'),
+        pytest.param({'solve.yaml': 'solver: {options: {time_limit: 60.0}}'}, False, id='another solver option'),
     ],
 )  # fmt: skip
 def test_the_name_follows_the_question(dispatch, tmp_path: Path, files: dict, same: bool):
-    first, _ = run(dispatch({}), 'base', runs=tmp_path / 'runs')
+    first, _ = run(dispatch({}), only('base'), runs=tmp_path / 'runs')
     try:
-        second, _ = run(dispatch(files), 'base', runs=tmp_path / 'runs')
+        second, _ = run(dispatch(files), only('base'), runs=tmp_path / 'runs')
     except ProjectError:
         assert not same
         return
@@ -76,21 +142,21 @@ def test_the_name_follows_the_question(dispatch, tmp_path: Path, files: dict, sa
 
 def test_an_infeasible_scenario_is_a_run_that_says_what_conflicts(dispatch, tmp_path: Path):
     project = dispatch({})
-    found, _ = run(project, 'impossible', runs=tmp_path / 'runs')
+    found, _ = run(project, only('impossible'), runs=tmp_path / 'runs')
     assert found.status == 'infeasible'
-    assert 'balance[time=2030-01-01 01:00:00] == 180' in found.conflict, found.conflict
-    _, solved_again = run(project, 'impossible', runs=tmp_path / 'runs')
+    assert 'balance[scenario=impossible, time=2030-01-01 01:00:00] == 180' in found.conflict, found.conflict
+    _, solved_again = run(project, only('impossible'), runs=tmp_path / 'runs')
     assert not solved_again, 'having no solution is an answer, and is not asked for twice'
 
 
 def test_a_sweep_that_stops_is_a_run_and_the_others_stay_readable(pathway, tmp_path: Path):
     """Each period starts from the last one's fleet, so the sweep ends at the period without a solution."""
     project = pathway({'data/co2_cap.csv': 'policy,year,tonnes\ntightening,2040,-1\n'})
-    run(project, 'base', runs=tmp_path / 'runs')
-    stopped, _ = run(project, 'carbon_cap', runs=tmp_path / 'runs')
+    run(project, only('base'), runs=tmp_path / 'runs')
+    stopped, _ = run(project, only('carbon_cap'), runs=tmp_path / 'runs')
     assert stopped.status == 'infeasible'
     assert stopped.conflict.startswith('year 2040:\ncarbon'), stopped.conflict
-    ended = query(project, 'select year, termination_condition from solves join scenarios using (run) '
+    ended = query(project, 'select year, termination_condition from solves '
                            "where scenario = 'carbon_cap' order by year", runs=tmp_path / 'runs')  # fmt: skip
     assert ended.rows() == [(2030, 'optimal'), (2035, 'optimal'), (2040, 'infeasible')], 'and 2045 was never solved'
     fleet = query(project, 'fleet', runs=tmp_path / 'runs')
@@ -111,7 +177,7 @@ def test_data_the_spec_refuses_leaves_no_run(dispatch, tmp_path: Path, cost: str
     """What only the rows can show passes the check, and stops the run instead."""
     project, folder = dispatch({'bindings/cost.sql': cost}), tmp_path / 'runs'
     with pytest.raises((ProjectError, SpecsolveError), match=message):
-        run(project, 'base', runs=folder)
+        run(project, only('base'), runs=folder)
     assert not folder.exists() or list(folder.iterdir()) == [], 'neither a run nor a half-written one is left'
 
 
@@ -124,59 +190,64 @@ def test_a_sweep_with_bad_data_in_a_later_slice_leaves_no_run(pathway, tmp_path:
         """
     project, folder = pathway({'bindings/cost.sql': without_late_gas}), tmp_path / 'runs'
     with pytest.raises(SpecsolveError, match='generator=gas'):
-        run(project, 'base', runs=folder)
+        run(project, only('base'), runs=folder)
     assert list(folder.iterdir()) == [], 'neither a run nor a half-written one is left'
 
 
 def test_a_run_that_stopped_before_it_was_listed_is_solved_again(dispatch, tmp_path: Path):
     project = dispatch({})
-    first, _ = run(project, 'base', runs=tmp_path / 'runs')
+    first, _ = run(project, only('base'), runs=tmp_path / 'runs')
     (tmp_path / 'runs' / f'{first.run}.json').unlink()
-    again, solved = run(project, 'base', runs=tmp_path / 'runs')
+    again, solved = run(project, only('base'), runs=tmp_path / 'runs')
     assert (again.run, solved) == (first.run, True)
 
 
 def test_a_run_keeps_the_bindings_that_made_its_data(dispatch, tmp_path: Path):
-    found, _ = run(dispatch({}), 'base', runs=tmp_path / 'runs')
-    assert found.bindings['load'] == 'select time, mw * $demand as value from raw.demand'
-    assert found.asked['base'].levers == {'demand': 1.0}
+    found, _ = run(dispatch({}), only('base'), runs=tmp_path / 'runs')
+    assert found.bindings['load'] == DISPATCH['bindings/load.sql']
+    assert found.asked['scenario=base'].select == only('base')
 
 
 def test_a_scenario_names_the_run_that_answered_it_last(dispatch, tmp_path: Path):
     """After the data changes and changes back, the scenario is the first run again."""
     folder, high = tmp_path / 'runs', {'data/demand.csv': 'time,mw\n2030-01-01 00:00:00,41\n2030-01-01 01:00:00,91\n'}
-    first, _ = run(dispatch({}), 'base', runs=folder)
-    second, _ = run(dispatch(high), 'base', runs=folder)
+    first, _ = run(dispatch({}), only('base'), runs=folder)
+    second, _ = run(dispatch(high), only('base'), runs=folder)
     project = dispatch({})
-    listed = 'select run from scenarios'
-    assert (runs.find(folder, 'base').run, *query(project, listed, runs=folder)['run']) == (second.run, second.run)
-    run(project, 'base', runs=folder)
-    assert (runs.find(folder, 'base').run, *query(project, listed, runs=folder)['run']) == (first.run, first.run)
+    for last in (second, first):
+        listed = query(project, 'select archive from cases', runs=folder)['archive'].to_list()
+        assert (runs.find(project, folder, 'base').run.run, listed) == (last.run, [last.run])
+        run(project, only('base'), runs=folder)
 
 
-def test_compare_names_the_lever_and_the_rows_that_moved(solved):
-    _, folder = solved
-    found = compare(folder, 'base', 'cheap_solar')
-    assert found['levers'] == {'solar_cost': (1.0, 0.6)}
+def test_compare_names_the_rows_that_moved(solved):
+    project, folder = solved
+    found = compare(project, folder, 'base', 'cheap_solar')
     assert found['spec'] == [], 'only data differs'
     assert list(found['sources']) == ['invest'], 'one input moved'
     assert found['sources']['invest']['generator'].unique().to_list() == ['solar'], 'and only its rows for solar'
-    assert found['objective'].height == 4, 'one row per period'
+    assert found['solves'].height == 4, 'one row per period'
 
 
-def test_compare_shows_what_a_patch_added(solved):
-    _, folder = solved
-    found = compare(folder, 'base', 'no_new_gas')
+def test_compare_shows_what_a_changed_model_says(dispatch, tmp_path: Path):
+    folder = tmp_path / 'runs'
+    first, _ = run(dispatch({}), only('base'), runs=folder)
+    project = dispatch({'model.yaml': DISPATCH['model.yaml'].replace('sum(p * cost)', 'sum(2 * p * cost)')})
+    run(project, only('base'), runs=folder)
+    found = compare(project, folder, first.run, 'base')
     assert found['sources'] == {}, 'only the spec differs'
-    assert '+    expression: build <= 0' in found['spec']
+    assert [line for line in found['spec'] if line.startswith(('+  ', '-  '))] == [
+        '-  expression: sum(cost * p)',
+        '+  expression: sum((2 * cost) * p)',
+    ]
 
 
 def test_a_name_that_no_run_or_several_answer_to_is_refused(solved):
-    _, folder = solved
+    project, folder = solved
     with pytest.raises(ProjectError, match="0 runs are named 'nope'"):
-        runs.find(folder, 'nope')
+        runs.find(project, folder, 'nope')
     with pytest.raises(ProjectError, match=r"\d+ runs are named ''"):
-        runs.find(folder, '')
+        runs.find(project, folder, '')
 
 
 def test_a_run_outlives_the_project_that_asked_it(dispatch, tmp_path: Path):
@@ -184,7 +255,7 @@ def test_a_run_outlives_the_project_that_asked_it(dispatch, tmp_path: Path):
     import specsolve as sps
 
     project = dispatch({})
-    found, _ = run(project, 'peak', runs=tmp_path / 'runs')
+    found, _ = run(project, only('peak'), runs=tmp_path / 'runs')
     shutil.rmtree(project.root)
     archived = sps.read_archive(tmp_path / 'runs' / found.run)
     assert sps.solve(archived.spec, archived.sources).objective == pytest.approx(archived.objective)
@@ -192,10 +263,10 @@ def test_a_run_outlives_the_project_that_asked_it(dispatch, tmp_path: Path):
 
 def test_a_scenario_is_unsolved_current_changed_or_refused(dispatch, tmp_path: Path):
     folder = tmp_path / 'runs'
-    run(dispatch({}), 'base', runs=folder)
-    run(dispatch({}), 'peak', runs=folder)
-    project = ask(dispatch({}).root, peak={'levers': {'demand': 1.3}})
-    found = {one['scenario']: (one['state'], one['status']) for one in runs.status(project, folder)}
+    run(dispatch({}), only('base'), runs=folder)
+    run(dispatch({}), only('peak'), runs=folder)
+    project = ask(dispatch({}).root, peak={'demand': 1.3})
+    found = {one['case']: (one['state'], one['status']) for one in runs.status(project, folder)}
     assert found == {'base': ('current', 'optimal'), 'impossible': ('unsolved', None), 'peak': ('changed', 'optimal')}
     (one, *_) = runs.status(dispatch({'bindings/cost.sql': 'select nope from raw.units'}), folder)
     assert (one['state'], one['status']) == ('refused', 'optimal'), 'the run it had stays readable'
@@ -205,8 +276,8 @@ def test_a_scenario_is_unsolved_current_changed_or_refused(dispatch, tmp_path: P
 def test_a_question_put_back_is_current_again_without_a_solve(dispatch, tmp_path: Path):
     """The run is still there, though another one answered the scenario last."""
     folder = tmp_path / 'runs'
-    first, _ = run(dispatch({}), 'base', runs=folder)
-    run(dispatch({'scenarios.yaml': 'levers: {demand: {default: 1.1}}'}), 'base', runs=folder)
-    again, solved = run(dispatch({}), 'base', runs=folder)
+    first, _ = run(dispatch({}), only('base'), runs=folder)
+    run(dispatch({'data/scenario.csv': 'scenario,demand\nbase,1.1\n'}), only('base'), runs=folder)
+    again, solved = run(dispatch({}), only('base'), runs=folder)
     assert (again.run, solved) == (first.run, False)
     assert runs.status(dispatch({}), folder)[0]['state'] == 'current'

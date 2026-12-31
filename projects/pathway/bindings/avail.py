@@ -1,7 +1,7 @@
 import polars as pl
 
 
-def avail(raw, levers):
+def avail(raw):
     """One row per hour and technology, from a table with a column per weather-driven technology.
 
     A technology without a column does not depend on the weather, so it is always available.

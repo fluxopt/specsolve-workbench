@@ -35,6 +35,9 @@ function faults(view: View, scope: Scope): string[] {
   ]
 }
 
+/** What holds in one scenario alone, so the cases drawn here have no row of it. */
+const ELSEWHERE = 'dual.no_new_gas'
+
 /** Views that moves and addresses of all kinds lead to: what is wrong with them, and each as a tile, in a random order. */
 async function wander(request: APIRequestContext): Promise<{ wrong: string[]; tiles: string[] }> {
   const { entries, dimensions } = (await (await request.get('/api/entries')).json()) as { entries: Entry[]; dimensions: Dimension[] }
@@ -43,11 +46,11 @@ async function wander(request: APIRequestContext): Promise<{ wrong: string[]; ti
   const one = <T>(of: readonly T[]) => of[next(of.length)]!
   const tiles = new Set<string>()
   const wrong: string[] = []
-  for (const entry of entries.filter(({ scenarios }) => scenarios.length === 0)) {
+  for (const entry of entries.filter(({ only, table }) => only.length === 0 && table !== ELSEWHERE)) {
     const dims = withTerms(declared, entry)
     for (const cases of [['base'], ['base', 'carbon_cap']]) {
       const range: Scope['range'] = next(3) ? {} : { hour: ['6', '17'] }
-      const scope: Scope = { entry, dims, cases, range, keep: next(2) ? { generator: ['wind', 'gas'], year: ['2030'] } : {} }
+      const scope: Scope = { entry, dims, by: 'scenario', cases, range, keep: next(2) ? { generator: ['wind', 'gas'], year: ['2030'] } : {} }
       const known = knownIn(scope)
       let view = { ...arranged(scope), against: next(3) ? null : 'cheap_solar' }
       const look = () => (wrong.push(...faults(view, scope)), tiles.add(JSON.stringify(tileOf(view, scope))))
@@ -116,8 +119,8 @@ const DIMS: Record<string, Dimension> = {
   bus: { name: 'bus', kind: 'text', swept: false, description: '', labels: Array.from({ length: 30 }, (_, at) => `region ${at}`), counted: null, placed: false },
 }
 const entryOf = (table: string, dims: string[], how: How | null = 'sum') =>
-  ({ table, dims, description: '', tex: null, uses: [], file: null, text: null, scenarios: [], unit: null, terms: null, usual: how ? Object.fromEntries(dims.map((dim) => [dim, { how, why: '' }])) : {} }) as Entry
-const P: Scope = { entry: entryOf('primal.p', ['year', 'hour', 'generator']), dims: DIMS, cases: ['base', 'other'], keep: {}, range: {} }
+  ({ table, dims, description: '', tex: null, uses: [], file: null, text: null, only: [], whole: false, unit: null, terms: null, usual: how ? Object.fromEntries(dims.map((dim) => [dim, { how, why: '' }])) : {} }) as Entry
+const P: Scope = { entry: entryOf('primal.p', ['year', 'hour', 'generator']), dims: DIMS, by: 'scenario', cases: ['base', 'other'], keep: {}, range: {} }
 
 test('a quantity is first drawn over its longest scale, stacked by technology, a panel a case', () => {
   expect(arranged(P)).toEqual({ show: 'primal.p', mark: 'area', x: 'hour', color: 'generator', facet: 'scenario', sorted: [], at: { year: '2045' }, over: {}, every: {}, against: null })
@@ -234,7 +237,7 @@ test('a view comes back from its address, and from the tile that a board has of 
     const back = viewIn(params(asked(change, kept, P.cases)))
     expect(back).toEqual({ view: change, kept })
     const scope = { ...P, ...kept }
-    const tile = viewOf(tileOf(change, scope), [])
+    const tile = viewOf(tileOf(change, scope), [], 'scenario')
     expect(settled({ ...tile.view, show: change.show }, scope)).toEqual(change)
     expect([tile.cases, tile.kept]).toEqual([P.cases, kept])
   }
@@ -325,7 +328,7 @@ for (const [name, before, scope, after] of [
     expect(view).toEqual({ ...before, every: expect.anything(), mark: 'map', sorted: [], ...after })
     const tile = tileOf(view, scope)
     expect(tile).toMatchObject({ mark: 'map', x: after.x, y: null, color: after.color, facet: after.facet })
-    const opened = viewOf(tile, [])
+    const opened = viewOf(tile, [], 'scenario')
     const of = { ...scope, cases: opened.cases }
     expect(tileOf(settled({ ...opened.view, show: view.show }, of), of), 'and a tile of a board is opened as it was').toEqual(tile)
   })
@@ -443,7 +446,7 @@ test('a tile of parts comes back from its address and from its board', () => {
   ]
   for (const [view, scope] of some) {
     expect(viewIn(params(asked(view, scope, scope.cases))).view, 'the address').toEqual(view)
-    const back = viewOf(tileOf(view, scope), []).view
+    const back = viewOf(tileOf(view, scope), [], 'scenario').view
     expect(tileOf(settled({ ...back, show: view.show }, scope), scope), 'the board').toEqual(tileOf(view, scope))
   }
   expect(onBoard({ ...tileOf(some[2]![0], year), at: { snapshot: ['a'], scenario: ['base'] } }, [{ column: 'snapshot', pick: 'many' }]).at, 'a filter of the time it is part of').toEqual({ scenario: ['base'] })

@@ -1,5 +1,7 @@
 title: Overview
 description: What each scenario costs and emits from 2030 to 2045, and what makes it differ from the first.
+# Each label of it is a case, to put beside the others.
+compare: scenario
 filters: {scenario: many}
 # The view with the key figures: a row per scenario, the first number shown first.
 figures: headline

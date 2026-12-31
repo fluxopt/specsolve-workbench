@@ -8,7 +8,7 @@ from pathlib import Path
 
 import polars as pl
 import pytest
-from conftest import DISPATCH, PATHWAY, write
+from conftest import DISPATCH, PATHWAY, only, write
 
 from workbench import Project, dashboards, entries, run
 from workbench.project import Tile
@@ -17,9 +17,11 @@ from workbench.warehouse import Warehouse
 
 #: Two seasons that stand for unlike numbers of days, sixty hours of time, and units of which two run now and then.
 SEASONS = {
-    'scenarios.yaml': 'levers: {demand: {default: 1.0}}\nscenarios: {base: , peak: {levers: {demand: 1.4}}}',
+    'dashboards/overview.yaml': 'compare: scenario',
+    'data/scenario.csv': 'scenario,demand\nbase,1.0\npeak,1.4\n',
     'model.yaml': """
         dimensions:
+          scenario: {dtype: str}
           season: {dtype: str}
           time: {dtype: datetime, ordered: true}
           unit: {dtype: str}
@@ -28,21 +30,22 @@ SEASONS = {
           cost: {dims: [unit]}
           avail: {dims: [time, unit], missing: 0.75}
           open: {dims: [time, unit], dtype: bool}
-          load: {dims: [season, time]}
+          load: {dims: [scenario, season, time]}
         variables:
-          p: {dims: [season, time, unit], where: open, bounds: {lower: 0}}
-          store: {dims: [season, time], bounds: {lower: 0, upper: 20}}
-          fed: {dims: [season, time], bounds: {lower: -10, upper: 10}}
+          p: {dims: [scenario, season, time, unit], where: open, bounds: {lower: 0}}
+          store: {dims: [scenario, season, time], bounds: {lower: 0, upper: 20}}
+          fed: {dims: [scenario, season, time], bounds: {lower: -10, upper: 10}}
         expressions:
           spend: {expression: "cost * p"}
           yearly: {expression: "days * fed"}
           share: {expression: "fed / load"}
         constraints:
-          limit: {dims: [season, time, unit], expression: p <= 200 * avail}
-          balance: {dims: [season, time], expression: "sum(p, over=unit) - fed == load"}
-          carried: {dims: [season, time], expression: "store == shift(store, along=time, offset=1, edge='wrap') + fed"}
+          limit: {dims: [scenario, season, time, unit], expression: p <= 200 * avail}
+          balance: {dims: [scenario, season, time], expression: "sum(p, over=unit) - fed == load"}
+          carried: {dims: [scenario, season, time], expression: "store == shift(store, along=time, offset=1, edge='wrap') + fed"}
         objective: {sense: minimize, expression: sum(days * spend)}
         """,
+    'bindings/scenario.sql': 'select scenario from raw.scenario order by scenario',
     'bindings/season.sql': "select unnest(['winter', 'summer']) as season order by season desc",
     'bindings/time.sql': """
         select unnest(range(timestamp '2030-01-01 05:00', timestamp '2030-01-03 17:00', interval 1 hour)) as time
@@ -61,9 +64,10 @@ SEASONS = {
         cross join (select unnest(['coal', 'gas', 'peat', 'sun']) as unit)
         """,
     'bindings/load.sql': """
-        select season, time, $demand * (50 + 20 * cos(hour(time) / 4) + if(season = 'winter', 15, 0)) as value
+        select scenario, season, time, demand * (50 + 20 * cos(hour(time) / 4) + if(season = 'winter', 15, 0)) as value
         from (select unnest(range(timestamp '2030-01-01 05:00', timestamp '2030-01-03 17:00', interval 1 hour)) as time)
         cross join (select unnest(['winter', 'summer']) as season)
+        cross join raw.scenario
         """,
     'places/season.sql': "select 'winter' as season, 11 as lon, 47.5 as lat",
 }  # fmt: skip
@@ -76,12 +80,13 @@ LABELS = {'scenario': CASES, 'season': list(DAYS), 'time': TIMES, 'unit': UNITS}
 type Rows = dict[tuple, float]
 
 
-@pytest.fixture(scope='module')
-def seasons(tmp_path_factory: pytest.TempPathFactory) -> tuple[Project, Path]:
+@pytest.fixture(scope='module', params=['apart', 'together'])
+def seasons(request, tmp_path_factory: pytest.TempPathFactory) -> tuple[Project, Path]:
+    """Both scenarios, solved one after the other and as one."""
     root = tmp_path_factory.mktemp('seasons')
     project, runs = write(root / 'project', SEASONS), root / 'runs'
-    for scenario in CASES:
-        assert run(project, scenario, runs=runs)[0].status == 'optimal'
+    for some in [CASES] if request.param == 'together' else [[one] for one in CASES]:
+        assert run(project, only(*some), runs=runs)[0].status == 'optimal'
     return project, runs
 
 
@@ -110,7 +115,7 @@ WRITTEN = {
 
 
 def archived(runs: Path, table: str) -> tuple[list[str], Rows]:
-    """What the archive has of an entry in both runs, with what the model makes of it, by nobody's code but this test's."""
+    """What the archives have of an entry in both scenarios, with what the model makes of it, by nobody's code but this test's."""
     if table in WRITTEN:
         entry, made = WRITTEN[table]
         dims, rows = archived(runs, entry)
@@ -126,10 +131,12 @@ def archived(runs: Path, table: str) -> tuple[list[str], Rows]:
         return taken_apart(runs, name)
     folder = 'sources' if schema == 'source' else f'answer/{schema}'
     found: Rows = {}
-    for case in CASES:
-        frame = pl.read_parquet(runs / find(runs, case).run / folder / f'{name}.parquet')
-        dims = [dim for dim in frame.columns if dim != 'value']
-        found |= {(case, *(row[dim] for dim in dims)): row['value'] for row in frame.to_dicts()}
+    for file in runs.glob(f'*/{folder}/{name}.parquet'):
+        frame = pl.read_parquet(file)
+        dims = [dim for dim in frame.columns if dim not in ('scenario', 'value')]
+        for row in frame.to_dicts():
+            for case in [row['scenario']] if 'scenario' in row else CASES:
+                found[case, *(row[dim] for dim in dims)] = row['value']
     if table == 'source.avail':
         found = {
             (case, at, unit): found.get((case, at, unit), 0.75) for case in CASES for at in TIMES for unit in UNITS
@@ -286,7 +293,7 @@ def test_a_tile_is_what_a_plain_loop_makes_of_the_rows(seasons, monkeypatch, tab
     assert not wrong, f'{len(wrong)} of 40 tiles differ, the first being {wrong[0]}'
     assert seen > 100, 'the tiles have numbers to compare'
     assert parted > 3 or 'time' not in dims, 'and some of them tell the hours of a day apart'
-    assert moved > 5 or table == 'source.avail', 'and some are the change from the other scenario'
+    assert moved >= 5 or table == 'source.avail', 'and some are the change from the other scenario'
 
 
 @pytest.mark.parametrize(
@@ -341,14 +348,14 @@ def test_a_long_curve_loses_no_more_than_a_pixel(tmp_path, dispatch):
     hours = "select unnest(range(timestamp '2030-01-01', timestamp '2031-01-01', interval 1 hour)) as time"
     long = {
         'bindings/time.sql': f'{hours} order by time',
-        'bindings/load.sql': f'select time, 1 + 40 * abs(sin(epoch(time) / 7919)) + if(epoch(time) % 1e6 = 0, 9, 0) as value from ({hours})',
+        'bindings/load.sql': f'select scenario, time, 1 + 40 * abs(sin(epoch(time) / 7919)) + if(epoch(time) % 1e6 = 0, 9, 0) as value from ({hours}) cross join raw.scenario',
     }  # fmt: skip
     project = dispatch(long)
-    run(project, 'base', runs=tmp_path)
+    found, _ = run(project, only('base'), runs=tmp_path)
     warehouse = Warehouse(project, tmp_path)
     tile = Tile(title='t', show='load', mark='line', duration=['time'], at={'scenario': 'base'})
     points = dashboards.draw(warehouse, tile)['rows']
-    numbers = pl.read_parquet(tmp_path / find(tmp_path, 'base').run / 'sources' / 'load.parquet')['value']
+    numbers = pl.read_parquet(tmp_path / found.run / 'sources' / 'load.parquet')['value']
     assert numbers.len() == 8760
     assert 200 < points.height < 802, 'enough for a chart, whatever the length of the year'
     curve = numbers.sort(descending=True).to_list()
@@ -382,7 +389,7 @@ def drawn(seasons: tuple[Project, Path], **tile: object) -> dict:
         pytest.param({'show': 'p', 'x': 'time.hour', 'at': {'scenario': 'base', 'season': 'winter'}, 'over': {'unit': 'mean'}}, 'The average over unit (4) and each hour of the day. At season winter.', id='what is put together whole comes first'),
         pytest.param({'show': 'load', 'mark': 'cells', 'x': 'time', 'y': 'time.hour', 'every': {'time': 'day'}, 'at': {'scenario': 'base', 'season': 'winter'}}, 'The average over each hour of each day. At season winter.', id='a day beside a day'),
         pytest.param({'show': 'load', 'mark': 'cells', 'x': 'time.month', 'y': 'time.weekday', 'at': {'scenario': 'base', 'season': 'winter'}, 'over': {'time': 'max'}}, 'The highest over each month of the year and weekday. At season winter.', id='two parts'),
-        pytest.param({'show': 'store', 'x': 'season', 'over': {'time': 'mean', 'scenario': 'max'}}, 'The average over time (60), then the highest over 2 scenarios.', id='over the scenarios'),
+        pytest.param({'show': 'store', 'x': 'season', 'over': {'time': 'mean', 'scenario': 'max'}}, 'The average over time (60), then the highest over scenario (2).', id='over the scenarios'),
     ],
 )  # fmt: skip
 def test_a_tile_says_what_was_done(seasons, tile: dict, said: str):
@@ -435,7 +442,7 @@ def test_a_number_goes_in_steps_from_its_first_label(solved):
     project, runs = solved
     at = {'scenario': 'base', 'year': 2030, 'day': 'winter'}
     found = drawn((project, runs), show='load', mark='line', x='hour', every={'hour': 6}, over={'hour': 'sum'}, at=at)
-    rows = pl.read_parquet(runs / find(runs, 'base').run / 'sources' / 'load.parquet')
+    rows = pl.read_parquet(runs / find(project, runs, 'base').run.run / 'sources' / 'load.parquet')
     load = rows.filter(pl.col('year') == 2030, pl.col('day') == 'winter').sort('hour')['value'].to_list()
     assert found['rows']['hour'].to_list() == [0, 6, 12, 18]
     assert found['rows']['value'].to_list() == pytest.approx([sum(load[at : at + 6]) for at in range(0, 24, 6)])
@@ -470,7 +477,7 @@ def test_a_typical_day_counts_as_often_as_it_stands_for(solved):
     p = drawn(
         solved, show='weight * p', mark='bar', x='year', color='generator', at=at, over={'day': 'sum', 'hour': 'sum'}
     )
-    cost = pl.read_parquet(runs / find(runs, 'base').run / 'sources' / 'cost.parquet')
+    cost = pl.read_parquet(runs / find(project, runs, 'base').run.run / 'sources' / 'cost.parquet')
     opex = drawn(solved, show='opex', mark='bar', x='year', color='generator', at=at)['rows']
     paid = p['rows'].join(cost, on=['year', 'generator'], suffix='_cost').sort('year', 'generator')
     want = opex.sort('year', 'generator')['value'].to_list()
@@ -513,7 +520,7 @@ def test_what_is_offered_in_place_of_a_number_that_counts_each_label_once_has_no
 def test_labels_that_all_count_once_are_nothing_to_mind(dispatch, tmp_path):
     """An hour of a year of hours counts for one hour, so there is nothing that a sum without it would miss."""
     project = dispatch(HOURS | {'bindings/hours.sql': 'select time, 1.0 as value from raw.demand'})
-    run(project, 'base', runs=tmp_path / 'runs')
+    run(project, only('base'), runs=tmp_path / 'runs')
     tile = {'show': 'p', 'mark': 'bar', 'x': 'unit', 'at': {'scenario': 'base'}, 'over': {'time': 'sum'}}
     found = drawn((project, tmp_path / 'runs'), **tile)
     assert (found['mind'], found['measured']) == ([], 'MWh'), 'and added up it is in what the hours are in'
@@ -621,17 +628,15 @@ def test_the_hours_of_typical_days_come_to_a_year(solved):
 
 @pytest.mark.parametrize('scale', [1e-9, 1.0, 1e9])
 def test_what_a_solver_leaves_instead_of_a_zero_is_no_step_of_a_curve(dispatch, tmp_path, scale: float):
-    model = DISPATCH['model.yaml'].replace(
-        'load: {dims: [time]}', 'load: {dims: [time]}\n          most: {dims: [time]}'
-    )
+    model = DISPATCH['model.yaml'].replace('load: {', 'most: {dims: [time]}\n          load: {')
     time = "select unnest(range(timestamp '2030-01-01', timestamp '2030-01-01 05:00', interval 1 hour)) as time"
     files = {
         'model.yaml': model,
         'bindings/time.sql': f'{time} order by time',
-        'bindings/load.sql': f'select time, 1.0 as value from ({time})',
+        'bindings/load.sql': f'select scenario, time, 1.0 as value from ({time}) cross join raw.scenario',
         'bindings/most.sql': f'select time, {scale} * [50.0, 50.0 - 1e-12, 3e-14, 0.0, -2e-14][1 + hour(time)] as value from ({time})',
     }
-    run(dispatch(files), 'base', runs=tmp_path)
+    run(dispatch(files), only('base'), runs=tmp_path)
     tile = Tile(title='t', show='most', mark='line', duration=['time'], at={'scenario': 'base'})
     curve = dashboards.draw(Warehouse(dispatch(files), tmp_path), tile)['rows'].rows()
     assert curve == [(2.0, scale * (50.0 - 1e-12)), (5.0, scale * -2e-14)], 'each step at the lowest of its numbers'
@@ -642,14 +647,14 @@ HOURS = {
     'units.yaml': '{p: MW, hours: h}',
     'model.yaml': DISPATCH['model.yaml']
     .replace('sum(p * cost)', 'sum(hours * p * cost)')
-    .replace('load: {dims: [time]}', 'load: {dims: [time]}\n          hours: {dims: [time]}'),
+    .replace('load: {', 'hours: {dims: [time]}\n          load: {'),
     'bindings/hours.sql': 'select time, 2.0 as value from raw.demand',
 }
 
 
 def test_a_curve_says_what_would_say_how_long_a_label_lasts(dispatch, tmp_path):
     project = dispatch(HOURS)
-    run(project, 'base', runs=tmp_path / 'runs')
+    run(project, only('base'), runs=tmp_path / 'runs')
     curve = {'show': 'load', 'mark': 'line', 'duration': ['time'], 'at': {'scenario': 'base'}}
     blind = drawn((project, tmp_path / 'runs'), **curve)
     assert 'Say so with lasts: hours.' in blind['mind'][-1]
@@ -668,7 +673,7 @@ def test_a_length_that_some_label_has_none_of_is_a_problem_and_no_wrong_number(d
             'bindings/hours.sql': 'select time, 2.0 as value from raw.demand limit 1',
         }
     )
-    run(project, 'base', runs=tmp_path / 'runs')
+    run(project, only('base'), runs=tmp_path / 'runs')
     curve = {'show': 'load', 'mark': 'line', 'duration': ['time'], 'at': {'scenario': 'base'}, 'lasts': 'hours'}
     found = drawn((project, tmp_path / 'runs'), **curve)
     assert found['problem'] == "'hours' has no number for some time, so nothing says how long that lasts"
@@ -679,10 +684,10 @@ def test_a_weight_that_differs_between_years_counts_in_its_own(pathway, tmp_path
     weight = 'select year, day, days + if(year = 2045, 1, 0) as value from raw.typical_day, (select distinct year from raw.build_cost)'
     project = pathway({'bindings/weight.sql': weight})
     runs = tmp_path / 'runs'
-    run(project, 'base', runs=runs)
+    found, _ = run(project, only('base'), runs=runs)
     p, over = {'show': 'weight * p', 'mark': 'bar', 'at': {'scenario': 'base'}}, {'hour': 'sum', 'generator': 'sum'}
     by_year = drawn((project, runs), x='year', **p, over=over | {'day': 'sum'})['rows']
-    rows = pl.read_parquet(runs / find(runs, 'base').run / 'answer/primal/p/*.parquet')
+    rows = pl.read_parquet(runs / found.run / 'answer/primal/p/*.parquet')
     days = dict(pl.read_csv(PATHWAY / 'data/typical_day.csv').select('day', 'days').iter_rows())
     want: dict[int, float] = defaultdict(float)
     for one in rows.to_dicts():

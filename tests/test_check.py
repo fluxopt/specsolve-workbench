@@ -10,12 +10,10 @@ from workbench import Project
 from workbench.cli import main
 from workbench.project import Tile
 
-PLAN, UNITS = ((PATHWAY / name).read_text() for name in ('scenarios.yaml', 'units.yaml'))
-#: What base says, for what it might say in its place.
-BASE = 'description: the reference assumptions'
+MODEL, UNITS = ((PATHWAY / name).read_text() for name in ('model.yaml', 'units.yaml'))
 
 
-def checked(project: Project, capsys: pytest.CaptureFixture) -> list[dict]:
+def checked(project: Project, capsys: pytest.CaptureFixture) -> list[str]:
     """What ``workbench check --json`` reports, which exits 1 where it reports anything."""
     try:
         main(['check', '--project', str(project.root), '--json'])
@@ -74,33 +72,27 @@ SHOWN = 'title: M\nfilters: {{scenario: one, year: one}}\ntiles: [{{title: T, ma
         pytest.param({'bindings/rate.sql': 'select generator, generator as value from raw.technology'}, "bindings/rate.sql: column 'value' is String, and model.yaml declares it as float", id='wrong type'),
         pytest.param({'bindings/rate.sql': 'select generator, co2 as value from raw.technology'}, 'Referenced column "co2" not found', id='no such raw column'),
         pytest.param({'bindings/rate.sql': 'select generator, 1.0 as value from raw.technologies'}, 'technologies does not exist', id='no such raw table'),
-        pytest.param({'bindings/rate.sql': 'select generator, $rate as value from raw.technology'}, '$rate is no lever in scenarios.yaml', id='no such lever in a binding'),
         pytest.param({'bindings/rate.sql': 'selec 1'}, 'syntax error', id='not SQL'),
         pytest.param({'bindings/rate.sql': "copy (select 1) to 'x.csv'"}, 'Write one SELECT', id='a write'),
         pytest.param({'bindings/rate.sql': 'select 1; select 2'}, 'Write one SELECT', id='two statements'),
         pytest.param({'bindings/rate.sql': "select content as generator, 1.0 as value from read_text('/etc/hostname')"}, 'Cannot access file', id='a file outside data'),
         pytest.param({'bindings/generator.sql': 'select generator from raw.technology'}, "the query needs an 'order by'", id='labels in no order'),
-        pytest.param({'bindings/rate.py': 'def rate(raw, levers): ...'}, 'bindings/rate is both .py and .sql. Keep one', id='bound twice'),
+        pytest.param({'bindings/rate.py': 'def rate(raw): ...'}, 'bindings/rate is both .py and .sql. Keep one', id='bound twice'),
         pytest.param({'data/technology.parquet': ''}, 'data/technology is both .csv and .parquet. Keep one', id='a raw table twice'),
         pytest.param({'data/weather.parquet': 'not parquet'}, 'data/weather.parquet: Invalid Input Error', id='a raw file that does not read'),
-        pytest.param({'bindings/avail.py': "def avail(raw, levers): return raw['weather']"}, "bindings/avail.py: 'weather'", id='polars raises'),
-        pytest.param({'bindings/avail.py': "def avail(raw, levers): return raw['capacity_factor']"}, 'bindings/avail.py: returns the columns day, hour, solar, wind', id='polars returns other columns'),
-        pytest.param({'bindings/rates.sql': 'select 1'}, "bindings/rates: no spec declares 'rates'", id='a binding of nothing'),
+        pytest.param({'bindings/avail.py': "def avail(raw): return raw['weather']"}, "bindings/avail.py: 'weather'", id='polars raises'),
+        pytest.param({'bindings/avail.py': "def avail(raw): return raw['capacity_factor']"}, 'bindings/avail.py: returns the columns day, hour, solar, wind', id='polars returns other columns'),
+        pytest.param({'bindings/rates.sql': 'select 1'}, "bindings/rates: model.yaml does not declare 'rates'", id='a binding of nothing'),
         pytest.param({'units.yaml': UNITS.replace('hour: h', 'hours: h')}, "units.yaml: no spec has 'hours'", id='units: of nothing'),
         pytest.param({'units.yaml': UNITS.replace('hour: h', 'balance: EUR/MWh')}, "units.yaml: no spec has 'balance'. Its price is 'dual.balance'", id='units: a constraint without its schema'),
         pytest.param({'views/fleet.sql': 'select capacity from total'}, 'views/fleet.sql: Binder Error: Referenced column "capacity" not found', id='view: no such column'),
         pytest.param({'views/fleet.sql': 'select value from totals'}, 'totals does not exist', id='view: no such quantity'),
         pytest.param({'views/fleet.sql': 'from fleet'}, 'views/fleet.sql reads itself', id='view: reads itself'),
         pytest.param({'views/fleet.sql': 'delete from total'}, 'Write one SELECT', id='view: a write'),
-        pytest.param({'scenarios.yaml': PLAN.replace(BASE, 'levers: {solar: 1.0}')}, "scenarios.yaml: base: there is no lever 'solar'. The levers are: demand_outlook, solar_cost, co2_policy", id='scenario: no such lever'),
-        pytest.param({'scenarios.yaml': PLAN.replace(BASE, 'levers: {solar_cost: cheap}')}, "scenarios.yaml: base: lever 'solar_cost' is 'cheap', and its default is 1.0. Write a float", id='scenario: wrong type'),
-        pytest.param({'scenarios.yaml': PLAN.replace(BASE, 'lever: {}')}, 'scenarios.yaml: scenarios.base.lever: Extra inputs are not permitted', id='scenario: no such key'),
-        pytest.param({'scenarios.yaml': PLAN.replace(BASE, 'patches: [none]')}, 'patches/none.yaml does not exist', id='scenario: no such patch'),
         pytest.param({'model.yaml': 'version: 0\nparameters: {load: {dims: [}\n'}, 'model.yaml: this is not YAML: while parsing', id='a spec that is no YAML'),
-        pytest.param({'patches/no_new_gas.yaml': 'constraints: {no_new_gas: {dims: [generator], expression: built <= 0}}'}, 'model.yaml with patches/no_new_gas.yaml:', id='a patch that does not load'),
-        pytest.param({'scenarios.yaml': 'levers: {solar_cost: {}}'}, 'scenarios.yaml: levers.solar_cost.default: Field required', id='a lever without a default'),
-        pytest.param({'scenarios.yaml': 'levers: {policy: {default: a, choices: [b, c]}}'}, "scenarios.yaml: levers.policy: the default 'a' is none of the choices ['b', 'c']", id='a default that is no choice'),
-        pytest.param({'scenarios.yaml': PLAN.replace(BASE, 'levers: {co2_policy: strict}')}, "lever 'co2_policy' is 'strict'. It can be: none, tightening", id='scenario: a value that is no choice'),
+        pytest.param({'model.yaml': MODEL.replace('expression: build <= 0', 'expression: built <= 0')}, 'model.yaml:', id='a spec that does not load'),
+        pytest.param({'solve.yaml': 'levers: {}'}, 'solve.yaml: levers: Extra inputs are not permitted', id='solving: no such key'),
+        pytest.param({'dashboards/overview.yaml': 'compare: region'}, "dashboards/overview.yaml: compare: model.yaml has no dimension 'region'. It has: day, generator, hour, scenario, year", id='compare: no such dimension'),
         pytest.param({'dashboards/mine.yaml': 'title: Mine\ntiles: [{title: T, view: nope}]'}, 'dashboards/mine.yaml: tiles.0: views/nope.sql does not exist', id='tile: no such view'),
         pytest.param({'dashboards/mine.yaml': 'title: Mine\ntiles: [{title: T, view: capacity, mark: line, x: period, y: mw}]'}, "tiles.0: x: views/capacity.sql returns no column 'period'. It returns: scenario, year, generator, mw", id='tile: no such column'),
         pytest.param({'dashboards/mine.yaml': 'title: M\ntiles: [{title: T}]'}, "tiles.0: a tile names a view, an entry of the spec as 'show', a 'summary' or a 'text', and one of them alone", id='tile: of nothing'),
@@ -139,13 +131,13 @@ SHOWN = 'title: M\nfilters: {{scenario: one, year: one}}\ntiles: [{{title: T, ma
         pytest.param({'dashboards/mine.yaml': LINED.format('total')}, "tiles.0: lines: nothing says what total does with 'generator', and a line has one number at each place. Put it together, as {show: total, over: {generator: sum}}", id='line: a dimension left open'),
         pytest.param({'dashboards/mine.yaml': LINED.format('{show: load, over: {generator: sum}}')}, "tiles.0: lines: load: over: load has no dimension 'generator'", id='line: a dimension the entry has not'),
         pytest.param({'dashboards/mine.yaml': LINED.format('{show: emissions}')}, 'tiles.0: lines: emissions is in t and p in MW, and a chart has one axis. Give it a tile of its own', id='line: another unit'),
-        pytest.param({'dashboards/mine.yaml': LINED.format('{show: load, over: {scenario: sum}}')}, 'tiles.0: lines: load: scenarios are alternatives, so they do not add up', id='line: scenarios added up'),
+        pytest.param({'dashboards/mine.yaml': LINED.format('{show: load, over: {scenario: sum}}')}, 'tiles.0: lines: load: over: one scenario is an alternative to another, so they do not add up', id='line: scenarios added up'),
         pytest.param({'dashboards/mine.yaml': 'title: M\ntiles: [{title: T, show: load, mark: line, x: hour, color: scenario, at: {year: 2045, day: winter}, lines: [load]}]'}, "tiles.0: lines: nothing says what load does with 'scenario', and a line has one number at each place. Put it together, as {show: load, over: {scenario: mean}}", id='line: one for all scenarios'),
         pytest.param({'dashboards/mine.yaml': 'title: M\ntiles: [{title: T, show: load, mark: bar, duration: [hour]}]'}, "tiles.0: 'duration' is drawn as a line, so 'mark' is 'line' and not 'bar'", id='tile: a duration curve of bars'),
         pytest.param({'dashboards/mine.yaml': 'title: M\ntiles: [{title: T, show: load, mark: line, x: hour, duration: [hour]}]'}, 'tiles.0: how long a number lasts is drawn as x, so leave x out', id='tile: a duration curve with an x'),
         pytest.param({'dashboards/mine.yaml': 'title: M\ntiles: [{title: T, show: load, mark: line, color: day, duration: [hour, day]}]'}, "tiles.0: 'day' is sorted along 'duration', so it is on no channel and not in 'over'", id='tile: a duration curve with one of its own dimensions in colour'),
-        pytest.param({'dashboards/mine.yaml': 'title: M\ntiles: [{title: T, show: load, mark: line, duration: [hour, scenario]}]'}, 'tiles.0: scenarios are alternatives, so none lasts longer than another', id='tile: scenarios sorted'),
-        pytest.param({'dashboards/mine.yaml': 'title: M\ntiles: [{title: T, show: load, mark: line, duration: [hour], over: {scenario: mean}}]'}, "tiles.0: a duration curve is of one scenario. Name 'scenario' as color or facet, or hold it with 'at'", id='tile: a duration curve of all scenarios together'),
+        pytest.param({'dashboards/mine.yaml': 'title: M\ntiles: [{title: T, show: load, mark: line, duration: [hour, scenario]}]'}, 'tiles.0: duration: one scenario is an alternative to another, so none lasts longer than another', id='tile: scenarios sorted'),
+        pytest.param({'dashboards/mine.yaml': 'title: M\ntiles: [{title: T, show: load, mark: line, duration: [hour], over: {scenario: mean}}]'}, "tiles.0: over: a duration curve is of one scenario. Name 'scenario' as color or facet, or hold it with 'at'", id='tile: a duration curve of all scenarios together'),
         pytest.param({'dashboards/mine.yaml': 'title: M\nfilters: {scenario: one}\ntiles: [{title: T, show: load, mark: line, color: year, duration: [time]}]'}, "tiles.0: duration: load has no dimension 'time'", id='tile: a duration curve over nothing'),
         pytest.param({'dashboards/mine.yaml': 'title: M\nfilters: {scenario: one, year: one}\ntiles: [{title: T, show: p, mark: line, color: day, duration: [hour, generator]}]'}, "tiles.0: duration: the labels of 'generator' are names, and nothing says how long one lasts. Say so with 'lasts', as a parameter that has it, or put it together with 'over'", id='tile: a duration of names'),
         pytest.param({'dashboards/mine.yaml': SORTED.format('avail')}, "tiles.0: lasts: avail has a dimension 'generator', and load has none", id='tile: a length of something else'),
@@ -163,7 +155,7 @@ SHOWN = 'title: M\nfilters: {{scenario: one, year: one}}\ntiles: [{{title: T, ma
         pytest.param({'dashboards/mine.yaml': 'title: M\ntiles: [{title: T, show: p, mark: line, x: hour, color: scenario, facet: generator, at: {year: 2030}, over: {day: sum}, range: {day: [winter, summer]}}]'}, "tiles.0: range: the labels of 'day' are names, in no order of size. Keep some of them with 'at'", id='tile: a range of names'),
         pytest.param({'dashboards/mine.yaml': 'title: M\ntiles: [{title: T, show: p, mark: line, x: hour, color: scenario, facet: generator, at: {year: 2030}, over: {day: sum}, range: {hour: [3]}}]'}, 'tiles.0.range.hour: ', id='tile: a range with one end'),
         pytest.param({'dashboards/mine.yaml': 'title: M\ntiles: [{title: T, show: p, mark: line, x: hour, color: scenario, facet: generator, at: {year: 2030}, range: {day: [a, b]}, at: {day: winter}}]'}, "tiles.0: 'at' and 'range' both say which labels of 'day' to keep. Name one of them", id='tile: held and ranged'),
-        pytest.param({'dashboards/mine.yaml': 'title: M\ntiles: [{title: T, show: emissions, mark: line, x: year, over: {scenario: sum}}]'}, 'tiles.0: scenarios are alternatives, so they do not add up', id='tile: scenarios added up'),
+        pytest.param({'dashboards/mine.yaml': 'title: M\ntiles: [{title: T, show: emissions, mark: line, x: year, over: {scenario: sum}}]'}, 'tiles.0: over: one scenario is an alternative to another, so they do not add up', id='tile: scenarios added up'),
         pytest.param({'dashboards/mine.yaml': 'title: M\ntiles: [{title: T, show: p, mark: line, x: hour, over: {hour: sum}}]'}, "tiles.0: 'hour' is on a channel, so 'over' cannot put it together, unless 'every' cuts it into steps", id='tile: drawn and added up'),
         pytest.param({'dashboards/mine.yaml': 'title: M\ntiles: [{title: T, show: power, mark: line, x: hour}]'}, "tiles.0: show: the spec has no 'power'", id='tile: no such entry'),
         pytest.param({'dashboards/mine.yaml': 'title: M\ntiles: [{title: T, show: balance, mark: line, x: hour}]'}, "tiles.0: show: the spec has no 'balance'. Its price is 'dual.balance'", id='tile: a constraint without its schema'),
@@ -172,7 +164,7 @@ SHOWN = 'title: M\nfilters: {{scenario: one, year: one}}\ntiles: [{{title: T, ma
         pytest.param({'dashboards/mine.yaml': 'title: M\ntiles: [{title: T, show: emissions, mark: line, x: year, color: scenario, at: {hour: 1}}]'}, "tiles.0: at: emissions has no dimension 'hour'", id='tile: held at a dimension the entry has not'),
         pytest.param({'dashboards/mine.yaml': 'title: M\nfilters: {scenario: one}\ntiles: [{title: T, show: total, mark: bar, x: year}]'}, "tiles.0: nothing says what to do with 'generator'", id='tile: a dimension left open'),
         pytest.param({'dashboards/overview.yaml': 'figures: nope'}, 'dashboards/overview.yaml: figures: views/nope.sql does not exist', id='figures: no such view'),
-        pytest.param({'views/headline.sql': 'select status from scenarios', 'dashboards/pathway.yaml': None}, "dashboards/overview.yaml: figures: views/headline.sql returns no column 'scenario'", id='figures: rows that belong to no scenario'),
+        pytest.param({'views/headline.sql': 'select status from cases', 'dashboards/pathway.yaml': None}, "dashboards/overview.yaml: figures: views/headline.sql returns no column 'scenario'", id='figures: rows that belong to no scenario'),
         pytest.param({'dashboards/mine.yaml': 'title: Mine\ntiles: [{title: T, view: capacity, mark: line, x: year, y: generator}]'}, "tiles.0: a tile with mark 'line' needs a number as y, and 'generator' is text", id='tile: text drawn as a number'),
         pytest.param({'dashboards/mine.yaml': 'title: Mine\ntiles: [{title: T, view: capacity, mark: line, x: year}]'}, "dashboards/mine.yaml: tiles.0: a tile with mark 'line' names a column as y", id='tile: no y'),
         pytest.param({'dashboards/mine.yaml': 'title: Mine\ntiles: [{title: T, view: capacity, mark: pie}]'}, 'dashboards/mine.yaml: tiles.0.mark: Input should be', id='tile: no such mark'),
@@ -181,14 +173,7 @@ SHOWN = 'title: M\nfilters: {{scenario: one, year: one}}\ntiles: [{{title: T, ma
 )  # fmt: skip
 def test_a_mistake_is_named_by_its_file(pathway, capsys, files: dict, message: str):
     problems = checked(pathway(files), capsys)
-    assert any(message in one['problem'] for one in problems), f'{message!r} is not among {problems}'
-
-
-def test_a_problem_of_one_scenario_names_it(pathway, capsys):
-    project = pathway({'patches/no_new_gas.yaml': 'parameters: {limit: {dims: []}}'})
-    (problem,) = checked(project, capsys)
-    assert problem['problem'].startswith('bindings/limit.sql does not exist')
-    assert problem['scenarios'] == ['no_new_gas'], 'the other scenarios have no such parameter'
+    assert any(message in one for one in problems), f'{message!r} is not among {problems}'
 
 
 def test_a_check_writes_nothing(pathway, capsys):
@@ -226,7 +211,7 @@ def test_a_dimension_called_duration_keeps_its_name_to_itself(dispatch, capsys):
 def test_a_part_of_a_time_is_one_of_those_there_are(regions, capsys, board: str, message: str):
     problems = checked(regions({'dashboards/mine.yaml': board}), capsys)
     assert len(problems) == 1
-    assert message in str(problems[0])
+    assert message in problems[0]
 
 
 def test_a_view_can_have_a_column_with_a_dot():
@@ -254,7 +239,7 @@ PLACES = "select * from (values ('Alster', 10.0, 53.6), ('Bode', 11.4, 51.8)) as
 def test_a_place_is_one_point_on_the_globe(regions, capsys, query: str, message: str):
     problems = checked(regions({'places/bus.sql': query}), capsys)
     assert len(problems) == 1, 'said once, and not by every scenario'
-    assert str(problems[0]['problem']).startswith(f'places/bus.sql: {message}')
+    assert problems[0].startswith(f'places/bus.sql: {message}')
 
 
 @pytest.mark.parametrize(
@@ -262,7 +247,7 @@ def test_a_place_is_one_point_on_the_globe(regions, capsys, query: str, message:
     [
         pytest.param('mark: map, x: tech, over: {snapshot: sum, bus: sum}', 'x: places/tech.sql does not exist, so nothing says where each tech is', id='no places'),
         pytest.param('mark: map, color: tech, over: {snapshot: sum, bus: sum}', "a tile with mark 'map' names a column as x", id='nothing to place'),
-        pytest.param('mark: map, x: bus, color: scenario, over: {snapshot: sum, tech: sum}', 'a pie has the parts of a whole, and scenarios are alternatives', id='a pie of scenarios'),
+        pytest.param('mark: map, x: bus, color: scenario, over: {snapshot: sum, tech: sum}', 'a pie has the parts of a whole, and no scenario is part of another', id='a pie of scenarios'),
         pytest.param('mark: map, x: bus, axis: [0, 5], over: {snapshot: sum, tech: sum}', "a map has no 'axis'", id='an axis'),
         pytest.param('mark: map, x: bus, order: size, over: {snapshot: sum, tech: sum}', "a map has no 'order'", id='an order'),
     ],
@@ -271,10 +256,10 @@ def test_what_a_map_cannot_draw(regions, capsys, tile: str, message: str):
     board = f'title: M\nfilters: {{scenario: one}}\ntiles: [{{title: T, show: p, {tile}}}]'
     problems = checked(regions({'dashboards/mine.yaml': board}), capsys)
     assert len(problems) == 1
-    assert message in str(problems[0])
+    assert message in problems[0]
 
 
 def test_a_map_of_a_view_goes_by_its_column(regions, capsys):
-    view = 'select scenario, bus, sum(value) as mw from scenarios join p using (run) group by all'
+    view = 'select scenario, bus, sum(value) as mw from p group by all'
     board = 'title: M\ntiles: [{title: T, view: mine, mark: map, x: bus, y: mw, facet: scenario}]'
     assert checked(regions({'views/mine.sql': view, 'dashboards/mine.yaml': board}), capsys) == []

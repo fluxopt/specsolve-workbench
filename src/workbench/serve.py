@@ -3,7 +3,7 @@
 It holds nothing of its own but the queue, the agents at work, and what it has
 drawn for as long as the files behind it are the same. So an edited file shows
 at once, and a run that was solved on the command line is there too. It writes
-dashboards, new scenarios and the model into the project, as `saving` does, and
+dashboards, the model and its raw tables into the project, as `saving` does, and
 nothing else.
 
     /api/...                 the project
@@ -31,7 +31,8 @@ from fastapi import FastAPI, Query, Request, Response
 from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
-from pydantic import BaseModel
+from mathspec.spec import Spec
+from pydantic import BaseModel, ConfigDict
 from specsolve.errors import SpecsolveError
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 from starlette.types import Receive, Scope, Send
@@ -42,7 +43,7 @@ from workbench.check import check
 from workbench.drafts import Draft
 from workbench.jobs import Job, Queue
 from workbench.memory import DRAWING, Memory
-from workbench.project import Project, ProjectError, Scenario, Tile, Value
+from workbench.project import Project, ProjectError, Tile
 from workbench.warehouse import SECONDS, Warehouse
 
 #: Where the built page is, in a checkout and in an installed package alike.
@@ -74,18 +75,19 @@ class Words(BaseModel):
 
 
 class Ask(BaseModel):
-    """A scenario to solve, with levers on top of its own."""
+    """What to solve: the labels to keep of a dimension, and all of any other."""
 
-    scenario: str
-    levers: dict[str, Value] = {}
+    model_config = ConfigDict(extra='forbid')
+
+    select: dict[str, list[str]] = {}
 
 
 class Draw(BaseModel):
     """A tile on its own.
 
     Attributes:
-        cases: The runs that ``scenario`` tells apart, by the name each goes by
-            on the chart. By default every scenario, with its last run.
+        cases: The cases to draw, each as :func:`workbench.runs.find` takes
+            it, by the name it goes by on the chart. By default every one there is.
     """
 
     tile: Tile
@@ -257,8 +259,8 @@ def _project(app: FastAPI, name: str, root: Path, folder: Path, queue: Queue, dr
         found = Project(root)
         return {
             'name': name,
-            'levers': {name: lever.model_dump() for name, lever in found.plan.levers.items()},
-            'scenarios': {name: found.scenarios[name].model_dump() for name in found.ordered(found.scenarios)},
+            'by': found.by,
+            'solves': found.solves,
             'views': list(found.views),
             'dashboards': {name: one.title for name, one in found.dashboards.items()},
             'colors': found.overview.colors,
@@ -266,23 +268,22 @@ def _project(app: FastAPI, name: str, root: Path, folder: Path, queue: Queue, dr
         }
 
     @app.get('/api/check')
-    def checked() -> list[dict[str, Any]]:
-        found = Project(root)
-        archives = None if found.scenarios else runs.state(folder)
-        problems = checks.recall(root, DRAWING, archives, lambda: check(found, folder))
-        return [{'problem': problem, 'scenarios': some} for problem, some in problems.items()]
+    def checked() -> list[str]:
+        return checks.recall(root, DRAWING, runs.state(folder), lambda: check(Project(root), folder))
+
+    @app.get('/api/labels')
+    def labels() -> dict[str, list[str]]:
+        """What can be selected to solve, by dimension."""
+        return runs.labels(Project(root))
 
     @app.get('/api/status')
     def status() -> list[dict[str, Any]]:
         return runs.status(Project(root), folder)
 
-    @app.get('/api/runs')
-    def every_run() -> list[dict[str, Any]]:
-        told = ('run', 'status', 'answered', 'conflict', 'asked')
-        return [
-            {name: value for name, value in asdict(one).items() if name in told} | {'given': one.given}
-            for one in reversed(runs.every(folder))
-        ]
+    @app.get('/api/cases')
+    def cases() -> list[dict[str, Any]]:
+        """Every case, before anybody has asked whether its run is still the answer, which takes longer."""
+        return runs.listed(Project(root), folder)
 
     @app.get('/api/jobs')
     def jobs() -> list[dict[str, Any]]:
@@ -290,7 +291,7 @@ def _project(app: FastAPI, name: str, root: Path, folder: Path, queue: Queue, dr
 
     @app.post('/api/jobs', status_code=202)
     def submit(asked: Ask) -> dict[str, Any]:
-        return _job(queue.submit(root, folder, asked.scenario, asked.levers))
+        return _job(queue.submit(root, folder, asked.select))
 
     @app.delete('/api/jobs/{job}', status_code=204)
     def cancel(job: int) -> None:
@@ -321,17 +322,12 @@ def _project(app: FastAPI, name: str, root: Path, folder: Path, queue: Queue, dr
         """The text of each tile of *board*, which nothing writes."""
         return saving.shown(Project(root), name, board)
 
-    @app.put('/api/scenarios/{name}', status_code=204)
-    def save_scenario(name: str, scenario: Scenario) -> None:
-        with saving.SAVING:
-            saving.scenario(Project(root), name, scenario)
-            saved('scenarios.yaml')
-
     @app.post('/api/tile')
     def tile(asked: Draw) -> dict[str, Any]:
         def work() -> dict[str, Any]:
-            cases = asked.cases and {name: runs.find(folder, run) for name, run in asked.cases.items()}
-            return _drawn(dashboards.draw(Warehouse(Project(root), folder, cases), asked.tile))
+            project = Project(root)
+            cases = asked.cases and {name: runs.find(project, folder, one) for name, one in asked.cases.items()}
+            return _drawn(dashboards.draw(Warehouse(project, folder, cases), asked.tile))
 
         return remembered(('tile', asked.model_dump_json()), work)
 
@@ -350,7 +346,7 @@ def _project(app: FastAPI, name: str, root: Path, folder: Path, queue: Queue, dr
             found = Project(root)
             rows = effects.figures(Warehouse(found, folder))
             view = found.overview.figures
-            note = sql.note(found.views[view]) if view else 'The objective of each scenario.'
+            note = sql.note(found.views[view]) if view else f'The objective of each {found.by}.'
             return None if rows is None else table(rows) | {'note': note}
 
         return remembered('figures', work)
@@ -380,6 +376,7 @@ def _project(app: FastAPI, name: str, root: Path, folder: Path, queue: Queue, dr
             warehouse = Warehouse(Project(root), folder)
             cases = effects.answered(warehouse, case)
             found = {of: effects.moved(warehouse, cases, of) for of in effects.OF}
+            found['inputs'] = effects.given(warehouse, cases)
             others = {name: {of: moves[name] for of, moves in found.items()} for name in cases[1:]}
             return {'first': cases[0] if cases else None, 'others': others}
 
@@ -404,26 +401,29 @@ def _project(app: FastAPI, name: str, root: Path, folder: Path, queue: Queue, dr
 
         return remembered(('changed', commit, name, *asked), work)
 
-    @app.get('/api/model')
-    def model_file() -> dict[str, str | None]:
-        """``model.yaml`` as it stands. The digest is taken first, so a change in between is not saved over."""
-        file = Project(root).root / 'model.yaml'
-        return {'digest': saving.digest(Project(root), file.name), 'text': file.read_text() if file.is_file() else ''}
+    @app.get('/api/files')
+    def files() -> list[str]:
+        return saving.files(Project(root))
 
-    @app.put('/api/model')
-    def save_model(typed: saving.Text) -> dict[str, Any]:
+    @app.get('/api/files/{name:path}')
+    def file(name: str) -> dict[str, str | None]:
+        return saving.text(Project(root), name)
+
+    @app.put('/api/files/{name:path}')
+    def save_file(name: str, typed: saving.Text) -> dict[str, Any]:
         project = Project(root)
         with saving.SAVING:
-            saving.model(project, typed)
-            return saved('model.yaml')
+            saving.write(project, name, typed)
+            return saved(name)
 
-    @app.get('/api/model/{scenario}')
-    def model(scenario: str) -> dict[str, Any]:
-        """The model of a scenario as the files have it, or that of a run which is no scenario."""
-        project = Project(root)
-        there = scenario in project.scenarios
-        spec = project.case(scenario).spec if there else runs.Model.of(folder / runs.find(folder, scenario).run).spec
-        return {'markdown': mathspec.to_markdown(spec), 'yaml': spec.to_yaml(canonical=True)}
+    @app.get('/api/model')
+    def model() -> dict[str, Any]:
+        return _shown(Project(root).spec)
+
+    @app.get('/api/model/{case:path}')
+    def model_of(case: str) -> dict[str, Any]:
+        """The model that a case was solved by."""
+        return _shown(runs.Model.of(folder / runs.find(Project(root), folder, case).run.run).spec)
 
 
 def _page(app: FastAPI) -> None:
@@ -445,13 +445,18 @@ def _chosen(asked: list[tuple[str, str]]) -> dict[str, list[str]]:
     return chosen
 
 
+def _shown(spec: Spec) -> dict[str, str]:
+    """*spec* as maths, and as its YAML."""
+    return {'markdown': mathspec.to_markdown(spec), 'yaml': spec.to_yaml(canonical=True)}
+
+
 def _job(job: Job) -> dict[str, Any]:
     """*job* as the page is told of it, without the folders of this machine."""
     return {name: value for name, value in asdict(job).items() if name not in ('root', 'runs')}
 
 
 def _compared(project: Project, folder: Path, one: str, other: str) -> dict[str, Any]:
-    found = runs.compare(folder, one, other)
+    found = runs.compare(project, folder, one, other)
     sources = {
         name: None if rows is None else table(rows.head(ROWS)) | {'height': rows.height}
         for name, rows in found['sources'].items()
@@ -460,7 +465,7 @@ def _compared(project: Project, folder: Path, one: str, other: str) -> dict[str,
     figures = effect['figures']
     return found | effect | {
         'sources': sources,
-        'objective': table(found['objective']),
+        'solves': table(found['solves']),
         'figures': None if figures is None else table(figures),
     }  # fmt: skip
 

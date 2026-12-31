@@ -9,7 +9,7 @@ from typing import Any
 import polars as pl
 import pytest
 import specsolve as sps
-from conftest import ask, write
+from conftest import added, only, write
 from fastapi.testclient import TestClient
 
 from workbench import Project, ProjectError, aggregate, dashboards, drafts, effects, entries, maths, run, runs
@@ -101,17 +101,17 @@ def bags(sacks, tmp_path: Path) -> Path:
 
 def test_a_folder_of_archives_is_a_project(sacks):
     project, folder = Project(sacks), sacks / 'runs'
-    assert [(one['scenario'], one['status'], one['state']) for one in runs.status(project, folder)] == [
+    assert [(one['case'], one['status'], one['state']) for one in runs.status(project, folder)] == [
         ('large', 'optimal', 'given'),
         ('small', 'optimal', 'given'),
     ], 'each by the name of its folder'
     warehouse = Warehouse(project, folder)
-    assert warehouse.query('select scenario, sum(value) as n from take join scenarios using (run) group by all order by all').rows() == [
+    assert warehouse.query('select run, sum(value) as n from take group by all order by all').rows() == [
         ('large', 3.0),
         ('small', 2.0),
     ]  # fmt: skip
     assert effects.figures(warehouse).rows() == [('large', 16.0), ('small', 12.0)]
-    assert check(project, folder) == {}
+    assert check(project, folder) == []
     found = {one.table: one for one in entries.read(project, folder)['entries']}
     assert (found['primal.take'].dims, found['source.worth'].file) == (['item'], None)
     assert entries.expression(project, folder, 'sum(size * take)').uses == ['source.size', 'primal.take']
@@ -120,37 +120,39 @@ def test_a_folder_of_archives_is_a_project(sacks):
 def test_a_server_shows_an_archive_as_soon_as_it_is_there(bags):
     with TestClient(create_app(bags, bags / 'runs'), base_url='http://localhost') as client:
         assert client.get('/api/figures').json()['rows'] == [
-            {'scenario': 'large', 'objective': 16.0},
-            {'scenario': 'small', 'objective': 12.0},
+            {'run': 'large', 'objective': 16.0},
+            {'run': 'small', 'objective': 12.0},
         ]
         packed(bags / 'runs' / 'tiny', room=1.0)
-        assert [one['scenario'] for one in client.get('/api/figures').json()['rows']] == ['large', 'small', 'tiny']
-        assert {one['run']: one['given'] for one in client.get('/api/runs').json()} == dict.fromkeys(
+        assert [one['run'] for one in client.get('/api/figures').json()['rows']] == ['large', 'small', 'tiny']
+        assert {one['run']: one['given'] for one in client.get('/api/cases').json()} == dict.fromkeys(
             ['large', 'small', 'tiny'], True
         )
         assert 'take' in client.get('/api/model/tiny').json()['yaml'], 'the spec that it was solved with'
-        assert client.get('/api/project').json()['scenarios'] == {}
-        assert client.get('/api/model').json()['text'] == ''
+        about = client.get('/api/project').json()
+        assert (about['by'], about['solves']) == ('run', False), (
+            'the runs are what is beside each other, and nothing can be solved'
+        )
 
 
 def test_a_board_is_drawn_over_archives_and_held_to_them(bags):
-    tile = '{{title: One, show: {show}, mark: bar, x: item, color: scenario}}'
+    tile = '{{title: One, show: {show}, mark: bar, x: item, color: run}}'
     board = 'title: Sack\ntiles:\n  - ' + tile.format(show='worth * take')
     project = write(bags, {'dashboards/sack.yaml': board, 'units.yaml': 'worth: EUR\ntake: 1'})
-    assert check(project, bags / 'runs') == {}
+    assert check(project, bags / 'runs') == []
     (one,) = dashboards.read(project, 'sack', {}, runs=bags / 'runs')['tiles']
     assert (one['measured'], one['rows']['value'].sum()) == ('EUR', 28.0)
     write(bags, {'dashboards/sack.yaml': board.replace('worth *', 'wort *'), 'units.yaml': 'wort: EUR'})
     (problem,) = check(Project(bags), bags / 'runs')
     assert problem.startswith('dashboards/sack.yaml: tiles.0: show: ') and "'wort' not found" in problem
     write(bags, {'dashboards/sack.yaml': board})
-    assert [*check(Project(bags), bags / 'runs')] == ["units.yaml: no spec has 'wort'"]
+    assert check(Project(bags), bags / 'runs') == ["units.yaml: no spec has 'wort'"]
 
 
 def test_what_one_of_several_models_lacks_is_no_problem(bags):
     rolled(bags / 'runs' / 'lots')
-    board = 'title: Both\ntiles:\n  - {title: Made, show: make, mark: bar, x: week}'
-    assert check(write(bags, {'dashboards/both.yaml': board}), bags / 'runs') == {}
+    board = 'title: Both\ntiles:\n  - {title: Made, show: make, mark: bar, x: week, color: run}'
+    assert check(write(bags, {'dashboards/both.yaml': board}), bags / 'runs') == []
 
 
 def test_a_folder_with_no_run_says_how_to_have_one(tmp_path: Path):
@@ -168,23 +170,23 @@ def test_an_archive_that_cannot_be_read_is_left_out_and_says_why(bags):
         shutil.copytree(bags / 'runs' / 'small', archive)
     (old / 'answer' / 'format.json').write_text('{"layout": 1}')
     (torn / 'answer' / 'record.parquet').unlink()
-    spec = json.loads(json.dumps(SACK).replace('item', 'Scenario'))
-    worth, size = (over('Scenario', ['a'], [value]) for value in (3.0, 1.0))
-    sources = {'Scenario': pl.DataFrame({'Scenario': ['a']}), 'worth': worth, 'size': size, 'room': 5.0}
+    spec = json.loads(json.dumps(SACK).replace('item', 'Run'))
+    worth, size = (over('Run', ['a'], [value]) for value in (3.0, 1.0))
+    sources = {'Run': pl.DataFrame({'Run': ['a']}), 'worth': worth, 'size': size, 'room': 5.0}
     sps.solve(spec, sources, archive=named)
     found = runs.unread(bags / 'runs')
     assert 'in layout 1 and this package reads layout' in found['old']
     assert "holds no 'record.parquet'" in found['torn']
-    assert "dimension 'Scenario' has the name of a column that tells the runs apart" in found['named']
+    assert "dimension 'Run' has the name of the column that tells one run from another" in found['named']
     assert {one.run for one in runs.every(bags / 'runs')} == {'large', 'small'}, 'and the others are there'
     refused = [one for one in runs.status(Project(bags), bags / 'runs') if one['state'] == 'refused']
-    assert [(one['scenario'], one['problems']) for one in refused] == [*((name, [why]) for name, why in found.items())]
+    assert [(one['case'], one['problems']) for one in refused] == [*((name, [why]) for name, why in found.items())]
 
 
 def test_a_model_with_a_dimension_that_tells_runs_apart_cannot_be_asked(dispatch):
-    project = dispatch({'patches/run.yaml': 'dimensions: {run: {dtype: int}}'})
-    with pytest.raises(ProjectError, match=r"patches/run\.yaml: dimension 'run' has the name of a column"):
-        ask(project.root, tried={'patches': ['run']}).case('tried')
+    project = dispatch(added('dimensions: {run: {dtype: int}}'))
+    with pytest.raises(ProjectError, match=r"model\.yaml: dimension 'run' has the name of the column"):
+        runs.ask(project)
 
 
 def test_an_archive_is_read_where_a_link_leads(sacks, tmp_path: Path):
@@ -199,7 +201,7 @@ def test_a_solve_that_was_stopped_with_a_solution_is_answered(bags):
     """A run counted only where every solve was optimal, so one that hit a limit was in no chart."""
     changed(bags / 'runs' / 'small', 'answer/record.parquet', lambda rows: rows.with_columns(termination_condition=pl.lit('time_limit')))  # fmt: skip
     warehouse = Warehouse(Project(bags), bags / 'runs')
-    assert warehouse.query('select status, answered from scenarios order by all').rows() == [
+    assert warehouse.query('select status, answered from cases order by all').rows() == [
         ('optimal', True),
         ('time_limit', True),
     ]
@@ -209,7 +211,7 @@ def test_a_solve_that_was_stopped_with_a_solution_is_answered(bags):
 def test_a_solve_without_a_solution_is_not_answered(bags):
     packed(bags / 'runs' / 'none', room=-1.0)
     warehouse = Warehouse(Project(bags), bags / 'runs')
-    assert warehouse.query("select status, answered from scenarios where scenario = 'none'").rows() == [('infeasible', False)]  # fmt: skip
+    assert warehouse.query("select status, answered from cases where run = 'none'").rows() == [('infeasible', False)]  # fmt: skip
     assert effects.answered(warehouse) == ['large', 'small']
 
 
@@ -225,17 +227,17 @@ def test_solves_that_are_cut_in_other_ways_are_drawn_together(bags):
     packed(bags / 'runs' / 'draws', sweep={'each': 'label', 'dim': 'draw'})
     project, folder = Project(bags), bags / 'runs'
     warehouse = Warehouse(project, folder)
-    tile = Tile(title='t', show='worth * take', mark='bar', x='scenario', over={'draw': 'mean', 'item': 'sum'})
+    tile = Tile(title='t', show='worth * take', mark='bar', x='run', over={'draw': 'mean', 'item': 'sum'})
     drawn = aggregate.draw(warehouse, tile, {}, None).rows
-    assert dict(drawn.select('scenario', 'value').iter_rows()) == {'draws': 15.0, 'large': 16.0, 'small': 12.0}
+    assert dict(drawn.select('run', 'value').iter_rows()) == {'draws': 15.0, 'large': 16.0, 'small': 12.0}
     found = entries.read(project, folder)
     assert next(one for one in found['entries'] if one.table == 'primal.take').dims == ['draw', 'item']
     assert [(one['name'], one['swept'], one['labels']) for one in found['dimensions']] == [
         ('draw', True, [1, 2]),
         ('item', False, ITEMS),
     ]
-    apart = runs.compare(folder, 'small', 'draws')
-    assert apart['objective'].height == 3, 'one solve and two, none of which is another'
+    apart = runs.compare(project, folder, 'small', 'draws')
+    assert apart['solves'].height == 3, 'one solve and two, none of which is another'
     assert apart['sources']['room'].height == 3, 'and one room and two'
 
 
@@ -249,15 +251,15 @@ def test_a_rolling_horizon_has_what_each_window_decides_for_good(tmp_path: Path)
     decided = sps.scan_archive(archive).primal('make')
     decided = decided.collect() if isinstance(decided, pl.LazyFrame) else decided
     assert made['value'].to_list() == decided.sort('week')['value'].to_list(), 'as specsolve itself has it'
-    assert check(Project(tmp_path), tmp_path / 'runs') == {}
+    assert check(Project(tmp_path), tmp_path / 'runs') == []
 
 
 def test_two_archives_are_compared_by_their_rows(sacks):
-    found = runs.compare(sacks / 'runs', 'small', 'large')
+    found = runs.compare(Project(sacks), sacks / 'runs', 'small', 'large')
     assert {name: rows.rows() for name, rows in found['sources'].items()} == {'room': [(5.0, 7.0)]}, (
         'and no other input'
     )
-    assert (found['levers'], found['spec'], found['answered']) == ({}, [], (True, True))
+    assert (found['spec'], found['answered']) == ([], (True, True))
 
 
 def test_inputs_with_other_columns_have_no_row_in_common(bags):
@@ -266,29 +268,86 @@ def test_inputs_with_other_columns_have_no_row_in_common(bags):
     shutil.copytree(folder / 'small', folder / 'numbered')
     changed(folder / 'numbered', 'sources/worth.parquet', lambda rows: rows.with_columns(item=pl.int_range(pl.len())))
     changed(folder / 'numbered', 'sources/item.parquet', lambda rows: rows.with_columns(item=pl.int_range(pl.len())))
-    found = runs.compare(folder, 'small', 'numbered')['sources']
+    found = runs.compare(Project(bags), folder, 'small', 'numbered')['sources']
     assert {name: rows.height for name, rows in found.items()} == {'item': 8, 'worth': 8}, 'the four of each'
 
 
-def test_an_archive_beside_the_scenarios_is_one_more_case(dispatch, tmp_path: Path):
+def test_an_archive_beside_the_scenarios_is_more_cases(dispatch, tmp_path: Path):
     project, folder = dispatch({}), tmp_path / 'mine'
-    run(project, 'base', runs=folder)
-    (asked,) = runs.every(folder)
+    asked, _ = run(project, only('base'), runs=folder)
+    packed(folder / 'sack')
     shutil.copytree(folder / asked.run, folder / 'theirs')
-    states = {one['scenario']: one['state'] for one in runs.status(project, folder)}
-    assert states == {'base': 'current', 'impossible': 'unsolved', 'peak': 'unsolved', 'theirs': 'given'}
-    assert Warehouse(project, folder).order == ['base', 'impossible', 'peak', 'theirs']
-    against = 'title: Change\ntiles:\n  - {title: t, show: p, mark: bar, x: unit, color: scenario, over: {time: sum}, against: theirs}'
-    assert check(write(project.root, {'dashboards/change.yaml': against}), folder) == {}
+    states = {one['case']: one['state'] for one in runs.status(project, folder)}
+    assert states == {
+        'base': 'current', 'impossible': 'unsolved', 'peak': 'unsolved', 'sack': 'given', 'theirs base': 'given',
+    }  # fmt: skip
+    assert Warehouse(project, folder).order == ['base', 'impossible', 'peak', 'sack', 'theirs base']
+    against = 'title: Change\ntiles:\n  - {title: t, show: p, mark: bar, x: unit, color: scenario, over: {time: sum}, against: theirs base}'
+    assert check(write(project.root, {'dashboards/change.yaml': against}), folder) == []
+
+
+@pytest.fixture(scope='module')
+def draws(tmp_path_factory: pytest.TempPathFactory) -> Path:
+    """The sack for two rooms, by a sweep in one archive, and with the room among the labels of its model in another."""
+    folder = tmp_path_factory.mktemp('draws')
+    packed(folder / 'runs' / 'swept', sweep={'each': 'label', 'dim': 'draw'})
+    spec = json.loads(json.dumps(SACK))
+    spec['dimensions']['draw'] = {'dtype': 'int'}
+    spec['parameters']['room']['dims'] = ['draw']
+    spec['variables']['take']['dims'] = ['draw', 'item']
+    spec['constraints']['fit'] = {'dims': ['draw'], 'expression': 'sum(size * take, over=item) <= room'}
+    worth, size = over('item', ITEMS, [3.0, 4.0, 2.0, 9.0]), over('item', ITEMS, [1.0, 2.0, 1.0, 4.0])
+    sources = {
+        'draw': pl.DataFrame({'draw': [1, 2]}),
+        'item': pl.DataFrame({'item': ITEMS}),
+        'worth': worth,
+        'size': size,
+    }
+    sps.solve(spec, sources | {'room': over('draw', [1, 2], [5.0, 8.0])}, archive=folder / 'runs' / 'whole')
+    return folder
+
+
+def test_an_archive_has_a_case_per_label_of_what_is_compared(draws, tmp_path: Path):
+    """An archive swept over scenarios was one case, and a model with a dimension of that name was refused."""
+    shutil.copytree(draws, tmp_path / 'draws')
+    project = write(tmp_path / 'draws', {'dashboards/overview.yaml': 'compare: draw'})
+    folder = project.root / 'runs'
+    found = runs.cases(project, folder)
+    assert {name: (case.id, case.together) for name, case in found.items()} == {
+        'swept 1': ('swept/1', 1), 'swept 2': ('swept/2', 1), 'whole 1': ('whole/1', 2), 'whole 2': ('whole/2', 2),
+    }  # fmt: skip
+    warehouse = Warehouse(project, folder)
+    worth = warehouse.query('select draw, sum(value) as n from maths."worth * take" group by all order by all').rows()
+    assert worth == [('swept 1', 12.0), ('swept 2', 18.0), ('whole 1', 12.0), ('whole 2', 18.0)]
+    solves = warehouse.query('select draw, objective from solves order by all').rows()
+    assert solves == [('swept 1', 12.0), ('swept 2', 18.0), ('whole 1', None), ('whole 2', None)], (
+        'two that are solved as one have no objective each'
+    )
+    rooms = warehouse.query('select draw, value from source.room order by all').rows()
+    assert rooms == [('swept 1', 5.0), ('swept 2', 8.0), ('whole 1', 5.0), ('whole 2', 8.0)]
+    tile = Tile(title='t', show='take', mark='bar', x='item', color='draw', against='swept 1')
+    moved = aggregate.draw(warehouse, tile, {}, None).rows
+    assert moved.filter(pl.col('draw') == 'whole 1')['value'].to_list() == [0.0] * 4, (
+        'solved in either way, it is the same'
+    )
+    assert check(project, folder) == []
+
+
+def test_an_archive_with_a_label_of_its_own_has_a_case_by_that(draws, tmp_path: Path):
+    shutil.copytree(draws / 'runs' / 'swept', tmp_path / 'runs' / 'swept')
+    project = write(tmp_path, {'dashboards/overview.yaml': '{compare: draw, reference: "2"}'})
+    assert Warehouse(project, tmp_path / 'runs').order == ['2', '1'], (
+        'nothing else is called that, and the reference is first'
+    )
 
 
 def test_a_run_that_specsolve_no_longer_reads_is_solved_again(dispatch, tmp_path: Path):
     project = dispatch({})
-    first, _ = run(project, 'base', runs=tmp_path)
+    first, _ = run(project, only('base'), runs=tmp_path)
     (tmp_path / first.run / 'answer' / 'format.json').write_text('{"layout": 1}')
-    states = {one['scenario']: one['state'] for one in runs.status(project, tmp_path)}
+    states = {one['case']: one['state'] for one in runs.status(project, tmp_path)}
     assert (states['base'], states[first.run]) == ('unsolved', 'refused')
-    again, solved = run(project, 'base', runs=tmp_path)
+    again, solved = run(project, only('base'), runs=tmp_path)
     assert (again.run, solved) == (first.run, True), 'the question is the same'
     assert runs.unread(tmp_path) == {}
 
@@ -304,7 +363,7 @@ def test_a_draft_has_the_archives_too(home, sacks):
 
 def test_an_archive_that_is_put_in_the_place_of_another_is_worked_out_again(bags):
     folder = bags / 'runs'
-    sums = 'select sum(value) as n from maths."worth * take" join scenarios using (run) where scenario = \'small\''
+    sums = 'select sum(value) as n from maths."worth * take" where run = \'small\''
     assert Warehouse(Project(bags), folder).query(sums)['n'].to_list() == [12.0]
     before = runs.state(folder)
     shutil.rmtree(folder / 'small')

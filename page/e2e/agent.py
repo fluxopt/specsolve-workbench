@@ -12,6 +12,6 @@ if asked.startswith('Wait'):
     Path('notes.md').write_text('not done yet')
     time.sleep(60)
 time.sleep(2)
-with Path('scenarios.yaml').open('a') as file:
-    file.write('  dear_solar:\n    description: solar costs half as much again\n    levers: {solar_cost: 1.5}\n')
+with Path('data/scenario.csv').open('a') as file:
+    file.write('6,dear_solar,reference,1.5,none\n')
 print('\nI added **dear_solar**, where solar costs half as much again.')

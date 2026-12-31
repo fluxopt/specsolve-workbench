@@ -6,7 +6,7 @@ import { label } from './format'
 import { Menu } from './parts'
 import { isPart, PARTS } from './steps'
 import { narrowed, Values } from './Values'
-import { across, again, CHANNELS, chosen, drawnAs, held, isDrawn, isFree, isLong, keeping, kindOf, labels, marks, misfit, moved, SCENARIO, several, stepping, together, traded, settled, usual, without, type Channel, type Drawn, type Left, type Scope, type View } from './view'
+import { across, again, CHANNELS, chosen, drawnAs, held, isDrawn, isFree, isLong, keeping, kindOf, labels, marks, misfit, moved, several, stepping, together, traded, settled, usual, without, type Channel, type Drawn, type Left, type Scope, type View } from './view'
 import { isAnswered, useWorkspace } from './workspace'
 
 export const MARKS: Record<Drawn, string> = { area: 'Area', line: 'Line', duration: 'Duration curve', bar: 'Bars', cells: 'Heat map', days: 'Hour by day', map: 'Map', flows: 'Flows', sankey: 'Sankey', table: 'Table' }
@@ -47,7 +47,7 @@ function said(view: View, scope: Scope, dim: string): string {
   return channel ? [feature(view, channel), stepped(view, scope, dim)].filter(Boolean).join(', ') : shows(view, scope, dim)
 }
 
-const known = (view: View, { entry, cases }: Scope) => [...entry.dims, ...(cases.length > 1 || isDrawn(view, SCENARIO) ? [SCENARIO] : [])]
+const known = (view: View, { entry, by, cases }: Scope) => [...entry.dims, ...(cases.length > 1 || isDrawn(view, by) ? [by] : [])]
 
 /**
  * The moves a reader makes, over what was there before: a column that comes off the chart shows what it did when it was
@@ -277,7 +277,7 @@ function Ways({ dim, scope, view, moves }: { dim: string; scope: Scope; view: Vi
   const { known: cases } = useWorkspace()
   const channel = channelOf(view, dim)
   const some = labels(scope, dim)
-  const every = dim === SCENARIO ? cases.filter((one) => isAnswered(one) && one.name !== view.against).map((one) => one.name) : scope.dims[dim]!.labels.map(String)
+  const every = dim === scope.by ? cases.filter((one) => isAnswered(one) && one.name !== view.against).map((one) => one.name) : scope.dims[dim]!.labels.map(String)
   const isOne = channel === null && (dim in view.at || some.length === 1)
   const off = together(view, dim, scope, left)
   const other = (next: View) => besides(view, again(next, wanted, scope), dim, scope)
@@ -292,7 +292,7 @@ function Ways({ dim, scope, view, moves }: { dim: string; scope: Scope; view: Vi
         />
       </Way>
       {!isOne && (
-        <Way title="As" name={`${dim} as`} note={off ? undefined : `${dim === SCENARIO ? 'Cases' : 'Terms'} are never put together. Choose one alone to take them off the chart.`}>
+        <Way title="As" name={`${dim} as`} note={off ? undefined : `${dim === scope.by ? 'Cases' : 'Terms'} are never put together. Choose one alone to take them off the chart.`}>
           {CHANNELS.map((one) => {
             const next = channel === one ? view : moved(view, dim, one, scope, left)
             return <Option key={one} words={feature(view, one)} on={channel === one} pick={() => turn(next)} small={channel === one ? '' : other(next)} icon />

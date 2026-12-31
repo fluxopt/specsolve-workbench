@@ -96,15 +96,15 @@ const TONES = { good: '✓', warning: '!', critical: '✕', quiet: '○' }
 type Tone = keyof typeof TONES
 
 /** Where a case stands, as a tone and the words for it. */
-export function standing({ job, status, run }: Case): [Tone, string] {
+export function standing({ job, state, status, answered }: Case): [Tone, string] {
   if (job?.state === 'running') return ['quiet', 'solving']
   if (job?.state === 'queued') return ['quiet', 'waiting to be solved']
   if (job?.state === 'failed') return ['critical', 'the solve failed']
-  if (status?.state === 'refused') return ['critical', 'cannot run']
-  if (status?.state === 'changed') return ['warning', 'changed since it was solved']
-  if (!run) return ['quiet', 'not solved yet']
-  if (run.status === 'optimal') return ['good', 'solved']
-  return run.answered ? ['warning', `${run.status}, with a solution`] : ['critical', run.status]
+  if (state === 'refused') return ['critical', 'cannot run']
+  if (state === 'changed') return ['warning', 'changed since it was solved']
+  if (status === null) return ['quiet', 'not solved yet']
+  if (status === 'optimal') return ['good', 'solved']
+  return answered ? ['warning', `${status}, with a solution`] : ['critical', status]
 }
 
 /** A state as an icon and a word, so that colour is never the only sign of it. */
@@ -167,7 +167,7 @@ export function Segment<T extends string>({ of, on, pick, name }: Segments<T>) {
   return (
     <div className="seg" role="group" aria-label={name}>
       {of.map(([one, title]) => (
-        <button key={one} aria-pressed={one === on} onClick={() => pick(one)}>
+        <button key={one} type="button" aria-pressed={one === on} onClick={() => pick(one)}>
           {title}
         </button>
       ))}

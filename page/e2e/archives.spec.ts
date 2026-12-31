@@ -15,8 +15,8 @@ const about = (page: Page, name: string) => page.getByRole('button', { name: `Ab
 test('archives are cases, and the page draws and compares them as any other', async ({ page }) => {
   await page.goto('/')
   await expect(cases(page).locator('.item')).toHaveText([/^large/, /^small/, /^stopped/, /^unread/])
-  await expect(cases(page).getByRole('button', { name: 'Try levers' }), 'there is no model to solve').toHaveCount(0)
-  await expect(page.locator('main')).toContainText('The objective of each scenario.')
+  await expect(cases(page).getByRole('button', { name: 'Solve…' }), 'there is no model to solve').toHaveCount(0)
+  await expect(page.locator('main')).toContainText('The objective of each run.')
   await page.getByRole('region', { name: 'Decisions' }).getByRole('link', { name: /^take/ }).click()
   await expect(page.locator('main figure').first()).toBeVisible()
   await page.goto('/#/review?since=cases&one=small&other=large')
@@ -30,8 +30,7 @@ test('one that was stopped early is drawn, and says how it ended', async ({ page
   await expect(page.locator('main figure').first()).toBeVisible()
   await about(page, 'stopped')
   await expect(page.getByRole('dialog').locator('.badge')).toContainText('time_limit, with a solution')
-  await expect(page.getByRole('dialog'), 'nobody knows what was asked').not.toContainText('Levers')
-  await expect(page.getByRole('dialog'), 'and it is no scenario to keep').not.toContainText('Keep it as a scenario')
+  await expect(page.getByRole('dialog').getByRole('button', { name: 'Solve' }), 'there is no model to solve it by').toHaveCount(0)
 })
 
 test('one that cannot be read says why, and leaves the others alone', async ({ page }) => {
@@ -46,6 +45,6 @@ test('the model is the one that an archive was solved with, and there is no file
   await expect(page.locator('main')).toContainText('The spec that this archive was solved with.')
   await expect(page.locator('main')).toContainText('what to take along')
   await expect(page.getByRole('group', { name: 'Show the model as' }).getByRole('button')).toHaveText(['Maths', 'YAML'])
-  await page.getByLabel('Scenario').selectOption('small')
-  await expect(page).toHaveURL(/scenario=small/)
+  await page.getByLabel('Whose model').selectOption('small')
+  await expect(page).toHaveURL(/of=small/)
 })

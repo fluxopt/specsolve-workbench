@@ -1,8 +1,8 @@
 """From raw tables to the sources a spec asks for, one binding per name.
 
-A binding is ``bindings/<name>.sql``, a query over ``raw.<table>`` that reads a
-lever as ``$lever``, or ``bindings/<name>.py``, a function ``<name>(raw,
-levers)`` that returns a polars frame. The spec is the contract for both: a
+A binding is ``bindings/<name>.sql``, a query over ``raw.<table>``, or
+``bindings/<name>.py``, a function ``<name>(raw)`` that returns a polars frame.
+The spec is the contract for both: a
 parameter's binding returns its dimensions and ``value``, a dimension's returns
 its labels in order. :meth:`Bindings.check` holds every binding to that and
 computes no rows; :meth:`Bindings.resolve` computes them.
@@ -17,7 +17,7 @@ from __future__ import annotations
 import functools
 import re
 import runpy
-from collections.abc import Iterable, Mapping
+from collections.abc import Collection, Iterable, Mapping, Sequence
 from pathlib import Path
 from typing import Any
 
@@ -26,7 +26,7 @@ import polars as pl
 from mathspec.spec import Spec
 
 from workbench import sql
-from workbench.project import Case, Project, ProjectError
+from workbench.project import Project, ProjectError
 
 #: How SQL and polars each read a raw table. Polars takes a CSV column's type from
 #: the first 10,000 rows, which is a year of hours.
@@ -35,6 +35,8 @@ READERS = {
     '.parquet': ('read_parquet', pl.scan_parquet),
 }
 
+#: How many labels a message lists.
+SHOWN = 12
 #: The polars type a source's column gets, by the dtype the spec declares.
 TYPES = {'float': pl.Float64, 'int': pl.Int64, 'str': pl.String, 'bool': pl.Boolean, 'datetime': pl.Datetime('us')}
 
@@ -68,22 +70,22 @@ def sliced(sweep: Mapping[str, Any] | None) -> str | None:
 
 
 class Bindings:
-    """The bindings of one case, over the raw tables, with the levers the case sets.
+    """The bindings of a project, over the raw tables.
 
     Attributes:
         schemas: The columns of each binding :meth:`check` found nothing wrong with.
     """
 
-    def __init__(self, project: Project, case: Case) -> None:
-        self.project, self.case = project, case
-        self.files, self.slices = files(project), sliced(project.plan.sweep)
+    def __init__(self, project: Project) -> None:
+        self.project, self.spec = project, project.spec
+        self.files, self.slices = files(project), sliced(project.solving.sweep)
         self.schemas: dict[str, pl.Schema] = {}
         self._con = raw(project)
 
-    def check(self) -> list[str]:
-        """Every problem in the bindings the case's spec needs."""
+    def check(self, some: Collection[str] | None = None) -> list[str]:
+        """Every problem in the bindings that the spec needs, or in *some* of them."""
         problems = []
-        for name, needed in columns(self.case.spec).items():
+        for name, needed in self._needed(some).items():
             if name not in self.files:
                 problems.append(f"bindings/{name}.sql does not exist, and model.yaml declares '{name}'")
                 continue
@@ -99,8 +101,11 @@ class Bindings:
                 self.schemas[name] = found
         return problems
 
-    def resolve(self) -> dict[str, pl.DataFrame]:
-        """The sources of the case: every binding computed, in the spec's columns and types.
+    def _needed(self, some: Collection[str] | None) -> dict[str, dict[str, str]]:
+        return {name: one for name, one in columns(self.spec).items() if some is None or name in some}
+
+    def resolve(self, some: Collection[str] | None = None) -> dict[str, pl.DataFrame]:
+        """The sources of the spec, or *some* of them: every binding computed, in its columns and types.
 
         A parameter's rows are sorted by their labels, so the same rows give
         the same table whatever order a query returned them in. A dimension's
@@ -110,13 +115,13 @@ class Bindings:
             ProjectError: Every problem :meth:`check` finds, or the first
                 binding that fails on its rows, such as a text cast to a number.
         """
-        if problems := self.check():
+        if problems := self.check(some):
             raise ProjectError(*problems)
         sources = {}
-        for name, needed in columns(self.case.spec).items():
+        for name, needed in self._needed(some).items():
             kept = [self.slices] * (self.slices in self.schemas[name]) + list(needed)
             labels = [column for column in kept if column != 'value']
-            ordered = name in self.case.spec.dimensions or not labels
+            ordered = name in self.spec.dimensions or not labels
             try:
                 table = self._frame(name).select(kept).with_columns(pl.col(c).cast(TYPES[t]) for c, t in needed.items())
                 sources[name] = (table if ordered else table.sort(labels)).collect()
@@ -130,18 +135,64 @@ class Bindings:
 
     def _sql(self, name: str, limit: str) -> pl.LazyFrame:
         query = sql.statement(self._con, self.files[name].read_text())
-        if name in self.case.spec.dimensions and not re.search(r'\border\s+by\b', query, re.IGNORECASE):
+        if name in self.spec.dimensions and not re.search(r'\border\s+by\b', query, re.IGNORECASE):
             raise duckdb.InvalidInputException(
                 "The rows of a dimension are its labels in order, so the query needs an 'order by'"
             )
-        values = sql.parameters(self._con, query, self.case.levers)
-        return self._con.sql(f'select * from (\n{query}\n) {limit}', params=values).pl().lazy()
+        return self._con.sql(f'select * from (\n{query}\n) {limit}').pl().lazy()
 
     def _python(self, name: str) -> pl.LazyFrame:
         data = by_name(self.project.root / 'data', READERS)
         raw = {table: READERS[file.suffix][1](file) for table, file in data.items()}
         function = runpy.run_path(str(self.files[name]))[name.replace('.', '_')]
-        return function(raw, dict(self.case.levers)).lazy()
+        return function(raw).lazy()
+
+
+def order(spec: Spec, sources: Mapping[str, pl.DataFrame], dim: str) -> list[str] | None:
+    """The labels of *dim* in *sources*, in order and as text, or ``None`` where nothing has such a column.
+
+    A dimension that the spec does not declare, such as the one a sweep goes
+    along, has no table of its own, so its labels are those that any has.
+    """
+    if (one := spec.dimensions.get(dim)) and one.alias:
+        dim = one.alias
+    if dim in sources and dim in sources[dim].columns:
+        return told(sources[dim][dim]).to_list()
+    found = [table[dim].unique() for table in sources.values() if dim in table.columns]
+    return told(pl.concat(found).unique().sort()).to_list() if found else None
+
+
+def told(labels: pl.Series) -> pl.Series:
+    """*labels* as a person types them, so a time without the microseconds that it does not have."""
+    text = labels.cast(pl.String)
+    return text.str.strip_suffix('.000000') if labels.dtype.is_temporal() else text
+
+
+def cut(
+    spec: Spec, sources: Mapping[str, pl.DataFrame], select: Mapping[str, Sequence[str]]
+) -> dict[str, pl.DataFrame]:
+    """The *sources* at the labels that *select* names of a dimension, and at all of any other.
+
+    Every table with a column of that dimension is cut, those of an alias of
+    it included, and any other is left as it is.
+
+    Raises:
+        ProjectError: A dimension or a label that there is none of.
+    """
+    found = dict(sources)
+    for dim, some in select.items():
+        known = order(spec, sources, dim)
+        if known is None:
+            there = [name for name, one in spec.dimensions.items() if not one.alias and not one.over]
+            raise ProjectError(f"There is no dimension '{dim}' to select from. There are: {', '.join(there)}")
+        if missing := [label for label in some if label not in known]:
+            listed = ', '.join(known[:SHOWN]) + (f' and {len(known) - SHOWN} more' if len(known) > SHOWN else '')
+            raise ProjectError(f"There is no {dim} '{missing[0]}'. There are: {listed}")
+        named = [dim, *(name for name, one in spec.dimensions.items() if one.alias == dim)]
+        for name, table in found.items():
+            kept = [told(table[one]).is_in(list(some)) for one in named if one in table.columns]
+            found[name] = table.filter(*kept) if kept else table
+    return found
 
 
 def raw(project: Project) -> duckdb.DuckDBPyConnection:

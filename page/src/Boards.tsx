@@ -10,7 +10,7 @@ import { go, link, said } from './place'
 import { printPage } from './save'
 import { Tiles } from './Tiles'
 import { BLANK } from './view'
-import { useWorkspace } from './workspace'
+import { asking, useWorkspace } from './workspace'
 
 export function Boards() {
   const { place, project, cases, chosen } = useWorkspace()
@@ -31,10 +31,10 @@ export function Boards() {
 }
 
 function Board({ name }: { name: string }) {
-  const { place, cases } = useWorkspace()
+  const { place, cases, project: { by } } = useWorkspace()
   const chosen = new URLSearchParams([...place.asked].filter(([column]) => column !== 'case'))
-  const one = chosen.getAll('scenario').filter((name) => cases.includes(name))
-  const { data, error, isPlaceholderData } = useDashboard(name, said(chosen, 'scenario', one.length ? one : cases))
+  const one = chosen.getAll(by).filter((name) => cases.includes(name))
+  const { data, error, isPlaceholderData } = useDashboard(name, said(chosen, by, one.length ? one : cases))
   const [draft, change] = useDraft<Draft>(boardFile(name))
   const [added, setAdded] = useState<string | null>(null)
   const save = useSaveBoard()
@@ -113,9 +113,9 @@ function useUndo(undo: () => void, redo: () => void) {
 
 /** What the board is cut by. Which cases there are is ticked on the left, so of a board of one, only which of them. */
 function Filters({ filters }: { filters: Filter[] }) {
-  const { place, cases } = useWorkspace()
+  const { place, cases, project: { by } } = useWorkspace()
   const shown = filters.flatMap((filter) => {
-    if (filter.column !== 'scenario') return filter
+    if (filter.column !== by) return filter
     return filter.pick === 'one' && cases.length > 1 ? { ...filter, options: filter.options.filter((name) => cases.includes(String(name))) } : []
   })
   if (shown.length === 0) return null
@@ -147,14 +147,15 @@ function Filters({ filters }: { filters: Filter[] }) {
 export function Stale() {
   const { known, cases } = useWorkspace()
   const solve = useSolve()
-  const names = known.filter((one) => cases.includes(one.name) && one.status?.state === 'changed' && !one.job).map((one) => one.name)
+  const changed = known.filter((one) => cases.includes(one.name) && one.state === 'changed' && !one.job)
+  const names = changed.map((one) => one.name)
   if (names.length === 0) return null
   return (
     <div className="notice">
       <span className="grow">
         <b>{names.length > 3 ? `${names.length} cases` : names.join(', ')}</b> changed since {names.length === 1 ? 'it was' : 'they were'} solved. The page draws the old run.
       </span>
-      <button className="btn" onClick={() => solve.mutate(names.map((scenario) => ({ scenario, levers: {} })))}>
+      <button className="btn" onClick={() => solve.mutate(asking(changed))}>
         Solve again
       </button>
     </div>

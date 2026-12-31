@@ -1,7 +1,7 @@
 /** One entry of the model on screen: where each dimension goes, the chart, and what each case comes to. */
 import { lazy, Suspense, useMemo, useState } from 'react'
 
-import { useDashboard, usePin, useProject, useSaveBoard, useTile, type Cell, type Row, type Shown, type Table, type Tile } from './api'
+import { useDashboard, usePin, useSaveBoard, useTile, type Cell, type Row, type Shown, type Table, type Tile } from './api'
 import { listing, TileChart } from './chart'
 import { Columns, MARKS, useMoves } from './Columns'
 import { Grid, Pivot } from './DataTable'
@@ -52,7 +52,7 @@ function Explorer({ scope, view }: { scope: Scope; view: View }) {
   const kind = kindOf(entry)
   const instead = (show: string) => setView({ ...view, show })
   const only = (dim: string, one: string) => moves.turn(view, keeping(scope, dim, scope.keep[dim]?.length === 1 && scope.keep[dim][0] === one ? scope.dims[dim]!.labels.map(String) : [one]))
-  const alone = view.color && view.color !== 'scenario' && !stepping(view, scope, view.color).on
+  const alone = view.color && view.color !== scope.by && !stepping(view, scope, view.color).on
   const zoom = (first: Cell, last: Cell) => {
     const [next, kept] = closer(view, scope, view.x!, first, last)
     moves.turn(next, { ...scope, ...kept })
@@ -161,8 +161,9 @@ export function Drawing({ shown, labels, pick, zoom, instead, height, fills, as 
 
 /** Say that cases have the very same numbers, whose lines would lie on each other. */
 function Alike({ shown, cases }: { shown: Shown; cases: string[] }) {
-  if (!('rows' in shown) || shown.against || cases.length < 2 || !('scenario' in shown.columns)) return null
-  const said = cases.map((name) => JSON.stringify(shown.rows.filter((row) => row.scenario === name).map((row) => JSON.stringify({ ...row, scenario: null })).sort()))
+  const { project: { by } } = useWorkspace()
+  if (!('rows' in shown) || shown.against || cases.length < 2 || !(by in shown.columns)) return null
+  const said = cases.map((name) => JSON.stringify(shown.rows.filter((row) => row[by] === name).map((row) => JSON.stringify({ ...row, [by]: null })).sort()))
   const none = cases.filter((_, at) => said[at] === '[]')
   if (none.length) return <p className="note">{none.join(' and ')} {none.length === 1 ? 'has' : 'have'} no such entry.</p>
   return new Set(said).size === 1 ? <p className="note">{cases.join(' and ')} have the same numbers here.</p> : null
@@ -199,9 +200,9 @@ function Pinning({ scope, view, origin: { board, at, tile: from, fit } }: { scop
     pin.mutate({ name, at: index, of: (found) => tile(found.filters, index === null ? undefined : found.tiles[index]) }, { onSuccess: () => go(link('boards', name)) })
   const create = (words: string) => {
     const name = words.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, '-').replace(/^-|-$/g, '')
-    const filters = [{ column: 'scenario', pick: 'many' as const }]
+    const filters = [{ column: project.by, pick: 'many' as const }]
     save.mutate(
-      { name, board: { digest: null, title: words, description: '', filters: { scenario: 'many' }, tiles: [{ was: null, tile: tile(filters) }] } },
+      { name, board: { digest: null, title: words, description: '', filters: { [project.by]: 'many' }, tiles: [{ was: null, tile: tile(filters) }] } },
       { onSuccess: () => go(link('boards', name)) },
     )
   }
@@ -248,8 +249,9 @@ export function Figures() {
   )
 }
 
-/** A row a case, under the names *called* gives them and with what there is to say *about* each, and a column a figure. */
-export function FigureTable({ table, called = {}, about }: { table: Table; called?: Record<string, string>; about?: (name: string) => string | undefined }) {
+/** A row a case, under the names *called* gives them, and a column a figure. */
+export function FigureTable({ table, called = {} }: { table: Table; called?: Record<string, string> }) {
+  const { project } = useWorkspace()
   const names = figuresIn(table)
   const [first] = table.rows
   const by = (name: string, row: Row) => (row !== first && typeof first![name] === 'number' && typeof row[name] === 'number' ? change(first![name], row[name]) : '')
@@ -257,11 +259,8 @@ export function FigureTable({ table, called = {}, about }: { table: Table; calle
   return (
     <Grid head={['', ...names.map((name) => name.replaceAll('_', ' '))]} label="Key figures">
       {table.rows.map((row) => (
-        <tr key={String(row.scenario)}>
-          <th scope="row">
-            {called[String(row.scenario)] ?? String(row.scenario)}
-            {about && <small className="about">{about(String(row.scenario))}</small>}
-          </th>
+        <tr key={String(row[project.by])}>
+          <th scope="row">{called[String(row[project.by])] ?? String(row[project.by])}</th>
           {names.map((name) => (
             <td key={name}>
               <b>{typeof row[name] === 'number' ? short(row[name] + 0) : '–'}</b>
@@ -277,7 +276,6 @@ export function FigureTable({ table, called = {}, about }: { table: Table; calle
 /** The right side: what the entry is, its maths, and what it is made from and used by. */
 export function Details() {
   const { scope, entries, to } = useWorkspace()
-  const { data: project } = useProject()
   if (!scope) return null
   const { entry } = scope
   const kind = kindOf(entry)
@@ -296,7 +294,8 @@ export function Details() {
       <h2>{nameOf(entry.table)}</h2>
       {entry.description && <p>{sentence(entry.description)}</p>}
       <p className="note">{[entry.dims.length ? entry.dims.join(' × ') : 'one number a run', inUnit(entry.unit) && `in ${entry.unit}`].filter(Boolean).join(', ')}</p>
-      {entry.scenarios.length > 0 && entry.scenarios.length < Object.keys(project?.scenarios ?? {}).length && <p className="note">Only {entry.scenarios.join(' and ')} {entry.scenarios.length === 1 ? 'has' : 'have'} it.</p>}
+      {entry.only.length > 0 && <p className="note">Only {entry.only.join(' and ')} {entry.only.length === 1 ? 'has' : 'have'} it.</p>}
+      {entry.whole && <p className="note">The model has one for every {scope.by}, so all that were solved as one show the same.</p>}
       {entry.tex && (
         <>
           <h3>{kind === 'dual' || kind === 'terms' ? 'The rule' : kind === 'expression' || kind === 'maths' ? 'How it is worked out' : 'Its bounds'}</h3>

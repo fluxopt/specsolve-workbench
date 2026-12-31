@@ -9,7 +9,7 @@ that the model takes for it.
 
 What is added up is added up first, then a mean is taken, then the highest and
 the lowest: the peak of a sum, and not the sum of the peaks. The change from
-another scenario is that of what this comes to, and a duration curve sorts it.
+another case is that of what this comes to, and a duration curve sorts it.
 """
 
 from __future__ import annotations
@@ -99,22 +99,23 @@ class _Entry:
     def __init__(self, warehouse: Warehouse, tile: Tile, kept: Mapping[str, Sequence[Any]]) -> None:
         self.warehouse, self.tile = warehouse, tile
         self.at = {**kept, **{dim: some if isinstance(some, list) else [some] for dim, some in tile.at.items()}}
-        if tile.against and 'scenario' in self.at:
-            self.at['scenario'] = [*self.at['scenario'], tile.against]
+        self.by = warehouse.by
+        if tile.against and self.by in self.at:
+            self.at[self.by] = [*self.at[self.by], tile.against]
         self.parts = tile.parts
         self.how = dict.fromkeys([*tile.every, *self.parts.values()], 'mean') | tile.over
         self.table = warehouse.named(tile.show)
-        self.dims = [dim for dim in warehouse.columns(self.table) if dim not in ('run', 'value')]
-        asked = ('scenario', *self.dims)
+        self.dims = [dim for dim in warehouse.columns(self.table) if dim not in (self.by, 'value')]
+        asked = (self.by, *self.dims)
         channels = tile.channels
         self.lasting = tile.duration or []
         self.moving = [dim for dim in asked if dim in (*channels, *self.how, *self.lasting)]
         self.shown = [*(dim for dim in asked if dim in channels), *self.parts]
-        cases = warehouse.query(f'select scenario, run from scenarios{self._where(["scenario"])}')
-        self.cases = dict(cases['run'].value_counts().iter_rows())
-        self.slices = {key: None for run, key in warehouse.slices.items() if run in self.cases}
-        self.natures = [warehouse.nature(run, self.table) for run in self.cases]
-        self.runs = ', '.join(map(sql.quoted, self.cases)) or 'null'
+        kept = {str(name) for name in self.at.get(self.by, warehouse.cases)}
+        self.cases = [name for name in warehouse.cases if name in kept]
+        self.slices = {key: None for case, key in warehouse.slices.items() if case in self.cases}
+        self.natures = [warehouse.nature(case, self.table) for case in self.cases]
+        self.among = f'{sql.name(self.by)} in ({", ".join(map(sql.quoted, self.cases)) or "null"})'
         if self.table.startswith(('terms.', 'maths.')) and self.cases:
             warehouse.work_out(self.table, self.cases)
 
@@ -184,7 +185,7 @@ class _Entry:
                 'Draw them on a map, as cells or as bars'
             )
         columns = [dim for dim in self.dims if dim in self.slices and dim not in self.moving]
-        columns = ['scenario', 'run', *columns, *(dim for dim in self.moving if dim != 'scenario')]
+        columns = [self.by, *columns, *(dim for dim in self.moving if dim != self.by)]
         text, mind = self._picked(columns), self._cautions()
         columns += self.parts
         for how in HOWS:
@@ -229,7 +230,7 @@ class _Entry:
         ], instead
 
     def _change(self, text: str, columns: list[str], first: str) -> tuple[str, list[str]]:
-        """*text* as how far each number is from that of the scenario *first*, and what there is to mind in that.
+        """*text* as how far each number is from that of the case *first*, and what there is to mind in that.
 
         An amount that one of the two has no row for is a zero there, as what
         cannot run puts out nothing. A price that is not there is not zero, so
@@ -240,14 +241,14 @@ class _Entry:
             raise ProjectError(
                 f"'{first}' has no run yet, so there is nothing to hold the others against. Solve it first"
             )
-        keys = [column for column in columns if column not in ('scenario', 'run')]
-        on = _list(['scenario', *keys])
+        by, keys = sql.name(self.by), [column for column in columns if column != self.by]
+        on = _list(columns)
         both = (
             f'with drawn as materialized ({text}), '
             f'size as (select max(abs(value)) as most from drawn), '
-            f'others as (select {on}, value as after from drawn where scenario <> {sql.quoted(first)}), '
-            f'before as (select * from (select distinct scenario from others) cross join '
-            f'(select {", ".join([*map(sql.name, keys), "value as before"])} from drawn where scenario = {sql.quoted(first)})) '
+            f'others as (select {on}, value as after from drawn where {by} <> {sql.quoted(first)}), '
+            f'before as (select * from (select distinct {by} from others) cross join '
+            f'(select {", ".join([*map(sql.name, keys), "value as before"])} from drawn where {by} = {sql.quoted(first)})) '
             f'select {on}, before, after, most from others full join before using ({on}) cross join size'
         )
         found = self.warehouse.query(
@@ -255,27 +256,25 @@ class _Entry:
         )
         n, before, after = found.row(0)
         if n == 0:
-            raise ProjectError(f"'{first}' is what the others are held against, and no other is chosen. Choose one")
+            raise ProjectError(f"There is nothing here to hold against '{first}'. Choose another case")
         if before == 0:
             raise ProjectError(f"'{first}' has no such number, so there is nothing to hold the others against")
         rate = any(self.table in one.rates for one in self.natures)
         change = 'after - before' if rate else 'coalesce(after, 0) - coalesce(before, 0)'
-        changed = (
-            f'select {_list(columns)}, if(abs({change}) <= {SAME} * most, 0, {change}) as value '
-            f'from ({both}) join scenarios using (scenario)'
-            + (' where before is not null and after is not null' if rate else '')
+        changed = f'select {on}, if(abs({change}) <= {SAME} * most, 0, {change}) as value from ({both})' + (
+            ' where before is not null and after is not null' if rate else ''
         )
         if before == after == n:
             return changed, []
         what = 'Those are left out' if rate else 'That counts as zero'
-        return changed, [f'{self._name} has no row at some labels in one of two scenarios. {what}.']
+        return changed, [f'{self._name} has no row at some labels in one of the two. {what}.']
 
     def _same(self, rows: pl.DataFrame, first: str) -> list[str]:
-        """Which scenarios have no change to draw."""
-        if 'scenario' not in rows.columns:
+        """Which cases have no change to draw."""
+        if self.by not in rows.columns:
             return [] if (rows['value'] != 0).any() else [f'Nothing here differs from {first}.']
-        moved = rows.filter(pl.col('value') != 0)['scenario']
-        same = [name for name in rows['scenario'].unique().sort() if name not in moved]
+        moved = rows.filter(pl.col('value') != 0)[self.by]
+        same = [name for name in rows[self.by].unique().sort() if name not in moved]
         return [f'{_and(same)} {"do" if len(same) > 1 else "does"} not differ from {first} here.'] if same else []
 
     def _is_whole(self, color: str) -> bool:
@@ -291,8 +290,8 @@ class _Entry:
     def _never_adds(self, dim: str | None) -> bool:
         """Whether the maths says that the numbers of two labels of *dim* do not add up."""
         found = [
-            one.usual(self.table, dim, nature.handed(self.warehouse.sweep(run)))
-            for run, one in zip(self.cases, self.natures, strict=True)
+            one.usual(self.table, dim, nature.handed(self.warehouse.model(case).sweep))
+            for case, one in zip(self.cases, self.natures, strict=True)
         ]
         return any(usual is not None and usual.how != 'sum' for usual in found)
 
@@ -338,8 +337,8 @@ class _Entry:
             ProjectError: ``lasts`` has nothing for some label, or differs along a dimension that is put together before.
         """
         table = self._table_of_lasts
-        dims = [dim for dim in self.warehouse.columns(table) if dim not in ('run', 'value')]
-        on, name = ['run', *(dim for dim in dims if dim in columns)], called(self.tile.lasts)
+        dims = [dim for dim in self.warehouse.columns(table) if dim not in (self.by, 'value')]
+        on, name = [self.by, *(dim for dim in dims if dim in columns)], called(self.tile.lasts)
         rows = (
             f'select {_list(on)}, min(value) as least, max(value) as most '
             f'from ({self._rows(table, self._where(dims))}) group by all'
@@ -350,7 +349,7 @@ class _Entry:
         )
         if found['none'][0]:
             raise ProjectError(
-                f"'{name}' has no number for some {_and(on[1:]) or 'run'}, so nothing says how long that lasts"
+                f"'{name}' has no number for some {_and(on[1:]) or self.by}, so nothing says how long that lasts"
             )
         if found['several'][0]:
             gone = _and([dim for dim in dims if dim not in on])
@@ -402,7 +401,7 @@ class _Entry:
 
     def _is_counted(self, dim: str) -> bool:
         """Whether the numbers are multiplied already by what the model counts each label of *dim* by."""
-        bodies = [self.warehouse.body(run, self.table) for run in self.cases]
+        bodies = [self.warehouse.body(case, self.table) for case in self.cases]
         return any(
             body is not None and one.counted.get(dim) in nature.factored(body)
             for body, one in zip(bodies, self.natures, strict=True)
@@ -415,10 +414,7 @@ class _Entry:
 
     def _picked(self, columns: list[str]) -> str:
         """The rows the tile is of, as SQL."""
-        text = (
-            f'select * from (select scenario, run from scenarios{self._where(["scenario"])}) '
-            f'join ({self._rows(self.table, self._where(self.dims))}) using (run)'
-        )
+        text = self._rows(self.table, self._where(self.dims))
         parts = ''.join(f'{self._part(column)} as {sql.name(column)}, ' for column in self.parts)
         return f'select {_list(columns)}, {parts}value from ({text})'
 
@@ -429,8 +425,6 @@ class _Entry:
     def _level(self, text: str, columns: list[str], how: str, now: list[str]) -> tuple[str, list[str]]:
         """*text* with the labels of *now* put together, all of them or those of one step, and the columns it has left."""
         after = [one for one in columns if one not in now or one in self.tile.every]
-        if 'scenario' in now:
-            after.remove('run')
         value = {'sum': 'sum(value)', 'mean': 'avg(value)', 'max': 'max(value)', 'min': 'min(value)'}[how]
         kept = [
             f'{self._step(dim, sql.name(dim))} as {sql.name(dim)}' if dim in now else sql.name(dim) for dim in after
@@ -446,42 +440,43 @@ class _Entry:
         return f'({first} + floor(({label} - {first}) / {every}) * {every})::bigint'
 
     def _rows(self, table: str, where: str = '') -> str:
-        """The rows of an entry in the runs of this tile, with those a parameter's data leaves to the model, as SQL."""
-        text = f'select * from {sql.table(table)} where run in ({self.runs})'
+        """The rows of an entry in the cases of this tile, with those a parameter's data leaves to the model, as SQL."""
+        by = sql.name(self.by)
+        text = f'select * from {sql.table(table)} where {self.among}'
         fills = {
-            run: one.filled[table] for run, one in zip(self.cases, self.natures, strict=True) if table in one.filled
+            case: one.filled[table] for case, one in zip(self.cases, self.natures, strict=True) if table in one.filled
         }
         filled = [
-            f'select {_list(["run", *dims])}, coalesce(value, {fills[run]!r}::double) as value from {grid} '
-            f'left join (select * from ({text}) where run = {sql.quoted(run)}) using ({_list(["run", *dims])})'
-            for run in fills
-            for grid, dims in [self._grid(run, table)]
+            f'select {_list([self.by, *dims])}, coalesce(value, {fills[case]!r}::double) as value from {grid} '
+            f'left join (select * from ({text}) where {by} = {sql.quoted(case)}) using ({_list([self.by, *dims])})'
+            for case in fills
+            for grid, dims in [self._grid(case, table)]
         ]
         if filled:
-            left = f'select * from ({text}) where run not in ({", ".join(map(sql.quoted, fills))})'
+            left = f'select * from ({text}) where {by} not in ({", ".join(map(sql.quoted, fills))})'
             text = ' union all by name '.join([*filled, left])
         return f'select * from ({text}){where}'
 
-    def _grid(self, run: str, table: str) -> tuple[str, list[str]]:
-        """Every combination of labels that the parameter *table* could have a row for in *run*, as SQL, and its dimensions."""
-        dims, held = self.warehouse.dims(run, table), ['run']
-        grid = f'(select {sql.quoted(run)} as run)'
+    def _grid(self, case: str, table: str) -> tuple[str, list[str]]:
+        """Every combination of labels that the parameter *table* could have a row for in *case*, as SQL, and its dimensions."""
+        dims, held, by = self.warehouse.dims(case, table), [self.by], sql.name(self.by)
+        grid = f'(select {sql.quoted(case)} as {by})'
         for dim in dims:
-            own = [] if dim in self.slices else self.warehouse.dims(run, f'source.{dim}')
-            on = [one for one in held if one in ('run', *own)]
+            own = [] if dim in self.slices else self.warehouse.dims(case, f'source.{dim}')
+            on = [one for one in held if one in (self.by, *own)]
             of = 'solves' if dim in self.slices else sql.table(f'source.{dim}')
             grid += (
-                f' join (select distinct {_list([*on, dim])} from {of} where run = {sql.quoted(run)}) '
+                f' join (select distinct {_list([*on, dim])} from {of} where {by} = {sql.quoted(case)}) '
                 f'using ({_list(on)})'
             )
             held.append(dim)
         return grid, dims
 
     def _labels(self, dim: str) -> str:
-        """Every label of *dim* in the runs of this tile, as SQL."""
+        """Every label of *dim* in the cases of this tile, as SQL."""
         named = sql.name(dim)
         of = f'from {sql.table(self.table)}' if self.balance and dim == terms.TERM else self.warehouse.labels(dim)
-        return f'(select distinct run, {named} {of} where run in ({self.runs}) and {named} is not null)'
+        return f'(select distinct {sql.name(self.by)}, {named} {of} where {self.among} and {named} is not null)'
 
     def _where(self, dims: Sequence[str]) -> str:
         """What the tile keeps of *dims*, as SQL."""
@@ -498,41 +493,38 @@ class _Entry:
         return f' where {" and ".join(found)}' if found else ''
 
     def _count(self, dim: str) -> pl.DataFrame:
-        """How many labels of *dim* the tile is of in each run, and how many there are."""
+        """How many labels of *dim* the tile is of in each case, and how many there are."""
         there = self._labels(dim)
-        named = sql.name(dim)
-        kept = f'select distinct run, {named} from {there}{self._where([dim])}'
+        by, named = sql.name(self.by), sql.name(dim)
+        kept = f'select distinct {by}, {named} from {there}{self._where([dim])}'
         return self.warehouse.told(
-            f'select run, count(k.{named}) as kept, count(*) as every '
-            f'from (select distinct run, {named} from {there}) left join ({kept}) as k using (run, {named}) group by run'
+            f'select {by}, count(k.{named}) as kept, count(*) as every '
+            f'from {there} left join ({kept}) as k using ({by}, {named}) group by {by}'
         )
 
-    def _rows_at_most(self, run: str, maths: nature.Nature, dims: Sequence[str]) -> int:
-        """How many rows *run* has over *dims* if none is left out. Two regions without a line have none to leave out."""
+    def _rows_at_most(self, case: str, maths: nature.Nature, dims: Sequence[str]) -> int:
+        """How many rows *case* has over *dims* if none is left out. Two regions without a line have none to leave out."""
         count, free = 1, list(dims)
         for one, members in maths.picked.get(self.table, {}).items():
             if some := [dim for dim in members if dim in free]:
-                listed = f'select distinct {_list(some)} from ({self._rows(f"source.{one}")}{self._where(members)}) where run = {sql.quoted(run)}'
+                listed = f'select distinct {_list(some)} from ({self._rows(f"source.{one}")}{self._where(members)}) where {sql.name(self.by)} = {sql.quoted(case)}'
                 count *= self.warehouse.query(f'select count(*) as n from ({listed})')['n'][0]
                 free = [dim for dim in free if dim not in some]
-        return count * prod(dict(self._count(dim).select('run', 'kept').iter_rows()).get(run, 0) for dim in free)
+        return count * prod(dict(self._count(dim).select(self.by, 'kept').iter_rows()).get(case, 0) for dim in free)
 
     def _left_out(self, text: str, columns: list[str]) -> list[str]:
         """Whether a mean is one of fewer than all, or a curve is shorter, because an entry has no row somewhere."""
-        dims = [one for one in columns if one not in ('scenario', 'run', *self.parts)]
+        dims = [one for one in columns if one not in (self.by, *self.parts)]
         stepped = any(self.how.get(dim) == 'sum' for dim in self.tile.every)
         sliced = any(
-            {*self.warehouse.dims(run, f'source.{dim}')} & {*self.slices}
-            for run in self.cases
+            {*self.warehouse.dims(case, f'source.{dim}')} & {*self.slices}
+            for case in self.cases
             for dim in dims
             if dim not in self.slices and dim != terms.TERM
         )
         if stepped or sliced or not any(self.table in one.sparse for one in self.natures):
             return []
-        whole = sum(
-            times * self._rows_at_most(run, one, dims)
-            for (run, times), one in zip(self.cases.items(), self.natures, strict=True)
-        )
+        whole = sum(self._rows_at_most(case, one, dims) for case, one in zip(self.cases, self.natures, strict=True))
         found = self.warehouse.query(f'select count(*) as n from ({text})', seconds=SECONDS)['n'][0]
         if found >= whole:
             return []
@@ -546,8 +538,13 @@ class _Entry:
 
     def _cautions(self) -> list[str]:
         """What makes a sum less than it looks: a number that does not add up, a step cut short, a gap in the data."""
-        sweep = next((one for run in self.cases if (one := self.warehouse.sweep(run))), None)
+        sweep = next((one for case in self.cases if (one := self.warehouse.model(case).sweep)), None)
         handed, found = nature.handed(sweep), []
+        if self.warehouse.alike(self.table, self.cases):
+            found.append(
+                f'{self._name} does not tell one {self.by} from another. '
+                f'Several were solved as one, so this is what it is for all of them together.'
+            )
         if by := nature.started(sweep).get(self.table):
             found.append(f'This is what the first {sweep["dim"]} starts from. Each later one takes it from {by}.')
         if self.balance and {'max', 'min'} & set(self.how.values()):
@@ -633,8 +630,8 @@ class _Entry:
         if dim in self.tile.every:
             every = self.tile.every[dim]
             return f'each {every}' if isinstance(every, str) else f'each {every} of {dim}'
-        if dim == 'scenario':
-            return f'{sum(self.cases.values())} scenarios'
+        if dim == self.by:
+            return f'{dim} ({len(self.cases)})'
         counts = self._count(dim).select('kept', 'every').rows()
         if not counts:
             return dim

@@ -42,8 +42,8 @@ const Sankey = lazy(() => import('./sankey'))
 const HUES = ['blue', 'orange', 'teal', 'yellow', 'pink', 'green', 'purple', 'red']
 const paint = (hue: string | undefined) => (hue ? `var(--${hue})` : 'var(--dim)')
 
-/** The colours that dashboards/overview.yaml gives to labels by name. */
-export const Named = createContext<Record<string, Record<string, string>>>({})
+/** What dashboards/overview.yaml says for every chart: the colours of labels by name, and what tells one case from another. */
+export const Named = createContext<{ colors: Record<string, Record<string, string>>; by: string }>({ colors: {}, by: 'run' })
 
 /**
  * The colour of each of *every* label of a dimension: its own by name, or the next that is free, in order. It goes by
@@ -190,7 +190,7 @@ function axis(tile: Tile, low: number, high: number): [number, number] {
   return [from ?? (to === null || low < to ? low : to - Math.abs(to || 1)), to ?? (from === null || high > from ? high : from + Math.abs(from || 1))]
 }
 
-function framed(tile: Tile, { columns, lasting, rate = false, crossed }: Charted['table'], every: Row[], labels: Labels, named: Record<string, string>): { frame: Frame; rows: Row[] } {
+function framed(tile: Tile, { columns, lasting, rate = false, crossed }: Charted['table'], every: Row[], labels: Labels, named: Record<string, string>, by: string): { frame: Frame; rows: Row[] } {
   const sideways = isBar(tile) && columns[tile.y!] !== 'number'
   const value = measure(tile, columns)
   const along = sideways ? tile.y! : tile.x!
@@ -207,7 +207,7 @@ function framed(tile: Tile, { columns, lasting, rate = false, crossed }: Charted
     const bar = stacked ? `${row[along]}|${tile.facet && row[tile.facet]}|${amount < 0}` : String(totals.size)
     totals.set(bar, (totals.get(bar) ?? 0) + amount)
   }
-  const steps = listed && names === along ? listed : sideways && along !== 'scenario' ? distinct(rows, along) : ordered(withSteps(along, rows, crossed), along, labels)
+  const steps = listed && names === along ? listed : sideways && along !== by ? distinct(rows, along) : ordered(withSteps(along, rows, crossed), along, labels)
   const lines = linesOver(along, steps, crossed)
   const amounts = [...totals.values(), ...lines.flatMap((line) => line.rows.map((row) => row.value as number))]
   const from = rate && !tile.against ? amounts : [0, ...amounts]
@@ -458,25 +458,25 @@ interface Charted {
 
 /** A tile's rows as its chart: one panel, or one per label of `facet`, every panel on the same scale. */
 export function TileChart({ tile: given, table, labels, height: tall, fills, pick, zoom }: Charted) {
-  const named = use(Named)
+  const { colors, by } = use(Named)
   const drawing = useMemo(() => {
     const tile = drawn(given)
     const finite = table.rows.filter((row) => typeof row[measure(tile, table.columns)] === 'number')
-    const { frame, rows } = framed(tile, table, finite, labels, huesOf(tile.color ?? '', named, table.terms))
+    const { frame, rows } = framed(tile, table, finite, labels, huesOf(tile.color ?? '', colors, table.terms), by)
     const sorted = sort(rows, frame)
     const panels = tile.facet === null ? [null] : ordered(rows, tile.facet, labels)
     return {
       frame,
       left: table.rows.length - finite.length,
       map: tile.mark === 'map' ? placed(frame, rows, table.places ?? {}, labels) : null,
-      sankey: tile.mark === 'sankey' ? ribboned(frame, rows, panels, labels, named) : null,
+      sankey: tile.mark === 'sankey' ? ribboned(frame, rows, panels, labels, colors) : null,
       panels: panels.map((panel) => {
         const plot: Plot = { x: 0, width: 0 }
         const some = tile.facet === null ? sorted : sorted.filter((row) => row[tile.facet!] === panel)
         return { panel, plot, some, definition: tile.mark === 'map' || tile.mark === 'sankey' ? null : define(frame, some, panel, plot) }
       }),
     }
-  }, [given, table, labels, named])
+  }, [given, table, labels, colors, by])
   const { frame, map, sankey, panels, left } = drawing
   const { tile } = frame
   if (table.rows.length === 0) return <p className="note">There is no row for this selection.</p>

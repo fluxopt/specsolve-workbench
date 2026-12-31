@@ -1,2 +1,3 @@
-select year, generator, per_mw_year * case generator when 'solar' then $solar_cost else 1 end as value
+select scenario, year, generator, per_mw_year * if(generator = 'solar', solar_cost, 1) as value
 from raw.build_cost
+cross join raw.scenario

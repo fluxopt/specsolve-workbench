@@ -23,7 +23,7 @@ export function Redrawn({ boards, since }: { boards: Changes['boards']; since: '
 
 function Board({ name, since }: { name: string; since: 'HEAD' | 'main' }) {
   const { project, cases, chosen } = useWorkspace()
-  const { data, error } = useChangedBoard(since, name, cases)
+  const { data, error } = useChangedBoard(since, name, project.by, cases)
   if (error) return <Problems error={error} />
   if (!data) return <p className="note">Drawing it as it was and as it is…</p>
   const { tiles, same, moved } = data

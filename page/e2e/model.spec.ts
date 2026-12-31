@@ -7,11 +7,11 @@ test.describe.configure({ mode: 'serial' })
 const text = (page: Page) => page.getByRole('textbox', { name: 'The model, in YAML' })
 const kept = (page: Page) => page.locator('main').getByRole('status')
 const save = (page: Page) => kept(page).getByRole('button', { name: 'Save' })
-const file = async (page: Page) => ((await (await page.request.get('/api/model')).json()) as { text: string; digest: string }).text
+const file = async (page: Page) => ((await (await page.request.get('/api/files/model.yaml')).json()) as { text: string; digest: string }).text
 const marked = (page: Page) => page.locator('.cm-content :is(.cm-lintRange-error, .cm-ms-unknown)')
 
 async function edit(page: Page) {
-  await page.goto('/#/model?as=edit')
+  await page.goto('/#/model?as=files')
   await expect(text(page)).toContainText('typical days, each standing for many real ones')
 }
 /** Put *typed* in place of *from*, found as a reader would, on the line that has *line*. */
@@ -25,7 +25,7 @@ async function retype(page: Page, line: string, from: string, typed: string) {
   await page.keyboard.type(typed)
 }
 
-for (const as of ['yaml', 'edit'])
+for (const as of ['yaml', 'files'])
   test(`nothing in the model is marked as ${as}`, async ({ page }) => {
     await page.goto(`/#/model?as=${as}`)
     await expect(text(page)).toContainText('version: 0')
@@ -37,7 +37,7 @@ for (const as of ['yaml', 'edit'])
     }
   })
 
-test('a change of the model is saved, and every scenario has to be solved again', async ({ page }) => {
+test('a change of the model is saved, and every case has to be solved again', async ({ page }) => {
   await edit(page)
   const before = await file(page)
   await expect(kept(page), 'nothing has changed yet').toHaveCount(0)
@@ -82,13 +82,13 @@ test('what was typed outlives a look at another tab, and a change of the file by
   await retype(page, 'expression: p <=', 'p <= total * avail', 'p <= 0.8 * total * avail')
   await page.getByRole('navigation', { name: 'Pages' }).getByRole('link', { name: 'Explore' }).click()
   await expect(text(page)).toHaveCount(0)
-  const read = page.waitForResponse('**/api/model')
+  const read = page.waitForResponse('**/api/files/model.yaml')
   await page.goBack()
   await expect(kept(page)).toContainText('are not in model.yaml yet')
   await read
   const theirs = `${before}# somebody else\n`
-  const digest = async () => ((await (await page.request.get('/api/model')).json()) as { digest: string }).digest
-  expect((await page.request.put('/api/model', { data: { digest: await digest(), text: theirs } })).ok()).toBe(true)
+  const digest = async () => ((await (await page.request.get('/api/files/model.yaml')).json()) as { digest: string }).digest
+  expect((await page.request.put('/api/files/model.yaml', { data: { digest: await digest(), text: theirs } })).ok()).toBe(true)
   await page.evaluate(() => window.dispatchEvent(new Event('visibilitychange')))
   await expect(kept(page)).toContainText('no longer fit model.yaml, which has changed in the meantime')
   await expect(save(page), 'theirs is not written over').toHaveCount(0)
@@ -96,7 +96,7 @@ test('what was typed outlives a look at another tab, and a change of the file by
   await text(page).press('Control+End')
   await expect(text(page)).toContainText('# somebody else')
   await expect(kept(page), 'the file as it is now is no change').toHaveCount(0)
-  expect((await page.request.put('/api/model', { data: { digest: await digest(), text: before } })).ok()).toBe(true)
+  expect((await page.request.put('/api/files/model.yaml', { data: { digest: await digest(), text: before } })).ok()).toBe(true)
 })
 
 test('closing the page asks first, while something typed is in no file', async ({ page }) => {
@@ -114,7 +114,7 @@ test('closing the page asks first, while something typed is in no file', async (
 test('nothing can be typed while a save is under way, because it would be lost', async ({ page }) => {
   let go = () => {}
   const held = new Promise<void>((done) => (go = done))
-  await page.route('**/api/model', async (route) => {
+  await page.route('**/api/files/model.yaml', async (route) => {
     if (route.request().method() !== 'PUT') return route.continue()
     await held
     await route.fulfill({ status: 422, json: { problems: ['model.yaml: no'] } })
@@ -133,8 +133,30 @@ test('nothing can be typed while a save is under way, because it would be lost',
 })
 
 test('a model that was broken elsewhere is marked where it is broken', async ({ page }) => {
-  await page.route('**/api/check', (route) => route.fulfill({ json: [{ problem: "model.yaml: Constraint 'carbon': no such name", scenarios: [] }] }))
-  await page.goto('/#/model?as=edit')
+  await page.route('**/api/check', (route) => route.fulfill({ json: ["model.yaml: Constraint 'carbon': no such name"] }))
+  await page.goto('/#/model?as=files')
   await expect(page.locator('.cm-lintRange-error'), 'the editor goes there').toContainText('emissions <= cap')
   await expect(kept(page), 'nothing was typed').toHaveCount(0)
+})
+
+test('a row more in a data file is a case more, and a file that cannot be read is not saved', async ({ page }) => {
+  page.removeAllListeners('console')
+  await page.goto('/#/model?as=files')
+  await page.getByLabel('File', { exact: true }).selectOption('data/scenario.csv')
+  await expect(page).toHaveURL(/file=data/)
+  const rows = page.getByRole('textbox', { name: 'data/scenario.csv' })
+  await expect(rows).toHaveValue(/^position,scenario,demand_outlook/)
+  const before = await rows.inputValue()
+  await rows.fill('')
+  await save(page).click()
+  await expect(kept(page).getByRole('alert')).toContainText('the first line has to name the columns')
+  await rows.fill(`${before}6,sunny,reference,0.4,none\n`)
+  await page.keyboard.press('Control+s')
+  await expect(kept(page)).toHaveCount(0)
+  await page.getByRole('button', { name: 'About sunny' }).click()
+  await page.getByRole('dialog').getByRole('button', { name: 'Solve', exact: true }).click()
+  await expect(page.getByRole('button', { name: 'Compare sunny' })).toHaveAttribute('aria-pressed', 'true', { timeout: 30_000 })
+  await rows.fill(before)
+  await page.keyboard.press('Control+s')
+  await expect(page.getByRole('button', { name: 'Compare sunny' }), 'without the row it is no case').toHaveCount(0)
 })

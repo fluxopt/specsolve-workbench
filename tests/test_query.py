@@ -4,6 +4,7 @@ import json
 from pathlib import Path
 
 import pytest
+from conftest import only
 
 from workbench import ProjectError, query, run
 from workbench.cli import main
@@ -34,7 +35,7 @@ def test_a_query_that_is_not_a_read_of_the_runs_is_refused(solved, sql: str, mes
     ('text', 'name'),
     [
         pytest.param('from specsolve_run', 'specsolve_run', id='from'),
-        pytest.param('from solves join specsolve_run using (run)', 'specsolve_run', id='joined'),
+        pytest.param('from solves join specsolve_run using (scenario)', 'specsolve_run', id='joined'),
         pytest.param('from primal.totl', 'primal.totl', id='with its schema'),
         pytest.param('mine', 'totl', id='in a view'),
     ],
@@ -46,7 +47,7 @@ def test_a_query_of_no_such_table_says_which_there_are(pathway, solved, text: st
     with pytest.raises(ProjectError) as refused:
         query(project, text, runs=runs)
     said = str(refused.value)
-    assert said.startswith(f"There is no table '{name}'. The tables are: scenarios, solves, ")
+    assert said.startswith(f"There is no table '{name}'. The tables are: cases, solves, ")
     assert {
         'headline',
         'primal.total',
@@ -59,23 +60,23 @@ def test_a_query_of_no_such_table_says_which_there_are(pathway, solved, text: st
     assert 'terms.carbon' not in said, 'a limit has no terms'
 
 
-def test_every_kind_of_table_joins_on_the_run(solved):
+def test_every_kind_of_table_joins_on_the_scenario(solved):
     project, runs = solved
     rows = query(project, """
-        select count(*) as n from scenarios
-        join solves using (run)
-        join primal.p as p using (run, year)
-        join dual.balance as price using (run, year, day, hour)
-        join expression.capex as capex using (run, year, generator)
-        join source.load as load using (run, year, day, hour)
+        select count(*) as n from cases
+        join solves using (scenario)
+        join primal.p as p using (scenario, year)
+        join dual.balance as price using (scenario, year, day, hour)
+        join expression.capex as capex using (scenario, year, generator)
+        join source.load as load using (scenario, year, day, hour)
         where scenario = 'base'
         """, runs=runs)  # fmt: skip
-    assert rows['n'][0] == 4 * 3 * 24 * 3, 'one row per year, day, hour and generator of one run'
+    assert rows['n'][0] == 4 * 3 * 24 * 3, 'one row per year, day, hour and generator of one scenario'
 
 
-def test_a_lever_is_a_column(solved):
+def test_what_was_given_is_a_table(solved):
     project, runs = solved
-    capped = query(project, "select scenario from scenarios where levers.co2_policy = 'tightening'", runs=runs)
+    capped = query(project, 'select distinct scenario from source.cap where value < 1e12', runs=runs)
     assert capped['scenario'].to_list() == ['carbon_cap']
 
 
@@ -87,12 +88,11 @@ def test_a_view_reads_another_view(pathway, solved):
 
 def test_a_single_solve_has_no_slice(dispatch, tmp_path: Path):
     project = dispatch({'views/bill.sql': 'select scenario, sum(p.value * cost.value) as bill from p '
-                                          'join source.cost as cost using (run, unit) join scenarios using (run) group by all'})  # fmt: skip
+                                          'join source.cost as cost using (scenario, unit) group by all'})  # fmt: skip
     for scenario in ('base', 'peak'):
-        run(project, scenario, runs=tmp_path / 'runs')
+        run(project, only(scenario), runs=tmp_path / 'runs')
     bill = dict(query(project, 'bill', runs=tmp_path / 'runs').iter_rows())
-    objective = dict(query(project, 'select scenario, objective from solves join scenarios using (run)',
-                           runs=tmp_path / 'runs').iter_rows())  # fmt: skip
+    objective = dict(query(project, 'select scenario, objective from solves', runs=tmp_path / 'runs').iter_rows())
     assert bill == pytest.approx(objective), "the bill a view adds up is the solver's objective"
     assert bill['base'] == pytest.approx(40 * 20 + 50 * 20 + 40 * 45.5)
 
@@ -109,13 +109,18 @@ def test_a_program_reads_every_command_as_json(dispatch, tmp_path: Path, capsys)
         main([command[0], '--project', str(project.root), '--json', *command[1:]])
         return json.loads(capsys.readouterr().out)
 
-    first, _, _ = answered('run', 'base', 'peak', 'impossible')
-    assert (first['scenario'], first['status'], first['solved']) == ('base', 'optimal', True)
-    assert answered('run', 'base', '--set', 'demand=1.4')[0]['solved'] is False, 'peak asked the same'
-    assert answered('query', 'select count(*) as n from scenarios') == [{'n': 4}], 'four labels, over three runs'
-    assert answered('inputs', 'peak', 'load')[1]['value'] == pytest.approx(126)
+    ended = [(one['select'], one['status'], one['solved']) for one in answered('run', '--each', 'scenario')]
+    assert ended == [
+        (only('base'), 'optimal', True), (only('impossible'), 'infeasible', True), (only('peak'), 'optimal', True),
+    ]  # fmt: skip
+    some = answered('run', '--each', 'scenario', 'scenario=base,peak')
+    assert [one['select'] for one in some] == [only('base'), only('peak')], 'and not the one that is not selected'
+    (again,) = answered('run', 'scenario=base', 'unit=coal,gas')
+    assert (again['solved'], again['select']['unit']) == (False, ['coal', 'gas']), 'the two there are, as base has them'
+    assert answered('query', 'select count(*) as n from cases') == [{'n': 4}], 'one per label, and that selection'
+    assert answered('inputs', 'load', 'scenario=peak')[1]['value'] == pytest.approx(126)
     found = answered('compare', 'base', 'peak')
-    assert found['levers'] == {'demand': [1.0, 1.4]}
+    assert list(found['sources']) == ['load'], 'the one table that has a scenario'
     (output,) = found['quantities']
     assert (output['tile']['show'], output['before'], output['after']) == ('primal.p', 130, pytest.approx(182))
     main(['compare', '--project', str(project.root), 'base', 'peak'])
@@ -125,10 +130,10 @@ def test_a_program_reads_every_command_as_json(dispatch, tmp_path: Path, capsys)
 @pytest.mark.parametrize(
     ('command', 'message'),
     [
-        pytest.param(['run', 'bas'], "scenarios.yaml has no scenario 'bas'. The scenarios are: base,", id='no such scenario'),
-        pytest.param(['run', 'base', '--set', 'demand'], "--set demand has no '='", id='no value'),
-        pytest.param(['run', 'base', '--set', 'demand=high'], "lever 'demand' is 'high'", id='wrong type'),
-        pytest.param(['inputs', 'base', 'loads'], "model.yaml declares no 'loads'", id='no such name'),
+        pytest.param(['run', 'scenario=bas'], "There is no scenario 'bas'. There are: base, impossible, peak", id='no such label'),
+        pytest.param(['run', 'base'], "'base' selects nothing. Write a dimension and its label, as scenario=base", id='no dimension'),
+        pytest.param(['run', '--each', 'region'], "There is no dimension 'region'. There are: scenario, site, time, unit", id='no such dimension to go along'),
+        pytest.param(['inputs', 'loads'], "model.yaml declares no 'loads'", id='no such name'),
     ],
 )  # fmt: skip
 def test_a_command_that_cannot_run_says_why(dispatch, command: list[str], message: str):

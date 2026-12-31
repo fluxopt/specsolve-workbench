@@ -6,32 +6,33 @@ description: >-
 version: 0
 
 dimensions:
+  scenario: {dtype: str, description: "futures to compare, each with a fleet of its own"}
   day: {dtype: str, description: "typical days, each standing for many real ones"}
   hour: {dtype: int, description: "hours within a typical day"}
   generator: {dtype: str, description: "generating technologies"}
 
 parameters:
   weight: {dims: [day], description: "how many real days this typical day represents"}
-  load: {dims: [day, hour], description: "demand to be met, in MW"}
+  load: {dims: [scenario, day, hour], description: "demand to be met, in MW"}
   avail: {dims: [day, hour, generator], description: "capacity factor, between 0 and 1"}
-  invest: {dims: [generator], description: "annualised build cost per MW"}
+  invest: {dims: [scenario, generator], description: "annualised build cost per MW"}
   cost: {dims: [generator], description: "variable cost per MWh"}
   rate: {dims: [generator], description: "tonnes of CO2 per MWh"}
-  cap: {dims: [], description: "the CO2 the year may emit, in tonnes"}
-  existing: {dims: [generator], description: "capacity carried in from the previous period, in MW"}
+  cap: {dims: [scenario], description: "the CO2 the year may emit, in tonnes"}
+  existing: {dims: [scenario, generator], description: "capacity carried in from the previous period, in MW"}
 
 variables:
   build:
     description: capacity added in this period
-    dims: [generator]
+    dims: [scenario, generator]
     bounds: {lower: 0}
   total:
     description: capacity standing after this period's build, and what the next period inherits
-    dims: [generator]
+    dims: [scenario, generator]
     bounds: {lower: 0}
   p:
     description: output of a technology in one hour of a typical day
-    dims: [day, hour, generator]
+    dims: [scenario, day, hour, generator]
     bounds: {lower: 0}
 
 expressions:
@@ -43,25 +44,30 @@ expressions:
     expression: sum(sum(weight * cost * p, over=day), over=hour)
   emissions:
     description: CO2 released across the year
-    expression: sum(weight * rate * p)
+    expression: sum(weight * rate * p, over=[day, hour, generator])
 
 constraints:
   accumulate:
     description: what stands is what was carried in plus what was built
-    dims: [generator]
+    dims: [scenario, generator]
     expression: total == existing + build
   capacity:
     description: output is capped by the standing capacity, derated by availability
-    dims: [day, hour, generator]
+    dims: [scenario, day, hour, generator]
     expression: p <= total * avail
   balance:
     description: the fleet meets the load exactly in every hour of every typical day
-    dims: [day, hour]
+    dims: [scenario, day, hour]
     expression: sum(p, over=generator) == load
   carbon:
     description: the year's emissions stay under its cap
-    dims: []
+    dims: [scenario]
     expression: emissions <= cap
+  no_new_gas:
+    description: gas that stands today may run, and in this scenario none is added
+    dims: [scenario, generator]
+    where: scenario == 'no_new_gas' and generator == 'gas'
+    expression: build <= 0
 
 objective:
   sense: minimize

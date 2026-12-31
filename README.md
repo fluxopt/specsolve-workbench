@@ -11,9 +11,9 @@ uv run workbench serve --project mine
 ```
 
 The workbench solves too, if the folder has a model. SQL then turns raw tables into the
-data of the model, a scenario is a few lines of YAML, and every run is stored and can be
-queried. The rest of this page is about such a folder, and
-[Archives from elsewhere](#archives-from-elsewhere) about one that has none.
+data of the model. A scenario is a label of a dimension that the model declares, so you add
+one as a row of data. Every run is stored and can be queried. The rest of this page is about
+such a folder, and [Archives from elsewhere](#archives-from-elsewhere) about one that has none.
 
 Each command below prints JSON with `--json`, so a script or an agent uses the
 same ones as a person.
@@ -22,11 +22,11 @@ same ones as a person.
 cd projects/pathway
 
 uv run workbench check                              # hold everything to the spec, solve nothing
-uv run workbench run                                # every scenario
-uv run workbench run base --set solar_cost=0.7      # one, with a lever moved
-uv run workbench query headline                     # a view over the runs
-uv run workbench compare base cheap_solar           # what two runs ask differently, and what comes of it
-uv run workbench status                             # which scenarios a changed file has outdated
+uv run workbench run                                # the whole model, all scenarios as one solve
+uv run workbench run scenario=base                  # only that label of a dimension
+uv run workbench query headline                     # a view over the answers
+uv run workbench compare base cheap_solar           # what two cases ask differently, and what comes of it
+uv run workbench status                             # which cases a changed file has outdated
 uv run workbench review                             # what has changed since the last commit, and what it does
 uv run workbench draft new cheaper_wind             # change something beside the project, see Drafts
 ```
@@ -62,8 +62,8 @@ of are on the left. Tick two cases, and every chart compares them.
 
 - **Boards** are the dashboards of the project, and the page starts on the first of
   them, the overview. It has the key figures of every case side by side. Then, for
-  each case, it says which levers and patches make it differ from the first, and which
-  quantities and prices that moves most. Each of these is a link to its chart.
+  each case, it says which inputs differ from those of the first, and which quantities
+  and prices that moves most. Each of these is a link to its chart.
   *Add to board* puts a chart of yours on a board.
 - **Explore** draws any input, decision, result or price of the spec, without SQL
   and without a file. Each of its columns is a card, and what a chart has to show
@@ -77,12 +77,12 @@ of are on the left. Tick two cases, and every chart compares them.
   *Shown* takes an expression as well, such as `sum(weight * p, over=day)`, and draws it
   from the answers there are, without another solve.
 - **Review** puts what a change writes beside what it does: the files that differ
-  from the last commit or from `main`, and for each scenario they touch, the
+  from the last commit or from `main`, and for each case they touch, the
   results before and after. Of a board it draws each chart that is written otherwise,
   or whose view is, as it was beside what it is. Two cases compare the same way.
-- **More** has the *Model*, which is the spec as maths and as YAML with a scenario's
-  patches in it, and *SQL*, a query over every run for what one entry cannot say.
-  *Edit* on the Model page changes `model.yaml` itself.
+- **More** has the *Model*, which is the spec as maths and as YAML, and *SQL*, a query over
+  every run for what one entry cannot say. *Files* on the Model page changes `model.yaml`,
+  `solve.yaml` and the tables under `data/`.
 
 A board is shaped where it stands. Drag a tile by its head and resize it by its
 corner, or do both from the keyboard: on the grip of a tile, the arrow keys move it
@@ -98,9 +98,10 @@ the line they start on, to copy to another board or to hand to an agent. Of a ti
 not saved yet it has what a save would write. The menu of the board prints all of it on one
 sheet, which the browser also saves as a PDF.
 
-*Try levers* solves a scenario with its levers moved. The answer joins the cases,
-and can be kept in `scenarios.yaml`. The address of the page has all that is on
-screen, so a link shows somebody else the same view.
+*Solve…* solves the model, all of it or the labels you pick of any dimension. Scenarios are
+solved as one or each on its own, and the answers join the cases. To try something else, add
+a row to a table in *Files*. The address of the page has all that is on screen, so a link
+shows somebody else the same view.
 
 A year of hours is drawn in steps that fit the screen, such as the average of each
 day, and the chart says which. Drag over a part of it to look closer, or type its first and
@@ -133,11 +134,11 @@ What breaks stays small. A tile that cannot be drawn says so in its own place, a
 the others stay. While the server is away the page says that too, keeps what is on
 screen, and reads everything again once the server is back.
 
-The page writes `dashboards/<name>.yaml`, `model.yaml` and new scenarios in
-`scenarios.yaml`, and nothing else in the project. They are the files a person would
+The page writes `dashboards/<name>.yaml`, `model.yaml`, `solve.yaml` and the CSV files under
+`data/`, and nothing else in the project. They are the files a person would
 write: each keeps its comments, and its difference to the last commit is
 the change that was made. If somebody else has changed the file in the meantime,
-the page does not write over it. Data, bindings and patches are edited as files.
+the page does not write over it. Bindings, views and Parquet files are edited outside it.
 
 The model is edited in [mathspec-editor](https://github.com/fluxopt/mathspec-editor),
 which colours, completes and explains what the file declares. A text that mathspec
@@ -153,7 +154,7 @@ run `npm run dev` in `page/` beside the server.
 
 There are no users and no passwords. `serve` answers this machine alone unless
 `--host` says otherwise, and then everyone who can reach it can solve, query,
-save dashboards, scenarios and the model, and push a draft to `origin` as you. A page
+save dashboards, data and the model, and push a draft to `origin` as you. A page
 of another site that is open in the same browser can change nothing.
 
 ## Drafts
@@ -166,7 +167,7 @@ own, so the project stays as it is until somebody accepts the change.
 2. The page over a draft is the page of the project, with a blue line on top. Every save
    there is a commit, so people who do not use git still get the whole history.
 3. *Review* has all that the draft changes, what that does to the results of each
-   scenario it touches, and the charts it changes, before and now.
+   case it touches, and the charts it changes, before and now.
 4. *Propose* pushes the branch to `origin` and opens a pull request. Below your text it
    says what the change does to the cost and to the quantities that move most.
    *Discard* removes the draft, and first says what is nowhere else.
@@ -230,8 +231,7 @@ runs/              what was solved, outside git
 model.yaml         the spec, in mathspec's language
 data/              raw tables, csv or parquet
 bindings/          one query per name the spec declares
-patches/           changes to the spec
-scenarios.yaml     the levers, the sweep, the solver, and what each scenario sets
+solve.yaml         how it is solved, if not at once and by HiGHS
 
 dashboards/        entries of the spec, expressions and views, as tables and charts
 units.yaml         what each entry is in
@@ -248,14 +248,14 @@ A binding turns raw tables into one input of the model.
 `bindings/load.sql` is the whole of `load`:
 
 ```sql
-select year, day, hour, round(peak_mw * factor * share, 3) as value
+select scenario, year, day, hour, round(peak_mw * factor * share, 3) as value
 from raw.load_shape
 join raw.typical_day using (day)
-cross join raw.demand_outlook
-where outlook = $demand_outlook
+join raw.demand_outlook on true
+join raw.scenario on demand_outlook = outlook
 ```
 
-- `raw.<table>` is a file under `data/`, and `$demand_outlook` is a lever.
+- `raw.<table>` is a file under `data/`.
 - A parameter's query returns the dimensions the spec declares and `value`. In a
   sweep by label it may also return the sweep's column, here `year`.
 - A dimension's query returns its labels, and needs an `order by`: the order of
@@ -274,30 +274,51 @@ can do anything a program can, so run only functions you have read.
 
 ### Scenarios
 
-`scenarios.yaml` has every case to solve. A scenario sets levers, lays patches over the
-spec, or both:
+The workbench knows nothing of scenarios. A model that has some declares them as a dimension
+like any other, and its data fills it:
 
-```yaml
-levers:
-  solar_cost: {default: 1.0, description: a factor on the build cost of solar}
-sweep: {each: label, dim: year, carry: {existing: total}}
-solver: {name: highs}
-scenarios:
-  base:
-  cheap_solar:
-    description: solar builds at 60% of the reference cost
-    levers: {solar_cost: 0.6}
-  no_new_gas:
-    description: gas that stands today may run, and none is added
-    patches: [no_new_gas]
+```text
+position,scenario,demand_outlook,solar_cost,co2_policy
+1,base,reference,1.0,none
+2,carbon_cap,reference,1.0,tightening
+3,cheap_solar,reference,0.6,none
 ```
 
-- The scenarios come in this order everywhere.
-- A lever is `$solar_cost` in a binding. It may list its `choices`. A scenario that sets
-  another value is then refused, and the page offers them as a list.
-- `sweep` cuts the model into several solves, as `specsolve.solve_over` takes it.
-- `solver` names one, with its `options`.
-- Without a `scenarios.yaml`, the model is solved as it stands, as `base`.
+- **To add one**, add its row.
+- **To let one more number differ**, give that parameter the dimension in `model.yaml`, and
+  the column in its binding.
+- **To let a rule differ**, write it with a `where`, as in
+  `where: scenario == 'no_new_gas' and generator == 'gas'`.
+
+`compare: scenario` in `dashboards/overview.yaml` puts its labels beside each other: each is a
+case then, with a colour, a row in the key figures, and a tick on the left. Compare another
+dimension the same way, such as `compare: region`. Without `compare`, each run is a case.
+
+### Solving
+
+`workbench run` solves the model as it stands. A dimension and its labels solve that part of it:
+
+```bash
+uv run workbench run                                      # all scenarios, as one solve
+uv run workbench run scenario=base,carbon_cap             # two of them, as one solve
+uv run workbench run --each scenario                      # every one of them on its own
+uv run workbench run scenario=base year=2030,2035         # a part of the years too
+```
+
+- Scenarios that share no variable and no limit have the same answer together and alone.
+- Solved as one, they take one start and one run on disk. If one of them has no solution, then
+  none has.
+- Solved on its own, a large scenario needs less memory, and a change to one leaves the runs of
+  the others as they are.
+
+`solve.yaml` is for a model that is not solved at once, or not by HiGHS as it comes:
+
+```yaml
+sweep: {each: label, dim: year, carry: {existing: total}}
+solver: {name: highs, options: {time_limit: 600}}
+```
+
+`sweep` cuts the model into several solves, as `specsolve.solve_over` takes it.
 
 ### Places
 
@@ -341,9 +362,9 @@ tiles:
 - `show: terms.balance` takes the constraint `balance` apart. It has the dimensions of the
   constraint and `term`, which goes on a channel, as in `color: term`. All the terms come
   to nothing together, so putting them together is refused, and so are the terms of a limit.
-- `against: base` draws the change from the scenario `base`, which is not drawn itself. It
+- `against: base` draws the change from the case `base`, which is not drawn itself. It
   is the change of what the tile makes of the numbers, so with `over: {hour: max}` it is
-  how far the peak moves. An amount that only one scenario has counts as zero in the other.
+  how far the peak moves. An amount that only one case has counts as zero in the other.
   A price that only one has is left out.
 - `range: {snapshot: [2030-06-01, 2030-06-30]}` keeps a stretch of a scale, both ends
   and all of the last day included. `every: {snapshot: day}` draws a scale in steps,
@@ -359,7 +380,7 @@ tiles:
 - `view` is a query under `views/`, for what one entry cannot say. The tile names
   the columns to draw.
 - `summary` is a tile the page lays out on its own: `figures`, the key figures of each
-  scenario, or `differences`, what makes each of them differ from the first.
+  case, or `differences`, what makes each of them differ from the first.
 - `text` is a tile of its own words, in Markdown, with maths as `` $`x^2`$ ``. It needs
   no title.
 - `place: {left: 6, width: 4, height: 12}` puts a tile of any kind on a board of 12
@@ -371,7 +392,7 @@ tiles:
 - `mark` is `table`, `bar`, `grouped`, `line`, `area`, `cells`, `map` or `sankey`. `bar`
   stacks what `color` tells apart, and `grouped` puts it side by side.
 - `mark: map` has a circle at the place of each `x`, and `color` cuts it into slices. A pie
-  of what does not add up is refused, such as one of scenarios, prices or peaks. Give each
+  of what does not add up is refused, such as one of cases, prices or peaks. Give each
   a map of its own with `facet`.
 - `mark: map` with a `to` has arrows, from the place of each `x` to that of its `to`, such
   as `x: origin, to: bus`. A flow below zero runs the other way. A change keeps its
@@ -405,10 +426,11 @@ tiles:
 A project has a dashboard `overview` before anybody writes one, with both summaries on
 it. Change it in the page, or write `dashboards/overview.yaml`, and it is yours.
 
-`dashboards/overview.yaml` also says what holds on every page. `figures: headline` names
-the view with the key figures, one row per scenario. The page puts them beside each case.
-Without it, the figure is the objective. `reference: base` names the case that the others
-are held against. It comes first everywhere, and without it the first scenario does.
+`dashboards/overview.yaml` also says what holds on every page. `compare: scenario` names the
+dimension whose labels are the cases. `figures: headline` names the view with the key figures,
+one row per case. The page puts them beside each case. Without it, the figure is the
+objective. `reference: base` names the case that the others are held against. It comes first
+everywhere, and without it the first label does.
 
 `check` finds a dashboard that names an entry, a view or a column there is none of. What a
 chart looks like is the page's affair, so another front end can draw the same
@@ -449,11 +471,11 @@ hour: h      # what one label of a scale counts
   says nothing, nothing is put together until you choose.
 - **Whole numbers.** A solver may leave a `binary` or `integer` variable at 0.9999999. A
   value that is within a millionth of a whole number is drawn as that number.
-- **Never.** Scenarios are alternatives, and are not added up.
+- **Never.** The labels of the dimension under `compare` are alternatives, and are not added up.
 
 ### What makes the difference
 
-The overview, the review and `workbench compare` name what moves between two scenarios,
+The overview, the review and `workbench compare` name what moves between two cases,
 and rank it.
 
 - Each entry is put together as its maths says, each label counted by what the model
@@ -479,9 +501,9 @@ and rank it.
 
 ## Runs
 
-A run is named by its question: the spec, every row of data, the sweep and the
-solver. Asking the same question again reads the run back, whichever scenario
-asked it. `base --set solar_cost=0.6` is the run of `cheap_solar`.
+A run is named by its question: the spec, every row of data it was given, the sweep and
+the solver. Asking the same question again reads the run back. So once every label is
+picked, `scenario=…` is the run of the whole model.
 
 ```text
 runs/afd3bce2b5e3/         the archive, as specsolve writes it
@@ -498,7 +520,7 @@ for a year of hours in 30 regions, once per run, and then they are read from the
 `workbench draft drop`. Its runs are links to the archives of the project, so they take no
 room twice.
 
-An infeasible scenario is a run too. It keeps the constraints and bounds that
+An infeasible solve is a run too. It keeps the constraints and bounds that
 exclude each other, and `workbench run` prints them. A solve that a limit stopped is
 drawn if it has a solution, and the page marks the case and says how it ended.
 
@@ -517,23 +539,25 @@ specsolve.solve_over(spec, sources, sweep, archive='mine/runs/by_year')
   is nothing to set up.
 - Archives of one solve, of a sweep and of a rolling horizon go beside each other, and so do
   those of different models. A chart then has the cases that know what it shows.
-- A folder without `model.yaml` offers nothing that would need one: no levers, no solve, and
-  no file to edit. `check` holds its boards and views to the archives instead, and
+- A folder without `model.yaml` offers nothing that would need one: no solve, and no file to
+  edit. `check` holds its boards and views to the archives instead, and
   names only what fits none of them.
-- Beside a model with scenarios, an archive is one more case. `status` calls it `given`,
-  as nobody knows whether it answers what the files ask now.
+- With `compare`, an archive has a case for each label of that dimension. One without the
+  dimension is a case by the name of its folder. `status` calls it `given`, as nobody knows
+  whether it answers what the files ask now.
 - An archive in another layout than specsolve now reads is left out, and `status` and the
-  page say so. So is one of a model with a dimension named `run` or `scenario`, because
-  those columns tell the cases apart.
+  page say so. So is one of a model with a dimension named `run`, because every table has a
+  column of that name.
 
 ## Queries
 
-Each table has a `run` column to join on.
+Each table has the case as its first column, by the name of the dimension that is compared. Here
+that is `scenario`, and without `compare` it is `run`. Join on it with `using (scenario)`.
 
 | Table | One row per |
 |---|---|
-| `scenarios` | case, for the run that answered it last: `run`, `status`, `answered` for whether it has a solution, `levers`, `commit`, `asked_at` |
-| `solves` | solve, so one per period here: `termination_condition`, `objective`, `solved_at` |
+| `cases` | case, for the run that answered it last: `archive`, `status`, `answered` for whether it has a solution, `together` for how many cases it answered as one, `select`, `commit`, `asked_at` |
+| `solves` | solve, so one per period here: `termination_condition`, `objective`, `solved_at`. Of cases solved as one, nobody knows the objective of each, so it is null |
 | `primal.<variable>`, `dual.<constraint>`, `expression.<name>` | coordinate, with `value` |
 | `terms.<constraint>` | coordinate and term of an equation, by its name in the column `term`, with `value` |
 | `maths."<expression>"` | coordinate of an expression over the entries, with `value` |
@@ -551,10 +575,10 @@ names a column the model no longer has is found before anything is solved.
 
 `uv run pytest`:
 
-- 129 mistakes in a project folder are each named by their file, before a solve;
+- 122 mistakes in a project folder are each named by their file, before a solve;
 - what a tile puts together is what a plain loop over the archive's rows makes of it,
   for 320 tiles drawn at random over eight entries, and for 100 duration curves; some of
-  the tiles are the change from another scenario;
+  the tiles are the change from another case;
 - an expression has the numbers that specsolve itself works out, and what leaves out what
   the model counts by says so;
 - a folder of archives is drawn, compared, queried and checked without another file, whichever
@@ -562,8 +586,10 @@ names a column the model no longer has is found before anything is solved.
 - a line over a chart has the numbers that a tile of its own would, and leaves the chart as it is;
 - the terms of an equation come to nothing together at every coordinate it has, and nowhere
   else is there a term;
-- what moves between two scenarios is the number that its own chart draws;
-- the same question is one run, and another question is another;
+- what moves between two cases is the number that its own chart draws;
+- the same question is one run, and another question is another; labels that are solved as one
+  have the numbers that each has alone;
+- any dimension is compared as well as `scenario`, and none is as well;
 - a query cannot write, read outside `runs/`, or reach the network;
 - the server remembers no answer beyond a change of the files or the runs behind it;
 - a draft leaves every file of the project as it is, its runs are found and not solved again,
@@ -577,9 +603,10 @@ names a column the model no longer has is found before anything is solved.
 project:
 
 - the page opens on what each case costs and why, and each number there opens as its chart;
-- levers are tried, compared and kept as a scenario; a chart goes on a new board,
-  and the review shows the file; a changed scenario is beside what it was, and so is a
-  changed chart, each over the results of its time;
+- a label that is picked is solved and compared, a part of the model is solved as one, and a
+  row that is added to a data file is one more case; a chart goes on a new board, and the
+  review shows the file; a changed case is beside what it was, and so is a changed chart,
+  each over the results of its time;
 - wherever a dimension is moved, every dimension is in one place, and the server
   draws a sample of 120 of the charts that this leads to; two that trade places move no
   third one, and what leaves the chart is put together where its maths says how;

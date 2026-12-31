@@ -21,11 +21,11 @@ test('the page opens on what each case costs, and why', async ({ page }) => {
   await page.goto('/')
   await expect(page.getByRole('heading', { name: 'Overview', level: 1 })).toBeVisible()
   await expect(tick(page, 'carbon_cap'), 'every case is there, up to eight').toHaveAttribute('aria-pressed', 'true')
-  await expect(region(page, 'Key figures').getByRole('row', { name: /^base the reference assumptions/ })).toBeVisible()
-  await expect(region(page, 'Key figures').getByRole('row', { name: /^carbon_cap a CO2 cap/ })).toContainText('+1.3%')
+  await expect(region(page, 'Key figures').getByRole('row', { name: /^base / })).toBeVisible()
+  await expect(region(page, 'Key figures').getByRole('row', { name: /^carbon_cap / })).toContainText('+1.3%')
   await expect(region(page, 'What the cost is made of').locator('figure')).toBeVisible()
   const cap = region(page, 'carbon_cap beside base')
-  await expect(cap).toContainText('co2 policy none → tightening', slow)
+  await expect(cap).toContainText('cap in 4 of 4 rows', slow)
   await expect(cap.getByRole('heading')).toContainText('cost +1.3%')
   await expect(region(page, 'Prices').first()).toContainText('carbon')
   await expect(page.getByRole('alert')).toHaveCount(0)
@@ -48,7 +48,7 @@ test('all that differs is in the review of the two', async ({ page }) => {
   await region(page, 'cheap_solar beside base').getByRole('link', { name: 'All that differs' }).click(slow)
   await expect(page.getByRole('combobox', { name: 'From' })).toHaveValue('base')
   await expect(page.getByRole('combobox', { name: 'To' })).toHaveValue('cheap_solar')
-  await expect(region(page, 'What is asked')).toContainText('solar_cost', slow)
+  await expect(region(page, 'What is asked')).toContainText('invest', slow)
   await expect(region(page, 'Prices')).toContainText('balance')
 })
 
@@ -98,15 +98,15 @@ test('a comparison that fails is a problem of its own tile', async ({ page }) =>
 })
 
 test('a project with no answers says how to get them', async ({ page }) => {
-  await page.route('**/api/runs', (route) => route.fulfill({ json: [] }))
+  for (const of of ['cases', 'status']) await page.route(`**/api/${of}`, (route) => route.fulfill({ json: [] }))
   await page.goto('/')
   await expect(page.getByRole('heading', { level: 1 })).toHaveText('Nothing is solved yet')
 })
 
-test('a project without an overview has one, which is a file once it is changed', async ({ page, request }) => {
+test('an overview that names no tile has the usual ones, and names them once it is changed', async ({ page, request }) => {
   const year = 'http://localhost:8766'
   const read = async () => (await request.get(`${year}/api/dashboards/overview`)).json()
-  expect((await read()).digest, 'there is no file yet').toBeNull()
+  expect((await read()).tiles.map((tile: { summary: string }) => tile.summary)).toEqual(['figures', 'differences'])
   await page.goto(`${year}/`)
   await expect(region(page, 'dear_gas beside base').getByRole('row', { name: /^spend gas/ })).toContainText('+50.0%', slow)
   await page.getByRole('textbox', { name: 'Title of the board' }).fill('Our year')
@@ -116,5 +116,6 @@ test('a project without an overview has one, which is a file once it is changed'
   const { title, digest, filters, tiles } = await read()
   expect([title, typeof digest]).toEqual(['Our year', 'string'])
   expect(tiles.map((tile: { summary: string }) => tile.summary)).toEqual(['differences', 'figures'])
-  expect(filters, 'the new file is cut by the same').toMatchObject([{ column: 'scenario', pick: 'many' }])
+  expect((await (await request.get(`${year}/api/project`)).json()).by, 'the file still says what it compares').toBe('scenario')
+  expect(filters, 'and is cut by the same').toMatchObject([{ column: 'scenario', pick: 'many' }])
 })

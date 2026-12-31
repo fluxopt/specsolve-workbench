@@ -3,14 +3,14 @@ import { useState } from 'react'
 
 import { Panel } from './Beside'
 import { boardFile, useChanges, useCompare, useSolve, useTile, type Asking, type Changes, type Comparison, type Move, type Row, type Table } from './api'
-import { DataTable, Grid } from './DataTable'
+import { DataTable } from './DataTable'
 import { Drawing, FigureTable } from './Explore'
 import { Problems, Segment } from './parts'
 import { DRAFT, go, link, said } from './place'
 import { Redrawn } from './Redrawn'
 import { Moves } from './Summary'
 import { arranged, held, nameOf, tileOf, type Scope, type View } from './view'
-import { isAnswered, useWorkspace } from './workspace'
+import { asking, isAnswered, useWorkspace } from './workspace'
 
 type Since = 'HEAD' | 'main' | 'cases'
 const MOST = 8
@@ -47,7 +47,7 @@ function Changed({ since }: { since: 'HEAD' | 'main' }) {
   const { place } = useWorkspace()
   const { data, error } = useChanges(since)
   if (error) return <Problems error={error} />
-  if (data === undefined) return <p className="note">Asking every scenario as it was and as it is…</p>
+  if (data === undefined) return <p className="note">Asking every case as it was and as it is…</p>
   if (data === null) return <p>The project folder is not in a git repository, so there is nothing to compare it with.</p>
   if (data.files.length === 0)
     return (
@@ -56,7 +56,7 @@ function Changed({ since }: { since: 'HEAD' | 'main' }) {
       </p>
     )
   const drawn = data.boards.map(boardFile)
-  const picked = data.scenarios.find((one) => one.scenario === place.asked.get('of')) ?? data.scenarios.find((one) => isSolved(one.now)) ?? data.scenarios[0]
+  const picked = data.cases.find((one) => one.case === place.asked.get('of')) ?? data.cases.find((one) => isSolved(one.now)) ?? data.cases[0]
   return (
     <>
       <div className="two">
@@ -77,18 +77,18 @@ function Changed({ since }: { since: 'HEAD' | 'main' }) {
         <section aria-label="What it does">
           <h2>What it does</h2>
           {!picked ? (
-            <p>It changes no scenario’s question, so every result stays as it is.</p>
+            <p>It changes no question, so every result stays as it is.</p>
           ) : (
             <>
-              {data.scenarios.length > 1 && (
+              {data.cases.length > 1 && (
                 <Segment
-                  of={data.scenarios.map((one) => [one.scenario, one.scenario] as const)}
-                  on={picked.scenario}
+                  of={data.cases.map((one) => [one.case, one.case] as const)}
+                  on={picked.case}
                   pick={(one) => go(link('review', '', said(place.asked, 'of', [one])))}
-                  name="Scenario"
+                  name="Case"
                 />
               )}
-              <Effect key={picked.scenario} of={picked} />
+              <Effect key={picked.case} of={picked} />
             </>
           )}
         </section>
@@ -98,24 +98,24 @@ function Changed({ since }: { since: 'HEAD' | 'main' }) {
   )
 }
 
-const isSolved = (asking: Asking | null): asking is { run: string; solved: true } => asking !== null && 'run' in asking && asking.solved
+const isSolved = (asking: Asking | null): asking is { run: string } => asking !== null && 'run' in asking && asking.run !== null
 
-/** What a changed scenario comes to: beside what it was, or for a new one, beside the project's first. */
-function Effect({ of }: { of: Changes['scenarios'][number] }) {
+/** What a changed case comes to: beside what it was, or for a new one, beside the project's first. */
+function Effect({ of }: { of: Changes['cases'][number] }) {
   const { known } = useWorkspace()
   const solve = useSolve()
-  const { scenario, state, before, now } = of
-  if (state === 'removed') return <p>{scenario} is removed.</p>
+  const { case: name, state, before, now } = of
+  if (state === 'removed') return <p>{name} is removed.</p>
   if (now && 'problems' in now) return <Problems error={now.problems.join('\n')} />
-  const base = known.find((one) => one.filed && one.name !== scenario && isAnswered(one))
+  const base = known.find((one) => one.own && one.name !== name && isAnswered(one))
   if (!isSolved(now))
     return (
       <div className="notice">
         <span className="grow">
-          <b>{scenario}</b> is {state === 'added' ? 'new' : 'changed'}, and has no answer yet.
+          <b>{name}</b> is {state === 'added' ? 'new' : 'changed'}, and has no answer yet.
         </span>
-        <button className="btn go" onClick={() => solve.mutate([{ scenario, levers: {} }])}>
-          Solve {scenario}
+        <button className="btn go" onClick={() => solve.mutate(asking(known.filter((one) => one.name === name)))}>
+          Solve {name}
         </button>
       </div>
     )
@@ -123,10 +123,10 @@ function Effect({ of }: { of: Changes['scenarios'][number] }) {
   return (
     <>
       <p className="note">
-        {state === 'added' ? `${scenario} is new` : `${scenario} was not solved as it was before`}
+        {state === 'added' ? `${name} is new` : `${name} was not solved as it was before`}
         {base ? `, so it is beside ${base.name}.` : ', and there is no other case to put it beside.'}
       </p>
-      {base && <Difference one={base.name} other={now.run} names={[base.name, scenario]} />}
+      {base && <Difference one={base.name} other={now.run} names={[base.name, name]} />}
     </>
   )
 }
@@ -155,7 +155,7 @@ function TwoCases() {
 }
 
 interface Compared {
-  /** A label or a run, for each side. */
+  /** A case or a run, for each side. */
   one: string
   other: string
   names: [string, string]
@@ -191,9 +191,10 @@ function Difference({ one, other, names, wide }: Compared) {
 }
 
 function Answer({ data, names }: { data: Comparison; names: [string, string] }) {
+  const { project: { by } } = useWorkspace()
   const [picked, setPicked] = useState(data.quantities[0] ?? data.prices[0])
   const [all, setAll] = useState(false)
-  const ended = data.objective.rows.flatMap((row) => [row.termination_condition, row.termination_condition_other]).filter((how) => how !== undefined && how !== 'optimal')
+  const ended = data.solves.rows.flatMap((row) => [row.termination_condition, row.termination_condition_other]).filter((how) => how !== undefined && how !== 'optimal')
   if (!data.answered.every(Boolean)) return <p>One of them has no answer: {String(ended[0])}. Its case on the left says why.</p>
   if (!picked) return <p>Every number of the answer is the same.</p>
   const some = (moves: Move[]) => (all ? moves : moves.slice(0, MOST))
@@ -206,7 +207,7 @@ function Answer({ data, names }: { data: Comparison; names: [string, string] }) 
   )
   return (
     <>
-      {data.figures && <FigureTable table={{ ...data.figures, rows: ['one', 'other'].flatMap((side) => data.figures!.rows.filter((row) => row.scenario === side)) }} called={{ one, other }} />}
+      {data.figures && <FigureTable table={{ ...data.figures, rows: ['one', 'other'].flatMap((side) => data.figures!.rows.filter((row) => row[by] === side)) }} called={{ one, other }} />}
       <h3>
         What moved <small>from {one} to {other}, most first</small>
       </h3>
@@ -224,9 +225,9 @@ function Answer({ data, names }: { data: Comparison; names: [string, string] }) 
 
 /** The entry that is picked, of both runs, held at the label where it moved. */
 function Before({ move, runs, names }: { move: Move; runs: [string, string]; names: [string, string] }) {
-  const { entries, dims, to, known } = useWorkspace()
+  const { entries, dims, to, known, project: { by } } = useWorkspace()
   const entry = entries.find((one) => one.table === move.tile.title)
-  const scope = entry && { entry, dims, cases: names, keep: {}, range: {} }
+  const scope = entry && { entry, dims, by, cases: names, keep: {}, range: {} }
   const view = scope && alongside(move, scope)
   const { data } = useTile(scope && view ? tileOf(view, scope) : null, { [names[0]]: runs[0], [names[1]]: runs[1] })
   if (!entry || !data) return null
@@ -255,23 +256,8 @@ function alongside(move: Move, scope: Scope): View {
 }
 
 function Asked({ data, names }: { data: Comparison; names: [string, string] }) {
-  const levers = Object.entries(data.levers)
   return (
     <>
-      {levers.length > 0 && (
-        <Grid head={['lever', ...names]} label="Levers">
-          {levers.map(([name, values]) => (
-            <tr key={name}>
-              <th scope="row">
-                <code>{name}</code>
-              </th>
-              {values.map((value, at) => (
-                <td key={at}>{String(value)}</td>
-              ))}
-            </tr>
-          ))}
-        </Grid>
-      )}
       {data.spec.length > 0 && (
         <>
           <h3>The model</h3>

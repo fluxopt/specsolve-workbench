@@ -371,8 +371,8 @@ test('on a phone both fit the page', async ({ page }) => {
 
 const dim = (name: string, more: Partial<Dimension> = {}): Dimension => ({ name, kind: 'text', swept: false, description: '', labels: ['a', 'b', 'c'], counted: null, placed: false, ...more })
 const DIMS = Object.fromEntries([dim('origin', { placed: true }), dim('zone', { placed: true }), dim('fuel'), dim('snapshot', { kind: 'number', labels: [0, 1, 2] })].map((one) => [one.name, one]))
-const entryOf = (table: string, dims: string[], how: How = 'sum') => ({ table, dims, usual: Object.fromEntries(dims.map((one) => [one, { how, why: null }])), scenarios: [] }) as unknown as Entry
-const SCOPE: Scope = { entry: entryOf('primal.flow', ['origin', 'zone', 'snapshot']), dims: DIMS, cases: ['base', 'high'], keep: {}, range: {} }
+const entryOf = (table: string, dims: string[], how: How = 'sum') => ({ table, dims, usual: Object.fromEntries(dims.map((one) => [one, { how, why: null }])), only: [] }) as unknown as Entry
+const SCOPE: Scope = { entry: entryOf('primal.flow', ['origin', 'zone', 'snapshot']), dims: DIMS, by: 'scenario', cases: ['base', 'high'], keep: {}, range: {} }
 const OUTPUT: Scope = { ...SCOPE, entry: entryOf('expression.output', ['fuel', 'snapshot', 'zone']) }
 const LINE: View = { show: 'primal.flow', mark: 'line', x: 'snapshot', color: 'scenario', facet: null, sorted: [], at: {}, over: { origin: 'sum', zone: 'sum' }, every: {}, against: null }
 for (const [name, mark, before, scope, after] of [
@@ -389,7 +389,7 @@ for (const [name, mark, before, scope, after] of [
     expect(view).toMatchObject({ mark, sorted: [], ...after })
     const tile = tileOf(view, scope)
     expect(tile).toMatchObject({ mark: mark === 'flows' ? 'map' : 'sankey', x: after.x, to: after.color, color: null, y: null, facet: after.facet })
-    const back = viewOf(tile, [])
+    const back = viewOf(tile, [], 'scenario')
     const of = { ...scope, cases: back.cases }
     expect(tileOf(settled({ ...back.view, show: view.show }, of), of), 'and a tile of a board is opened as it was').toEqual(tile)
   })

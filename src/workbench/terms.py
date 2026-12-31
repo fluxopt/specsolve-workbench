@@ -196,7 +196,7 @@ def _worked_out(answer: Any, archive: Path, name: str, sweep: Mapping[str, Any] 
     there = answer.evaluate(f'({spelled(rule.lhs)}) - ({spelled(rule.rhs)})').rename({'value': 'left'})
     if where is not None:
         holds = {'when': where, 'expression': '1'}
-        asked = answer.evaluate({'dims': [*rule.dims], 'cases': {'holds': holds}, 'otherwise': '0'})
+        asked = answer.evaluate({'dims': [*rule.where.dims], 'cases': {'holds': holds}, 'otherwise': '0'})
         there = _beside(there, asked).filter(pl.col('value') == 1).drop('value')
     values = {id(one.term): answer.evaluate(spelled(one.term.each if one.label is not None else one.term.node)) for one in found}  # fmt: skip
     dims = [column for column in there.columns if column != 'left']

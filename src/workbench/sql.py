@@ -8,7 +8,6 @@ another.
 from __future__ import annotations
 
 import json
-from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
 
@@ -60,18 +59,6 @@ def statement(con: duckdb.DuckDBPyConnection, sql: str) -> str:
     if len(found) != 1 or found[0].type != duckdb.StatementType.SELECT:
         raise duckdb.InvalidInputException('Write one SELECT. A statement that writes, or a second one, is refused')
     return found[0].query.strip().rstrip(';')
-
-
-def parameters(con: duckdb.DuckDBPyConnection, sql: str, values: Mapping[str, Any]) -> dict[str, Any]:
-    """The *values* that *sql* names as ``$name``, which are all DuckDB accepts.
-
-    Raises:
-        duckdb.Error: A ``$name`` that *values* does not have.
-    """
-    named = con.extract_statements(sql)[0].named_parameters
-    if unknown := sorted(named - values.keys()):
-        raise duckdb.InvalidInputException(f'${unknown[0]} is no lever in scenarios.yaml')
-    return {key: values[key] for key in named}
 
 
 def tables(con: duckdb.DuckDBPyConnection, sql: str) -> set[tuple[str, str]]:

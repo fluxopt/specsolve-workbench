@@ -11,11 +11,9 @@ from workbench.runs import find
 from workbench.warehouse import Warehouse
 
 
-def stored(runs: Path, scenario: str, table: str) -> pl.DataFrame:
+def stored(solved: tuple[Project, Path], scenario: str, table: str) -> pl.DataFrame:
     """The values of one run as the archive has them, read without the code under test."""
-    return pl.read_parquet(runs / find(runs, scenario).run / 'answer' / table / '*.parquet').with_columns(
-        scenario=pl.lit(scenario)
-    )
+    return pl.read_parquet(solved[1] / find(*solved, scenario).run.run / 'answer' / table / '*.parquet')
 
 
 def drawn(solved: tuple[Project, Path], **tile: object) -> dict:
@@ -30,7 +28,7 @@ def rows(found: dict, *keys: str) -> dict:
 def test_an_entry_held_at_labels_is_the_rows_of_the_archive(solved):
     found = drawn(solved, show='p', mark='area', x='hour', color='generator', facet='scenario',
                   at={'year': 2045, 'day': 'winter', 'scenario': ['base', 'carbon_cap']})  # fmt: skip
-    every = pl.concat([stored(solved[1], one, 'primal/p') for one in ('base', 'carbon_cap')])
+    every = pl.concat([stored(solved, one, 'primal/p') for one in ('base', 'carbon_cap')])
     kept = every.filter(pl.col('year') == 2045, pl.col('day') == 'winter')
     keys = ('scenario', 'hour', 'generator')
     assert rows(found, *keys) == {tuple(row[key] for key in keys): row['value'] for row in kept.to_dicts()}
@@ -41,7 +39,7 @@ def test_what_is_put_together_is_added_up_before_a_mean_is_taken(solved):
     """The mean day of a day's output, and not the mean hour."""
     found = drawn(solved, show='p', mark='bar', x='year', color='generator', at={'scenario': 'base'},
                   over={'hour': 'sum', 'day': 'mean'})  # fmt: skip
-    p = stored(solved[1], 'base', 'primal/p')
+    p = stored(solved, 'base', 'primal/p')
     days = p.group_by('year', 'generator', 'day').agg(pl.col('value').sum())
     wanted = days.group_by('year', 'generator').agg(pl.col('value').mean())
     assert rows(found, 'year', 'generator') == pytest.approx(
@@ -53,7 +51,7 @@ def test_a_price_is_asked_for_by_its_schema(solved):
     found = drawn(solved, show='dual.carbon', mark='line', x='year', at={'scenario': 'carbon_cap'})
     wanted = {
         (year,): value
-        for year, value in stored(solved[1], 'carbon_cap', 'dual/carbon').select('year', 'value').iter_rows()
+        for year, value in stored(solved, 'carbon_cap', 'dual/carbon').select('year', 'value').iter_rows()
     }
     assert rows(found, 'year') == pytest.approx(wanted)
 
@@ -105,17 +103,17 @@ def test_a_filter_holds_what_a_tile_leaves_open(pathway, solved, more: str, pick
     _, runs = solved
     project = pathway({'dashboards/mine.yaml': FILTERED.format(more=more, pick=pick)})
     tile = dashboards.read(project, 'mine', {'scenario': ['base'], 'year': ['2040']}, runs=runs)['tiles'][0]
-    wanted = stored(runs, 'base', 'primal/total').filter(pl.col('year').is_in(found))
+    wanted = stored(solved, 'base', 'primal/total').filter(pl.col('year').is_in(found))
     assert sorted(tile['rows']['value']) == pytest.approx(sorted(wanted['value']))
 
 
 def test_runs_are_told_apart_by_the_names_they_are_given(solved):
     """Two runs of one scenario, before and after an edit, have one label between them."""
     project, runs = solved
-    cases = {'now': find(runs, 'carbon_cap'), 'before': find(runs, 'base')}
+    cases = {'now': find(project, runs, 'carbon_cap'), 'before': find(project, runs, 'base')}
     tile = Tile(title='t', show='emissions', mark='line', x='year', color='scenario')
     found = dashboards.draw(Warehouse(project, runs, cases), tile)
-    before = stored(runs, 'base', 'expression/emissions')
+    before = stored(solved, 'base', 'expression/emissions')
     wanted = {('before', row['year']): row['value'] for row in before.to_dicts()}
     assert {at: value for at, value in rows(found, 'scenario', 'year').items() if at[0] == 'before'} == wanted
     assert found['labels']['scenario'] == ['now', 'before'], 'in the order they were given'
