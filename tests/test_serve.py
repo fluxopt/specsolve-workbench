@@ -1,13 +1,17 @@
 """The server answers what the command line prints, and survives what it is asked."""
 
+import os
+import signal
+import sys
 import threading
 import time
 from collections.abc import Iterator
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import suppress
 from pathlib import Path
 
 import pytest
-from conftest import only
+from conftest import only, unix
 from fastapi.testclient import TestClient
 
 from workbench import dashboards, solve
@@ -328,6 +332,30 @@ def test_the_solve_ends_with_the_server(fresh):
     client.__exit__(None, None, None)
     assert not [one for one in threading.enumerate() if one.name == 'workbench-solve'], 'no worker is left waiting'
     client.__enter__()
+
+
+@unix
+def test_a_solve_ends_with_all_that_it_has_started(fresh, tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    """The Python of an environment on Windows starts another, which went on alone where the first was ended early."""
+    client, root = fresh
+    (root / 'sources' / 'cost.sql').unlink()
+    (root / 'sources' / 'cost.py').write_text('import time\n\ndef cost(raw):\n    time.sleep(600)\n')
+    launcher = tmp_path / 'python'
+    launcher.write_text(f'#!/bin/sh\n"{sys.executable}" "$@" &\necho $! > "{tmp_path}/started"\nwait\n')
+    launcher.chmod(0o755)
+    monkeypatch.setattr(sys, 'executable', str(launcher))
+    first = client.post('/api/jobs', json=ALONE['base']).json()['id']
+    until = time.monotonic() + 30
+    while not (tmp_path / 'started').is_file() or not (started := (tmp_path / 'started').read_text().strip()):
+        assert time.monotonic() < until, 'the solve does not start'
+        time.sleep(0.05)
+    try:
+        client.delete(f'/api/jobs/{first}')
+        after = client.post('/api/jobs', json=ALONE['no_new_gas']).json()['id']
+        assert settled(client, after, state='running'), 'the next one has its turn'
+    finally:
+        with suppress(ProcessLookupError):
+            os.kill(int(started), signal.SIGKILL)
 
 
 def test_a_board_is_drawn_again_only_once_its_files_or_the_runs_change(fresh, monkeypatch):

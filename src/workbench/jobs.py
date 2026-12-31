@@ -19,6 +19,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from uuid import uuid4
 
+from workbench.processes import Group
 from workbench.project import Project
 from workbench.runs import SOLVE, Select, checked, said, scratch_prefix, typed
 
@@ -58,7 +59,7 @@ class Queue:
     def __init__(self) -> None:
         self.jobs: list[Job] = []
         self._changed = threading.Condition()
-        self._process: subprocess.Popen[str] | None = None
+        self._solving: Group | None = None
         self._closed = False
         self._worker = threading.Thread(target=self._work, name='workbench-solve', daemon=True)
         self._worker.start()
@@ -90,16 +91,16 @@ class Queue:
             found = next((one for one in self.jobs if one.id == job), None)
             if found is None or found.state not in ('queued', 'running'):
                 return
-            if found.state == 'running' and self._process:
-                self._process.terminate()
+            if found.state == 'running' and self._solving:
+                self._solving.ask()
             found.state, found.ended = 'cancelled', _now()
 
     def close(self) -> None:
         """Stop the solve that is running, and start no other."""
         with self._changed:
             self._closed = True
-            if self._process:
-                self._process.terminate()
+            if self._solving:
+                self._solving.ask()
             self._changed.notify_all()
         self._worker.join(timeout=10)
 
@@ -112,13 +113,14 @@ class Queue:
                 job = self._next()
                 job.state, job.started = 'running', _now()
                 name = uuid4().hex
-                process = self._process = subprocess.Popen(
+                self._solving = Group(
                     self._command(job), env=os.environ | {SOLVE: name},
                     stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
                 )  # fmt: skip
+                process = self._solving.process
             out, err = process.communicate()
             with self._changed:
-                self._process = None
+                self._solving = None
                 if process.returncode:
                     self._clear(job.runs, name)
                 if job.state == 'cancelled':
