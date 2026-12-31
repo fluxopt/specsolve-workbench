@@ -122,10 +122,11 @@ export function Columns({ scope, view: now, moves }: { scope: Scope; view: View;
   const [pull, setPull] = useState<Pull | null>(null)
   const start = useRef<{ from: Spot; channel: Channel | null; x: number; y: number; boxes: { spot: Spot; box: DOMRect }[] } | null>(null)
   const { from, over } = pull ?? {}
-  const next = useMemo(() => {
-    const made = from && over ? pulled(now, scope, left, from, over) : null
-    return made && again(made, wanted, scope)
-  }, [now, scope, left, from, over, wanted])
+  const made = (from: Spot, to: Spot) => {
+    const one = pulled(now, scope, left, from, to)
+    return one && again(one, wanted, scope)
+  }
+  const next = useMemo(() => (from && over ? made(from, over) : null), [now, scope, left, from, over, wanted])
   const view = next ?? now
   const isPulled = pull !== null
   const open = useMemo(() => new Set(from ? known(now, scope).filter((dim) => pulled(now, scope, left, from, { dim })) : []), [now, scope, left, from])
@@ -150,19 +151,23 @@ export function Columns({ scope, view: now, moves }: { scope: Scope; view: View;
     const boxes = [...event.currentTarget.querySelectorAll<HTMLElement>('[data-dim], [data-channel]')].map((one) => ({ spot: spotOf(one.dataset), box: one.getBoundingClientRect() }))
     start.current = { from, channel, x: event.clientX, y: event.clientY, boxes }
   }
+  const under = ({ clientX: x, clientY: y }: PointerEvent) =>
+    start.current?.boxes.find(({ box }) => x >= box.left && x <= box.right && y >= box.top && y <= box.bottom)?.spot ?? null
   const move = (event: PointerEvent<HTMLDivElement>) => {
     if (!start.current) return
     // It was let go where the columns do not hear of it.
     if (!event.buttons) return stop()
-    const { from, channel, x, y, boxes } = start.current
+    const { from, channel, x, y } = start.current
     const at: Pull['at'] = [event.clientX, event.clientY]
     if (!pull && Math.hypot(at[0] - x, at[1] - y) < 5) return
     if (!pull) event.currentTarget.setPointerCapture(event.pointerId)
-    const over = boxes.find(({ box }) => at[0] >= box.left && at[0] <= box.right && at[1] >= box.top && at[1] <= box.bottom)?.spot ?? null
-    setPull({ from, channel, over, at })
+    setPull({ from, channel, over: under(event), at })
   }
-  const drop = () => {
-    if (next) turn(next)
+  const drop = (event: PointerEvent<HTMLDivElement>) => {
+    // Not `next`: a quick finger is gone before the last of its way is drawn.
+    const to = under(event)
+    const one = start.current && to && made(start.current.from, to)
+    if (one) turn(one)
     stop()
   }
 

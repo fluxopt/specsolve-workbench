@@ -202,6 +202,20 @@ test('some values are drawn, the card says which, and gives all of them back', a
   await expect(page).not.toHaveURL(/keep/)
 })
 
+test('a feature that is let go before the page has drawn the last of its way is still pulled', async ({ page }) => {
+  await page.goto(COLOURED)
+  await expect(page.locator('main figure')).toHaveCount(2)
+  const to = await column(page, 'year').boundingBox()
+  await feature(page, 'generator').evaluate((from, to) => {
+    const { x, y } = from.getBoundingClientRect()
+    const send = (type: string, clientX: number, clientY: number, buttons: number) => from.dispatchEvent(new PointerEvent(type, { bubbles: true, pointerId: 1, pointerType: 'mouse', clientX, clientY, buttons }))
+    send('pointerdown', x + 9, y + 9, 1)
+    send('pointermove', to.x + 9, to.y + 9, 1)
+    send('pointerup', to.x + 9, to.y + 9, 0)
+  }, to!)
+  await expect(column(page, 'year')).toContainText('Colour')
+})
+
 test('cases are ticked in the menu too, and are never put together', async ({ page }) => {
   await page.goto(COLOURED)
   await open(page, 'scenario')
