@@ -5,12 +5,13 @@ from __future__ import annotations
 from collections.abc import Mapping
 from typing import Any
 
+import yaml
 from mathspec.spec import Spec
 
 from workbench import runs, source
 from workbench.project import Project
 
-#: How many labels a person can choose from.
+#: How many labels a person can choose from one by one.
 FEW = 100
 
 
@@ -59,6 +60,18 @@ def tied(spec: Spec, dim: str) -> str | None:
     return '; '.join(across) or None
 
 
+def apart(spec: Spec, dim: str) -> bool:
+    """Whether each label of *dim* is a model of its own, so that some of them have the answers that they have among all.
+
+    No constraint and no variable is then without the dimension, and none ties
+    two labels. Of an ordered dimension mathspec does not say what a row reads
+    behind it, so none of these is.
+    """
+    cut = spec.program.separability[dim]
+    across = (cut.coupled, cut.undecided, cut.ahead, cut.linking_rows, cut.linking_columns)
+    return not spec.program.dimensions[dim].ordered and not any(across)
+
+
 def carries(spec: Spec, dim: str) -> dict[str, list[str]]:
     """The variables that each parameter can be taken from in the solve before, along *dim*: those with its dimensions, and maybe *dim* too."""
     variables = {name: {*one.dims} - {dim} for name, one in spec.program.variables.items()}
@@ -72,32 +85,40 @@ def carries(spec: Spec, dim: str) -> dict[str, list[str]]:
 def choices(project: Project) -> list[dict[str, Any]]:
     """Each dimension that a solve can be of a part of, or go along.
 
+    Those whose labels stand ``apart`` come first, then those that a solve can
+    go along, then the others, and within each the order is that of the spec.
+
     Returns:
-        A row per dimension: ``name``; ``count``, how many labels it has;
-        ``labels``, where they are few enough to choose from; ``declared``,
-        whether the model does, or only its data; ``ordered``; ``tied``, why
-        it cannot be solved window by window; ``ahead``, how many labels a
-        window has to look ahead at least; and ``carries``, as :func:`carries`.
+        A row per dimension, but for one without an order that has more than
+        ``FEW`` labels: ``name``; ``labels``, in order; ``declared``, whether
+        the model does, or only its data; ``ordered``; ``apart``, as
+        :func:`apart`; ``few``, whether a person can choose each of its labels;
+        ``tied``, why it cannot be solved window by window; ``ahead``, how
+        many labels a window has to look ahead at least; and ``carries``, as
+        :func:`carries`.
 
     Raises:
         ProjectError: As :func:`workbench.runs.ask`.
     """
     spec, tables, over = project.spec, runs.sources_of(project), project.solving.over
-    named = [name for name, one in spec.dimensions.items() if not one.alias and not one.over]
+    written = yaml.safe_load((project.root / 'spec.yaml').read_text()).get('dimensions') or {}
+    declared = [name for name, one in spec.dimensions.items() if not one.alias and not one.over]
+    named = sorted(declared, key=[*written, *declared].index)
     along = [over['dim']] if over and over['dim'] not in named else []
     found = []
     for dim in [*named, *along]:
-        labels, declared = source.order(spec, tables, dim) or [], dim in spec.dimensions
-        ordered = declared and spec.program.dimensions[dim].ordered
-        if dim in along or (len(labels) > 1 and (ordered or len(labels) <= FEW)):
+        labels, is_own = source.order(spec, tables, dim) or [], dim in spec.dimensions
+        ordered = is_own and spec.program.dimensions[dim].ordered
+        if (over and dim == over['dim']) or (len(labels) > 1 and (ordered or len(labels) <= FEW)):
             found.append({
                 'name': dim,
-                'count': len(labels),
-                'labels': labels if len(labels) <= FEW else [],
-                'declared': declared,
+                'labels': labels,
+                'declared': is_own,
                 'ordered': ordered,
-                'tied': tied(spec, dim) if declared else None,
-                'ahead': spec.program.separability[dim].ahead if declared else 0,
+                'apart': is_own and apart(spec, dim),
+                'few': len(labels) <= FEW,
+                'tied': tied(spec, dim) if is_own else None,
+                'ahead': spec.program.separability[dim].ahead if is_own else 0,
                 'carries': carries(spec, dim),
             })  # fmt: skip
-    return found
+    return sorted(found, key=lambda one: (not one['apart'], one['declared'] and not one['ordered']))

@@ -194,8 +194,8 @@ export function Pick({ name, of, on, pick }: { name: string; of: string[]; on: s
 }
 
 /**
- * A button that opens a small panel under it, over all there is, whatever it is in. It closes on Escape, on a click
- * elsewhere, and when *children* say so, and the button has the focus again. With *on*, what the button is on opens the
+ * A button that opens a small panel under it, over all there is, whatever it is in. It closes on Escape, which a dialog
+ * that it is in then does not see, on a click elsewhere, and when *children* say so, and the button has the focus again. With *on*, what the button is on opens the
  * panel too, wherever no other button is, and the panel is under all of it.
  */
 export function Menu({ button, className, title, name, disabled, on, children }: MenuProps) {
@@ -233,7 +233,7 @@ export function Menu({ button, className, title, name, disabled, on, children }:
     const close = (event: Event) => {
       if (event instanceof KeyboardEvent ? event.key === 'Escape' : !isIn(event.target as Element)) {
         setOpen(false)
-        if (event instanceof KeyboardEvent) opener.current?.focus()
+        if (event instanceof KeyboardEvent) (event.preventDefault(), opener.current?.focus())
       }
     }
     document.addEventListener('keydown', close)
@@ -245,7 +245,7 @@ export function Menu({ button, className, title, name, disabled, on, children }:
   }, [open, on])
   return (
     <>
-      <button ref={opener} className={className} title={title} aria-label={name} aria-haspopup="true" aria-expanded={open} disabled={disabled} onClick={() => setOpen(!open)}>
+      <button ref={opener} type="button" className={className} title={title} aria-label={name} aria-haspopup="true" aria-expanded={open} disabled={disabled} onClick={() => setOpen(!open)}>
         {button}
       </button>
       {open && (

@@ -409,16 +409,41 @@ dialog h2 { font-size: 18px; overflow-wrap: anywhere; }
 .facts dt { color: var(--dim); }
 .facts dd { margin: 0; display: flex; flex-wrap: wrap; gap: 5px 8px; }
 .facts .contents { display: contents; }
-.solve { display: grid; gap: 14px; margin-top: 12px; }
-.solve .note { margin-bottom: 0; }
-.solve summary { cursor: pointer; }
-.solve summary small { color: var(--dim); }
-.solve .rows { display: grid; gap: 8px; margin-top: 8px; justify-items: start; }
-.solve pre { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+.solve { display: grid; margin-top: 12px; }
+.solve .note, .solve .problems { margin: 0; }
+.solve .lines { display: grid; grid-template-columns: fit-content(130px) minmax(0, 1fr) minmax(136px, max-content); gap: 8px 12px; margin-bottom: 14px; }
+.solve .line { display: grid; grid-column: 1 / -1; grid-template-columns: subgrid; align-items: center; }
+.solve .line > b { overflow: hidden; text-overflow: ellipsis; font-weight: 600; }
+.solve .line > .rows { grid-column: 1 / -1; margin-top: 8px; padding: 12px 14px; border: 1px solid var(--line); border-radius: 9px; background: var(--side); }
+.solve .rows { display: grid; gap: 10px; justify-items: start; }
+.solve .rows > :is(.lines, .fold) { width: 100%; margin-bottom: 0; }
+.solve .which { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-width: 0; min-height: 32px; padding: 5px 9px; border: 1px solid var(--line); border-radius: 6px; text-align: left; }
+.solve .which[aria-expanded='true'] { border-color: var(--accent); }
+.solve .folds { display: flex; align-items: center; gap: 10px; min-width: 0; min-height: 32px; color: var(--dim); text-align: left; }
+.solve .folds b { flex: none; color: var(--ink); font-weight: 600; }
+.solve :is(.which, .folds) span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.solve :is(.which, .folds)::after { content: ''; flex: none; width: 6px; height: 6px; margin: -3px 3px 0 0; border: solid var(--dim); border-width: 0 1.5px 1.5px 0; rotate: 45deg; }
+.solve .folds[aria-expanded='true']::after { margin-top: 3px; rotate: 225deg; }
+.solve .folds:hover { color: var(--ink); }
+.solve .fold { border-top: 1px solid var(--line); }
+.solve .fold > .folds { width: 100%; min-height: 42px; }
+.solve .fold > .folds span { text-align: right; }
+.solve .fold > .rows { padding-bottom: 14px; }
+.solve .rows .fold { margin-bottom: -10px; }
+.solve .option { display: grid; grid-template-columns: minmax(0, 1fr) 110px max-content; gap: 8px; width: 100%; }
+.solve :is(.option, .carried) button { padding: 2px 8px; color: var(--dim); font-size: 16px; }
+.solve .carried { display: flex; align-items: center; gap: 6px; }
 .solve .axis { display: grid; grid-template-columns: max-content max-content minmax(0, 1fr); gap: 8px 12px; align-items: center; }
 .solve .axis label { display: contents; }
-.solve .axis :is(input, select) { width: 130px; }
-.solve .rows > .pick { max-width: 100%; }
+.solve .axis :is(input, select) { width: 110px; }
+.solve .foot { display: grid; gap: 10px; border-top: 1px solid var(--line); padding-top: 14px; }
+.solve .foot .act { margin: 0; }
+.solve pre { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+.pop .list { width: 270px; border: 0; padding: 0; }
+.pop .list input[type='search'] { width: calc(100% - 14px); margin: 4px 7px; }
+.pop .list .stretch { display: grid; align-items: normal; gap: 8px; padding: 8px 7px 5px; background: none; }
+.pop .stretch label { display: grid; grid-template-columns: 34px minmax(0, 1fr); color: var(--dim); cursor: auto; padding: 0; }
+.pop .stretch p { margin: 0; font-weight: 400; }
 .file-text { min-height: 60vh; margin-top: 10px; }
 
 /* Maths */
@@ -461,6 +486,8 @@ dialog h2 { font-size: 18px; overflow-wrap: anywhere; }
 @media (max-width: 480px) {
   .solve .axis { grid-template-columns: max-content minmax(0, 1fr); }
   .solve .axis > span { grid-column: 1 / -1; margin-top: -4px; }
+  .solve .lines { grid-template-columns: fit-content(110px) minmax(0, 1fr); }
+  .solve .line > .folds { grid-column: 2; }
   .top strong { display: none; }
 }
 

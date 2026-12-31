@@ -24,6 +24,24 @@ export function called({ over, solver_name, solver_options, start }: Arguments):
   return `sps.${over ? 'solve_over' : 'solve'}(${args.join(', ')})`
 }
 
+/** The *labels* that *some* name, each one label, or all from one to another as `first..last`, where a day is all of its times. */
+export function picked(labels: string[], some: string[] | undefined): string[] {
+  if (!some) return labels
+  const found = new Set(some.flatMap((one) => {
+    const [from, to = from] = one.split('..')
+    const is = (end: string | undefined) => (label: string) => label === end || label.startsWith(`${end} `)
+    return labels.slice(labels.findIndex(is(from)), labels.findLastIndex(is(to)) + 1)
+  }))
+  return labels.filter((one) => found.has(one))
+}
+
+/** How many windows of *sizes* labels, or of the one size, it takes for *many*, and `null` where no size is said. */
+export function windows(sizes: number[], many: number): number | null {
+  if (!sizes.every((size) => size > 0)) return null
+  if (sizes.length === 1) return Math.ceil(many / sizes[0]!)
+  return sizes.filter((_, at) => sizes.slice(0, at).reduce((sum, size) => sum + size, 0) < many).length
+}
+
 /** The *select* as it is typed on the command line. */
 export const written = (select: Select) =>
   Object.entries(select).map(([dim, some]) => `${dim}=${some.join(',')}`).join(' ')

@@ -110,10 +110,11 @@ the line they start on, to copy to another board or to hand to an agent. Of a ti
 not saved yet it has what a save would write. The menu of the board prints all of it on one
 sheet, which the browser also saves as a PDF.
 
-*Solve…* is the call of specsolve as a form, and shows the line of Python that it comes to. It
-has the labels of each dimension to pick from, the ways to [solve](#solving) them, and the
-solver. The answers join the cases. To try something else, add a row to a table in *Files*. The
-address of the page has all that is on screen, so a link shows somebody else the same view.
+*Solve…* is the call of specsolve as a form, with a line for each dimension: which of its labels,
+and how they are [solved](#solving). What few need is folded, and so is the solver. *Python* shows
+the call that it comes to. The answers join the cases. To try something else, add a row to a table
+in *Files*. The address of the page has all that is on screen, so a link shows somebody else the
+same view.
 
 A year of hours is drawn in steps that fit the screen, such as the average of each
 day, and the chart says which. Drag over a part of it to look closer, or type its first and
@@ -313,11 +314,13 @@ dimension the same way, such as `compare: region`. Without `compare`, each run i
 uv run workbench solve                                      # all of the sources, in one call
 uv run workbench solve year=2030,2035                       # two of the years
 uv run workbench solve scenario=base year=2030              # a part of two dimensions
+uv run workbench solve snapshot=2030-01-01..2030-01-07      # a week, by its first and its last day
 uv run workbench solve --each scenario                      # a call for each scenario
 uv run workbench solve --each scenario --each day year=2030 # and for each day of each of them
 ```
 
-These select from the sources, and every dimension is alike there. How the model is solved is a
+These select from the sources, and every dimension is alike there. Two labels with `..` between
+them are all from the one to the other. How the model is solved is a
 fact of the project. `solve.yaml` has it, as the other arguments of `specsolve.solve_over` by
 their own names. Leave the file out for one solve by HiGHS:
 
@@ -328,8 +331,10 @@ solver_options: {time_limit: 600}
 start: previous
 ```
 
-*Solve…* in the page writes this file for you. It has these ways to solve a dimension, and offers
-a dimension only those that the model allows:
+*Solve…* in the page writes this file for you. It begins with the dimensions whose labels the model
+ties in no way, as a part of them has the same answers that it has among all. mathspec reads that
+from the spec, so no name is special. Those with an order come next, and the others are folded. A
+dimension has these ways to be solved, and the page offers only those that the model allows:
 
 | In the page | Is | For |
 |---|---|---|
@@ -621,6 +626,7 @@ names a column the model no longer has is found before anything is solved.
 - the same question is one run, and another question is another; labels that are solved as one
   have the numbers that each has alone;
 - any dimension is compared as well as `scenario`, and none is as well;
+- a part of a dimension has one name, however it is typed;
 - a query cannot write, read outside `runs/`, or reach the network;
 - the server remembers no answer beyond a change of the files or the runs behind it;
 - a draft leaves every file of the project as it is, its runs are found and not solved again,
@@ -634,9 +640,9 @@ names a column the model no longer has is found before anything is solved.
 project:
 
 - the page opens on what each case costs and why, and each number there opens as its chart;
-- a label that is picked is solved and compared, any dimension is solved label by label, and one
-  that nothing ties together in windows; the call that the page shows is what `solve.yaml` then
-  says; a row that is added to a data file is one more case; a chart goes on a new board, and the
+- a label that is picked is solved and compared, any dimension is solved label by label, one with
+  an order from one label to another, and one that nothing ties together in windows; the call that
+  the page shows is what `solve.yaml` then says; a row that is added to a data file is one more case; a chart goes on a new board, and the
   review shows the file; a changed case is beside what it was, and so is a changed chart,
   each over the results of its time;
 - wherever a dimension is moved, every dimension is in one place, and the server

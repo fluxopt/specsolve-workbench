@@ -62,7 +62,7 @@ _NAMES = Memory(500)
 #: The tables of a project, of which there are two at once where a change is compared with what was before.
 _SOURCES = Memory(2)
 
-#: The labels to solve of each dimension that is not solved whole.
+#: The labels to solve of each dimension that is not solved whole, as :func:`workbench.source.picked` reads them.
 type Select = Mapping[str, Sequence[str]]
 
 
@@ -82,7 +82,7 @@ def typed(select: Select) -> list[str]:
 
 
 def selected(words: Iterable[str]) -> dict[str, list[str]]:
-    """What *words* select, each ``<dimension>=<label>`` or, for several labels, ``<dimension>=<label>,<label>``.
+    """What *words* select, each ``<dimension>=<label>`` or, for several labels, ``<dimension>=<label>,<label>`` or ``<dimension>=<first>..<last>``.
 
     Raises:
         ProjectError: A word that is written otherwise.
@@ -264,7 +264,7 @@ def ask(project: Project, select: Select | None = None) -> Question:
     """What the project asks now, from the files as they are, all of it or at the labels of *select*. Nothing is solved."""
     spec, tables = project.spec, sources_of(project)
     sources = source.cut(spec, tables, select or {})
-    select = _in_order(spec, tables, select or {})
+    select = _in_order(project, tables, select or {})
     digests = {name: digest(table, source.columns(spec)[name]) for name, table in sources.items()}
     name = question(spec, digests, project.solving)
     return Question(name, spec, select, sources, digests)
@@ -280,13 +280,18 @@ def checked(project: Project, select: Select) -> dict[str, list[str]]:
     declared = select.keys() <= spec.dimensions.keys()
     sources = source.Sources(project).resolve([*select]) if declared else sources_of(project)
     source.cut(spec, sources, select)
-    return _in_order(spec, sources, select)
+    return _in_order(project, sources, select)
 
 
-def _in_order(spec: Spec, sources: Mapping[str, pl.DataFrame], select: Select) -> dict[str, list[str]]:
-    """*select* with its dimensions as the spec lists them and its labels as they come, so that one selection has one name, however it was typed."""
+def _in_order(project: Project, sources: Mapping[str, pl.DataFrame], select: Select) -> dict[str, list[str]]:
+    """*select* with its dimensions as the spec lists them and its labels as they come, so that one selection has one name, however it was typed.
+
+    Each label of what is compared is a case, and so those are written one by one.
+    """
+    spec = project.spec
     dims = sorted(select, key=lambda dim: [*spec.dimensions, dim].index(dim))
-    return {dim: [one for one in source.order(spec, sources, dim) or [] if one in select[dim]] for dim in dims}
+    written = {dim: source.picked if dim == project.by else source.shortened for dim in dims}
+    return {dim: write(spec, sources, dim, select[dim]) for dim, write in written.items()}
 
 
 def sources_of(project: Project) -> dict[str, pl.DataFrame]:

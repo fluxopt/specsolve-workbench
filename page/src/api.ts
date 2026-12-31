@@ -71,12 +71,15 @@ export interface Arguments {
 /** A dimension that a solve can be of a part of, or go along. */
 export interface Choice {
   name: string
-  count: number
-  /** Its labels, where they are few enough to choose from. */
+  /** Its labels, in order. */
   labels: string[]
   /** Whether the model has it, or only its sources. */
   declared: boolean
   ordered: boolean
+  /** Whether no two of its labels are tied, so that some of them have the answers that they have among all. */
+  apart: boolean
+  /** Whether its labels are few enough for a solve of each. */
+  few: boolean
   /** Why it cannot be solved window by window. */
   tied: string | null
   /** How many labels a window has to look ahead at least. */

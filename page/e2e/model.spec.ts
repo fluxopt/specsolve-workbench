@@ -1,5 +1,7 @@
 import { expect, test, type Page } from '@playwright/test'
 
+import { how, line, pick } from './solve'
+
 /** One project whose model these tests change in turn. Each leaves it as it was. */
 test.use({ baseURL: 'http://localhost:8767' })
 test.describe.configure({ mode: 'serial' })
@@ -166,18 +168,25 @@ test('how the model is solved is changed where it is solved, and kept in its fil
   const before = await read()
   await page.goto('/')
   const dialog = page.getByRole('dialog')
-  const group = (name: string) => dialog.getByRole('group', { name, exact: true })
+  const solver = dialog.getByRole('group', { name: 'Solver', exact: true })
   const change = async (limit: string, start: string) => {
     await page.getByRole('button', { name: 'Solve…' }).click()
     await expect(dialog.getByRole('button', { name: 'Solve', exact: true }), 'nothing has changed yet').toBeVisible()
-    await group('Solver').locator('summary').click()
-    await group('Solver').getByLabel('Option 1').fill(limit && 'time_limit')
-    await group('Solver').getByLabel('Value 1').fill(limit)
-    await group('year').getByLabel('start').selectOption(start)
+    await solver.getByRole('button', { name: 'Solver' }).click()
+    if (limit) {
+      await solver.getByRole('button', { name: 'Add an option' }).click()
+      await solver.getByLabel('Option 1').fill('time_limit')
+      await solver.getByLabel('Value 1').fill(limit)
+    } else await solver.getByRole('button', { name: 'Drop time_limit' }).click()
+    await expect(solver.getByRole('button', { name: 'Solver' })).toHaveText(limit ? `Solver highs, time_limit=${limit}` : 'Solver highs')
+    await how(page, 'year')
+    await line(page, 'year').getByRole('button', { name: 'From one year to the next' }).click()
+    await line(page, 'year').getByLabel('start').selectOption(start)
   }
   await change('60', 'None')
+  await dialog.getByRole('button', { name: 'Python' }).click()
   await expect(dialog.getByLabel('The call')).toHaveText("sps.solve_over(spec, sources, sps.EachLabel('year', carry={'existing': 'total'}), solver_options={'time_limit': 60}, start=None)")
-  await group('scenario').getByRole('button', { name: 'base', exact: true }).click()
+  await pick(page, 'scenario', 'base')
   await dialog.getByRole('button', { name: 'Save and solve' }).click()
   await expect(dialog).toHaveCount(0)
   expect(await read()).toBe(`${before}solver_options: {time_limit: 60}\nstart:\n`)

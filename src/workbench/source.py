@@ -19,6 +19,7 @@ import functools
 import re
 import runpy
 from collections.abc import Collection, Iterable, Mapping, Sequence
+from itertools import groupby
 from pathlib import Path
 from typing import Any
 
@@ -41,6 +42,8 @@ READERS = {
 
 #: How many labels a message lists.
 SHOWN = 12
+#: A day, as it begins every time in it.
+DAY = re.compile(r'\d{4}-\d\d-\d\d')
 #: The polars type a source's column gets, by the dtype the spec declares.
 TYPES = {'float': pl.Float64, 'int': pl.Int64, 'str': pl.String, 'bool': pl.Boolean, 'datetime': pl.Datetime('us')}
 
@@ -188,27 +191,75 @@ def told(labels: pl.Series) -> pl.Series:
 def cut(
     spec: Spec, sources: Mapping[str, pl.DataFrame], select: Mapping[str, Sequence[str]]
 ) -> dict[str, pl.DataFrame]:
-    """The *sources* at the labels that *select* names of a dimension, and at all of any other.
+    """The *sources* at the labels that *select* names of a dimension, as :func:`picked` reads them, and at all of any other.
 
     Every table with a column of that dimension is cut, those of an alias of
     it included, and any other is left as it is.
 
     Raises:
-        ProjectError: A dimension or a label that there is none of.
+        ProjectError: As :func:`picked`.
     """
     found = dict(sources)
     for dim, some in select.items():
-        known = order(spec, sources, dim)
-        if known is None:
-            there = [name for name, one in spec.dimensions.items() if not one.alias and not one.over]
-            raise ProjectError(f"There is no dimension '{dim}' to select from. There are: {', '.join(there)}")
-        if missing := [label for label in some if label not in known]:
-            listed = ', '.join(known[:SHOWN]) + (f' and {len(known) - SHOWN} more' if len(known) > SHOWN else '')
-            raise ProjectError(f"There is no {dim} '{missing[0]}'. There are: {listed}")
+        labels = picked(spec, sources, dim, some)
         named = [dim, *(name for name, one in spec.dimensions.items() if one.alias == dim)]
         for name, table in found.items():
-            kept = [told(table[one]).is_in(list(some)) for one in named if one in table.columns]
+            kept = [told(table[one]).is_in(labels) for one in named if one in table.columns]
             found[name] = table.filter(*kept) if kept else table
+    return found
+
+
+def picked(spec: Spec, sources: Mapping[str, pl.DataFrame], dim: str, some: Iterable[str]) -> list[str]:
+    """The labels of *dim* that *some* name, in order: each one label, or all from one to another as ``<first>..<last>``.
+
+    A day names every time in it, so ``2030-01-01..2030-01-07`` is a week of hours.
+
+    Raises:
+        ProjectError: A dimension or a label that there is none of, or a last one before the first.
+    """
+    if (known := order(spec, sources, dim)) is None:
+        there = [name for name, one in spec.dimensions.items() if not one.alias and not one.over]
+        raise ProjectError(f"There is no dimension '{dim}' to select from. There are: {', '.join(there)}")
+    at, found = {label: n for n, label in enumerate(known)}, set[int]()
+
+    def named(text: str) -> list[int]:
+        if text in at:
+            return [at[text]]
+        if DAY.fullmatch(text) and (day := [n for label, n in at.items() if label.startswith(f'{text} ')]):
+            return day
+        listed = ', '.join(known[:SHOWN]) + (f' and {len(known) - SHOWN} more' if len(known) > SHOWN else '')
+        raise ProjectError(f"There is no {dim} '{text}'. There are: {listed}")
+
+    for one in some:
+        ends = [named(text) for text in ([one] if one in at else one.split('..', 1))]
+        if ends[-1][-1] < ends[0][0]:
+            raise ProjectError(f'{dim}={one} ends before it begins')
+        found.update(range(ends[0][0], ends[-1][-1] + 1))
+    return [known[n] for n in sorted(found)]
+
+
+def shortened(spec: Spec, sources: Mapping[str, pl.DataFrame], dim: str, some: Iterable[str]) -> list[str]:
+    """What *some* name of *dim*, in the one way that it is written down.
+
+    Three neighbours or more in an ordered dimension are ``<first>..<last>``,
+    by their days where they are all the times of whole days.
+
+    Raises:
+        ProjectError: As :func:`picked`.
+    """
+    labels = picked(spec, sources, dim, some)
+    if not (one := spec.program.dimensions.get(dim)) or not one.ordered:
+        return labels
+    known = order(spec, sources, dim) or []
+    at, found = {label: n for n, label in enumerate(known)}, []
+    for _, group in groupby(enumerate(labels), key=lambda one: at[one[1]] - one[0]):
+        stretch = [label for _, label in group]
+        first, last = at[stretch[0]], at[stretch[-1]]
+        days = [label.partition(' ')[0] for label in (stretch[0], stretch[-1])]
+        beside = [*known[max(first - 1, 0) : first], *known[last + 1 : last + 2]]
+        whole = all(map(DAY.fullmatch, days)) and not any(label.partition(' ')[0] in days for label in beside)
+        ends = dict.fromkeys(days if whole else (stretch[0], stretch[-1]))
+        found += ['..'.join(ends)] if len(stretch) > 2 else stretch
     return found
 
 

@@ -6,7 +6,7 @@ import { isPart } from './steps'
 import { isLong, keeping, labels, ranged, stepping, type Scope, type View } from './view'
 
 /** How many labels are a list that is seen at once. In a longer one a reader types to find some. */
-const SEEN = 12
+export const SEEN = 12
 /** How many rows a list has at most, so that it opens at once whatever it is of. */
 const ROWS = 200
 
@@ -121,7 +121,7 @@ function Range({ dim, scope, cut }: { dim: string; scope: Scope; cut: (scope: Sc
 }
 
 /** One end of a range. What is typed counts once it is on the scale, so that half a year is not a year. */
-function End({ name, kind, on, first, last, pick }: { name: string; kind: string; on: string; first: string; last: string; pick: (one: string) => void }) {
+export function End({ name, kind, on, first, last, pick }: { name: string; kind: string; on: string; first: string; last: string; pick: (one: string) => void }) {
   const [typed, setTyped] = useState({ on, text: on })
   // The end is moved elsewhere too, as by a drag over the chart, and the field stays the same one, so that it keeps the focus.
   if (typed.on !== on) setTyped({ on, text: on })

@@ -23,6 +23,7 @@ import inspect
 import json
 import shlex
 import sys
+from collections.abc import Sequence
 from itertools import product
 from pathlib import Path
 from typing import Any
@@ -79,7 +80,7 @@ def _parser() -> argparse.ArgumentParser:
     )
     sources = command('sources', _sources, 'print a source, as a solve gets it')
     sources.add_argument('name', help='a parameter, a dimension or a mapping of the spec')
-    text = 'only these labels of a dimension; all by default'
+    text = 'only these labels of a dimension, or those from one to another as first..last; all by default'
     for added in (solve, sources):
         added.add_argument('select', nargs='*', metavar='dimension=label,…', help=text)
     evaluate = command('evaluate', _evaluate, 'print what an expression comes to at the solution of every case')
@@ -203,7 +204,7 @@ def _guide(project: Project, _: Path, args: argparse.Namespace) -> str:
 
 def _solve(project: Project, folder: Path, args: argparse.Namespace) -> list[dict[str, Any]]:
     select, done = runs.selected(args.select), []
-    each = {dim: select.get(dim) or _labels(project, dim) for dim in args.each}
+    each = {dim: _labels(project, dim, select.get(dim)) for dim in args.each}
     for labels in product(*each.values()):
         asked = select | {dim: [label] for dim, label in zip(each, labels, strict=True)}
         run, solved = runs.solve(project, asked, runs=folder)
@@ -216,9 +217,12 @@ def _solve(project: Project, folder: Path, args: argparse.Namespace) -> list[dic
     return done
 
 
-def _labels(project: Project, dim: str) -> list[str]:
-    """Every label of *dim*, which the sources have."""
-    labels = source.order(project.spec, runs.sources_of(project), dim)
+def _labels(project: Project, dim: str, some: Sequence[str] | None) -> list[str]:
+    """The labels of *dim* that *some* name, and every one that the sources have by default."""
+    spec, sources = project.spec, runs.sources_of(project)
+    if some:
+        return source.picked(spec, sources, dim, some)
+    labels = source.order(spec, sources, dim)
     if labels is None:
         raise ProjectError(f"There is no dimension '{dim}'. There are: {', '.join(project.spec.dimensions)}")
     return labels
