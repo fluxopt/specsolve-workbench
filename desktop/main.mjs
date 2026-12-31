@@ -35,7 +35,7 @@ function environment() {
   // On Windows, Python would write what it prints in the code page of the country, and the page reads UTF-8.
   const env = { ...mine, PYTHONNOUSERSITE: '1', PYTHONDONTWRITEBYTECODE: '1', PYTHONUTF8: '1' }
   if (!app.isPackaged || windows) return env
-  const asked = spawnSync(env.SHELL || '/bin/sh', ['-ilc', 'printf "<path>%s</path>" "$PATH"'], { encoding: 'utf8', timeout: 5000, stdio: ['ignore', 'pipe', 'ignore'] })
+  const asked = spawnSync(env.SHELL || '/bin/sh', ['-ilc', 'printf "<path>%s</path>" "$PATH"'], { encoding: 'utf8', timeout: 5000, killSignal: 'SIGKILL', stdio: ['ignore', 'pipe', 'ignore'] })
   const path = /<path>(.+)<\/path>/s.exec(asked.stdout ?? '')?.[1]
   return path ? { ...env, PATH: path } : env
 }
@@ -103,7 +103,11 @@ ipcMain.handle('folder', async (event, title) => {
 })
 ipcMain.handle('pdf', async ({ sender }, name) => {
   const { filePath } = await dialog.showSaveDialog(BrowserWindow.fromWebContents(sender), { defaultPath: join(app.getPath('downloads'), name) })
-  if (filePath) await writeFile(filePath, await sender.printToPDF({ preferCSSPageSize: true, printBackground: true }))
+  try {
+    if (filePath) await writeFile(filePath, await sender.printToPDF({ preferCSSPageSize: true, printBackground: true }))
+  } catch (error) {
+    dialog.showErrorBox('The file is not written', error.message)
+  }
 })
 
 function menu() {

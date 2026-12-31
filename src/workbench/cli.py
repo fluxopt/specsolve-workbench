@@ -241,7 +241,8 @@ def _listening(host: str, port: int) -> list[socket.socket]:
         addresses = socket.getaddrinfo(host, port, type=socket.SOCK_STREAM)
     except OSError as error:
         raise ProjectError(f"There is no host '{host}': {error.strerror}") from error
-    for family, kind, _, _, address in addresses:
+    # A name that is in the file of hosts twice has the same address twice.
+    for family, kind, _, _, address in dict.fromkeys(addresses):
         try:
             found.append(_bound(family, kind, (address[0], port, *address[2:])))
             port = found[0].getsockname()[1]

@@ -3,6 +3,7 @@
 import json
 import os
 import shutil
+import socket
 import subprocess
 import sys
 import time
@@ -12,12 +13,12 @@ from pathlib import Path
 
 import httpx
 import pytest
-from conftest import PATHWAY, ask, git
+from conftest import PATHWAY, ask, git, unix
 from fastapi.testclient import TestClient
 
 from workbench import Project, ProjectError, drafts, projects
 from workbench.check import check
-from workbench.cli import main
+from workbench.cli import _listening, main
 from workbench.serve import PAGE, create_app
 
 
@@ -105,13 +106,34 @@ def test_what_cannot_be_opened_or_made_says_why(server, tmp_path: Path, path: st
     assert server.get('/api/projects').json()['projects'] == [], 'nothing was opened'
 
 
-@pytest.mark.skipif(not hasattr(os, 'getuid'), reason='Windows says nothing of who a folder is of')
+@unix
 def test_nobody_has_it_run_a_project_of_theirs(server, home, monkeypatch: pytest.MonkeyPatch):
     """On a shared machine everybody reaches this server, and the sources of a project may be any Python."""
     monkeypatch.setattr(os, 'getuid', lambda: home.root.stat().st_uid + 1)
     refused = server.post('/api/projects', json={'path': str(home.root)})
     assert refused.status_code == 422 and 'belongs to another user' in refused.json()['problems'][0]
     assert server.get('/api/projects').json()['projects'] == []
+
+
+@unix
+def test_nobody_puts_a_project_of_theirs_in_the_place_of_one_that_was_opened(
+    server, home, monkeypatch: pytest.MonkeyPatch
+):
+    """Whether a folder is somebody else's was asked once, when it was opened."""
+    there = server.post('/api/projects', json={'path': str(home.root)}).json()['at']
+    assert server.get(f'/{there}api/project').status_code == 200
+    monkeypatch.setattr(os, 'getuid', lambda: home.root.stat().st_uid + 1)
+    refused = server.get(f'/{there}api/project')
+    assert refused.status_code == 422 and 'belongs to another user' in refused.json()['problems'][0]
+
+
+@pytest.mark.skipif(sys.platform != 'win32', reason='another system tells the owner by a number')
+def test_windows_tells_a_folder_of_ours_from_one_of_the_system(tmp_path: Path):
+    projects.ours(tmp_path)
+    subprocess.run(['icacls', tmp_path, '/setowner', os.environ['USERNAME']], check=True, capture_output=True)
+    projects.ours(tmp_path)
+    with pytest.raises(ProjectError, match='belongs to another user'):
+        projects.ours(Path(os.environ['SYSTEMROOT']))
 
 
 def test_a_server_that_others_reach_opens_nothing_else(home, tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
@@ -152,6 +174,21 @@ def test_a_new_project_in_a_repository_is_part_of_it(home):
     made = projects.new(home.root.parent / 'second', 'pathway').root
     assert not (made / '.git').exists()
     assert Path(git(made, 'rev-parse', '--show-toplevel')) == home.root.parent
+
+
+def test_a_new_project_is_there_where_git_refuses_its_commit(server, tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    """It was left half made: not on the list, and in the way of another of its name."""
+    wrong = {'commit.gpgsign': 'true', 'gpg.format': 'openpgp', 'gpg.program': 'no-such-program'}
+    monkeypatch.setenv('GIT_CONFIG_COUNT', str(len(wrong)))
+    for at, (name, value) in enumerate(wrong.items()):
+        monkeypatch.setenv(f'GIT_CONFIG_KEY_{at}', name)
+        monkeypatch.setenv(f'GIT_CONFIG_VALUE_{at}', value)
+    made = server.post('/api/projects', json={'path': str(tmp_path / 'one'), 'example': 'pathway'})
+    assert made.status_code == 201
+    there = f'/{made.json()["at"]}api'
+    assert server.get(f'{there}/changes').json() is None, 'there is no commit to tell a change from'
+    refused = server.post(f'{there}/drafts', json={'name': 'two'})
+    assert refused.status_code == 422, 'a draft starts from a commit'
 
 
 def test_a_machine_without_git_has_all_but_drafts(server, tmp_path: Path, no_git):
@@ -213,9 +250,14 @@ def test_a_server_that_waits_for_its_input_to_close_solves_and_reviews(home):
         process.kill()
 
 
-def test_a_port_that_is_taken_says_so(home):
-    import socket
+def test_a_name_that_has_an_address_twice_is_served_there_once(monkeypatch: pytest.MonkeyPatch):
+    address = (socket.AF_INET, socket.SOCK_STREAM, 6, '', ('127.0.0.1', 0))
+    monkeypatch.setattr(socket, 'getaddrinfo', lambda *_, **__: [address, address])
+    (one,) = _listening('localhost', 0)
+    one.close()
 
+
+def test_a_port_that_is_taken_says_so(home):
     with socket.create_server(('127.0.0.1', 0)) as taken:
         port = str(taken.getsockname()[1])
         with pytest.raises(SystemExit, match='Choose another port with --port'):

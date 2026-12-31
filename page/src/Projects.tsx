@@ -47,7 +47,7 @@ function New({ examples, within }: { examples: Record<string, string>; within: s
   const [example, setExample] = useState(Object.keys(examples)[0]!)
   const make = useOpen()
   // The server says how the folders of its machine are written.
-  const path = `${folder.replace(/[\\/]+$/, '')}${folder.includes('\\') ? '\\' : '/'}${name.trim()}`
+  const path = `${folder.replace(/[\\/]+$/, '')}${within.includes('\\') ? '\\' : '/'}${name.trim()}`
   return (
     <section className="panel" aria-label="New project">
       <h2>New project</h2>

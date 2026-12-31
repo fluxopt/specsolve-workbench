@@ -15,6 +15,7 @@ import shutil
 import sys
 import threading
 from collections.abc import Callable
+from contextlib import suppress
 from pathlib import Path
 
 import yaml
@@ -93,11 +94,29 @@ def ours(root: Path) -> None:
     Raises:
         ProjectError: The folder belongs to another user.
     """
-    if hasattr(os, 'getuid') and root.stat().st_uid != os.getuid():
+    if not _mine(root):
         raise ProjectError(
             f'{root} belongs to another user of this machine, and to open a project is to run what is in it. '
             f"If you trust it, start with it: workbench serve --project '{root}'"
         )
+
+
+def _mine(root: Path) -> bool:
+    if sys.platform != 'win32':
+        return root.stat().st_uid == os.getuid()
+    import ctypes
+
+    system, owner, about, mine = ctypes.WinDLL('advapi32'), ctypes.c_void_p(), ctypes.c_void_p(), ctypes.c_int()
+    a_file, its_owner, administrators = 1, 1, 26
+    asked = (ctypes.c_wchar_p(str(root)), a_file, its_owner, ctypes.byref(owner), None, None, None, ctypes.byref(about))
+    if error := system.GetNamedSecurityInfoW(*asked):
+        raise ctypes.WinError(error)
+    try:
+        # What an administrator makes is of all of them, who may do anything here as it is.
+        known = system.IsWellKnownSid(owner, administrators)
+        return bool(known or (system.CheckTokenMembership(None, owner, ctypes.byref(mine)) and mine.value))
+    finally:
+        ctypes.WinDLL('kernel32').LocalFree(about)
 
 
 def examples() -> dict[str, str]:
@@ -110,9 +129,10 @@ def new(folder: Path, example: str) -> Project:
 
     Where git is installed and the folder is in no repository, it becomes one
     with a first commit, so that a change can be reviewed and tried in a draft.
+    Where git refuses that, it is a project all the same.
 
     Raises:
-        ProjectError: No such example, a folder that has something in it, or what git refuses.
+        ProjectError: No such example, or a folder that has something in it or cannot be written.
     """
     if example not in (offered := examples()):
         raise ProjectError(f"There is no example '{example}'. The examples are: {', '.join(offered)}")
@@ -130,9 +150,10 @@ def new(folder: Path, example: str) -> Project:
     )
     project = Project(folder)
     if git.here() and git.asked(project.root, 'rev-parse', '--git-dir') is None:
-        git.told(project.root, 'init', '--quiet', '--initial-branch', 'main')
-        git.told(project.root, 'add', '--all')
-        git.told(project.root, *git.who(project.root), 'commit', '--quiet', '--message', f'Start from {example}')
+        with suppress(ProjectError):
+            git.told(project.root, 'init', '--quiet', '--initial-branch', 'main')
+            git.told(project.root, 'add', '--all')
+            git.told(project.root, *git.who(project.root), 'commit', '--quiet', '--message', f'Start from {example}')
     return project
 
 

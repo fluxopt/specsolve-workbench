@@ -8,7 +8,7 @@ import { _electron, expect, test } from '@playwright/test'
 test.describe.configure({ mode: 'serial' })
 
 const program = process.env.WORKBENCH_APP
-let app, page, work
+let app, page, work, running
 
 test.beforeAll(async () => {
   work = mkdtempSync(join(tmpdir(), 'workbench-app-'))
@@ -21,14 +21,16 @@ test.beforeAll(async () => {
     args: [...(program ? [] : [import.meta.dirname]), `--user-data-dir=${join(work, 'data')}`, ...asked],
     env: { ...process.env, WORKBENCH_HOME: join(work, 'machine') },
   })
+  // The process that Playwright has is a shell on Windows, and the app goes on without it.
+  running = await app.evaluate(() => process.pid)
   page = await app.firstWindow()
   // Whether to leave a page is for the app to ask. Without this Playwright answers it.
   page.on('dialog', () => {})
   page.on('pageerror', (error) => expect.soft(error.message, 'an uncaught error on the page').toBe(''))
 })
 test.afterAll(() => {
-  app?.process().kill('SIGKILL')
-  rmSync(work, { recursive: true, force: true, maxRetries: 5 })
+  if (running) process.kill(running, 'SIGKILL')
+  rmSync(work, { recursive: true, force: true, maxRetries: 10 })
 })
 
 /** Have the system's window for a file or a folder answer at once with *path*. */
@@ -71,7 +73,15 @@ test('a board is a PDF of one page, as large as the board', async () => {
   const [width, height] = /\/MediaBox\s*\[0 0 ([\d.]+) ([\d.]+)\]/.exec(pdf).slice(1).map(Number)
   const board = await page.locator('.board-page').evaluate((board) => [board.offsetWidth, board.offsetHeight])
   expect(Math.abs(width / 0.75 - board[0] - 48), 'the sheet is as wide as the board and its margins').toBeLessThan(2)
-  expect(height, 'and no sheet of a printer').toBeGreaterThan(300)
+  expect(Math.abs(height / 0.75 - board[1] - 56), 'and as high').toBeLessThan(2)
+})
+
+test('a PDF that cannot be written says why', async () => {
+  await answer(join(work, 'nowhere', 'board.pdf'))
+  await app.evaluate(({ dialog }) => (dialog.showErrorBox = (...said) => (globalThis.said = said)))
+  await page.getByRole('button', { name: 'More for this board' }).click()
+  await page.getByRole('button', { name: /^Print/ }).click()
+  await expect.poll(() => app.evaluate(() => globalThis.said)).toEqual(['The file is not written', expect.stringContaining('nowhere')])
 })
 
 test('the numbers of a tile are a file where somebody says', async () => {
@@ -101,7 +111,7 @@ test('what is not saved is asked for before the window goes', async () => {
 test('the server ends with the app, also when the app is killed', async () => {
   const address = new URL(page.url()).origin
   expect((await fetch(`${address}/api/projects`)).ok).toBe(true)
-  app.process().kill('SIGKILL')
+  process.kill(running, 'SIGKILL')
+  running = null
   await expect.poll(() => fetch(`${address}/api/projects`).then(() => 'there', () => 'gone'), { timeout: 20_000 }).toBe('gone')
-  app = null
 })
