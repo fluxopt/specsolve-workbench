@@ -44,6 +44,7 @@ from workbench.drafts import Draft
 from workbench.jobs import Job, Queue
 from workbench.memory import DRAWING, Memory
 from workbench.project import Project, ProjectError, Tile
+from workbench.solving import choices
 from workbench.warehouse import SECONDS, Warehouse
 
 #: Where the built page is, in a checkout and in an installed package alike.
@@ -273,9 +274,15 @@ def _project(app: FastAPI, name: str, root: Path, folder: Path, queue: Queue, dr
 
     @app.get('/api/solving')
     def solving() -> dict[str, Any]:
-        """What can be selected to solve, by dimension, and the axis that a solve goes along."""
-        project = Project(root)
-        return {'labels': runs.labels(project), 'over': project.solving.over if project.solves else None}
+        """The arguments of a solve as ``solve.yaml`` has them, and each dimension that one can be of a part of, or go along."""
+        project, digest = Project(root), saving.digest(Project(root), 'solve.yaml')
+        return {'digest': digest, 'arguments': project.solving.model_dump(), 'dimensions': choices(project)}
+
+    @app.put('/api/solving')
+    def save_solving(asked: saving.Arguments) -> dict[str, Any]:
+        with saving.SAVING:
+            saving.solving(Project(root), asked)
+            return saved('solve.yaml')
 
     @app.get('/api/status')
     def status() -> list[dict[str, Any]]:

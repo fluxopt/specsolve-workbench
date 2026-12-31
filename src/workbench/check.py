@@ -8,7 +8,7 @@ from pathlib import Path
 import polars as pl
 import polars.selectors as cs
 
-from workbench import dashboards, places, runs, source, warehouse
+from workbench import dashboards, places, runs, solving, source, warehouse
 from workbench.project import RUN, Project, ProjectError
 from workbench.runs import Model
 
@@ -26,7 +26,7 @@ def check(project: Project, folder: Path) -> list[str]:
     if not project.solves and not given:
         return runs.nothing(folder).problems
     try:
-        if project.solves and (amiss := _axis(project)):
+        if project.solves and (amiss := solving.amiss(project.spec, project.solving.over)):
             return amiss
         unread, _ = set(source.files(project)), project.dashboards
         unmeasured, prices = set(project.units.root), set()
@@ -58,24 +58,6 @@ def check(project: Project, folder: Path) -> list[str]:
         f"units.yaml: no spec has '{name}'" + (f". Its price is 'dual.{name}'" if name in prices else '')
         for name in sorted(unmeasured)
     ]
-
-
-def _axis(project: Project) -> list[str]:
-    """What the axis of ``solve.yaml`` names that the model has not. Every source would look wrong as well, so this comes first."""
-    over, spec = project.solving.over, project.spec
-    if over is None:
-        return []
-    dim, carry, found = over['dim'], over.get('carry', {}), []
-    if over['each'] == 'label' and dim in spec.dimensions:
-        found.append(
-            f"each: label goes along a dimension that the model does not declare, and it declares '{dim}'. "
-            f"'workbench solve --each {dim}' solves the labels of one that it does"
-        )
-    if over['each'] == 'window' and dim not in spec.dimensions:
-        found.append(f"each: window goes along a dimension that the model declares, and it declares no '{dim}'")
-    found += [f"carry: the model declares no parameter '{one}'" for one in carry if one not in spec.parameters]
-    found += [f"carry: the model declares no variable '{one}'" for one in carry.values() if one not in spec.variables]
-    return [f'solve.yaml: over: {one}' for one in found]
 
 
 def _compared(project: Project) -> list[str]:

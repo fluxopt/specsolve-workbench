@@ -255,6 +255,11 @@ def _mismatch(found: pl.Schema, needed: dict[str, str], slices: str | None) -> s
     """How *found* differs from the columns the spec needs, a sweep's own column being allowed."""
     if found.keys() - {slices} != needed.keys():
         also = f", and may have '{slices}'" if slices else ''
+        extra = [*(found.keys() - needed.keys())]
+        if slices is None and len(extra) == 1 and 'value' in needed and needed.keys() < found.keys():
+            also = (
+                f". To solve each '{extra[0]}' on its own, write over: {{each: label, dim: {extra[0]}}} in solve.yaml"
+            )
         return f'has the columns {", ".join(found)}. It has to have {", ".join(needed)}{also}'
     wrong = [column for column, dtype in needed.items() if not _fits(found[column], dtype)]
     if wrong:

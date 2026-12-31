@@ -129,12 +129,20 @@ class Solving(_File):
 
     ``over`` is an axis of ``specsolve.solve_over`` as plain data, which is
     ``each: label`` with the fields of ``EachLabel``, or ``each: window`` with
-    those of ``EachWindow``. Without one, a run is a single solve.
+    those of ``EachWindow``. Without one, a run is a single solve, and
+    ``start``, what each slice of an axis starts from, says nothing.
     """
 
     over: dict[str, Any] | None = None
     solver_name: str = 'highs'
     solver_options: dict[str, Any] | None = None
+    start: Literal['previous'] | None = 'previous'
+
+    @model_validator(mode='after')
+    def _starts_a_slice(self) -> Self:
+        if self.start is None and self.over is None:
+            raise ValueError("'start' says what each slice of 'over' starts from, and there is no 'over'")
+        return self
 
     @field_validator('over')
     @classmethod
@@ -532,7 +540,7 @@ def said[F: BaseModel](where: str, text: str, model: type[F]) -> F:
         raise ProjectError(f'{where} is not YAML: {error}') from error
     except ValidationError as error:
         at = {'.'.join(map(str, _key(e['loc']))): e['msg'].removeprefix('Value error, ') for e in error.errors()}
-        raise ProjectError(*(f'{where}: {key}: {message}' for key, message in at.items())) from error
+        raise ProjectError(*(': '.join(filter(None, [where, *one])) for one in at.items())) from error
 
 
 def board(name: str) -> type[Dashboard]:

@@ -1,9 +1,9 @@
-"""What the page writes into the project folder: dashboards, the model and its raw tables, as the files a person would write.
+"""What the page writes into the project folder: dashboards, the spec, its tables and how it is solved, as the files a person would write.
 
-Nothing else in a project folder is ever written. A dashboard keeps its
-comments and the layout of every tile that did not change, so that its
-difference to the last commit is the change that was made. The model and a
-table are the text a person typed.
+Nothing else in a project folder is ever written. A dashboard and
+``solve.yaml`` keep their comments and the layout of what did not change, so
+that the difference to the last commit is the change that was made. The spec
+and a table are the text a person typed.
 """
 
 from __future__ import annotations
@@ -11,6 +11,7 @@ from __future__ import annotations
 import csv
 import hashlib
 import io
+import json
 import re
 import threading
 from datetime import date, datetime
@@ -24,6 +25,7 @@ from ruamel.yaml.comments import CommentedMap, CommentedSeq
 from ruamel.yaml.scalarstring import LiteralScalarString
 
 from workbench.project import Project, ProjectError, Solving, Tile, board, parsed, said, whole
+from workbench.solving import amiss as misfits
 
 #: Held from reading a file's digest to writing the file, so that of two changes at once the second is refused.
 SAVING = threading.Lock()
@@ -56,6 +58,13 @@ class Text(BaseModel):
 
     digest: str | None
     text: str
+
+
+class Arguments(BaseModel):
+    """What ``solve.yaml`` is to say, by its own keys, and the file it was read from, by :func:`digest`."""
+
+    digest: str | None
+    arguments: dict[str, Any]
 
 
 def digest(project: Project, name: str) -> str | None:
@@ -145,14 +154,37 @@ def _board(project: Project, name: str, sketch: Board) -> str:
     return _dumped(file, yaml, written, board(name))
 
 
+def solving(project: Project, asked: Arguments) -> None:
+    """Write ``solve.yaml``, with its comments and every argument that says so already as they were.
+
+    Raises:
+        ProjectError: The file has changed since it was read, or it is no argument of a solve, or none that fits the model.
+    """
+    file = _unchanged(project, 'solve.yaml', asked.digest)
+    now = said(file.name, json.dumps(asked.arguments), Solving)
+    if problems := misfits(project.spec, now.over):
+        raise ProjectError(*problems)
+    yaml = _yaml()
+    written = (yaml.load(file.read_text()) if file.is_file() else None) or CommentedMap()
+    _merge(written, now.model_dump(exclude_defaults=True))
+    _put(file, _dumped(file, yaml, written, Solving))
+
+
+def _merge(node: CommentedMap, now: dict[str, Any]) -> None:
+    """Have *node* say what *now* does, and leave alone what says so already."""
+    for key in [key for key in node if key not in now]:
+        del node[key]
+    for key, value in now.items():
+        if isinstance(value, dict) and isinstance(node.get(key), CommentedMap):
+            _merge(node[key], value)
+        elif key not in node or node[key] != value:
+            node[key] = _flow(value)
+
+
 def files(project: Project) -> list[str]:
-    """The files that a person may type into, by their path in the project folder: the model, how it is solved, and each table that is a text."""
+    """The files that a person may type into, by their path in the project folder: the spec, the other arguments of its solve, and each table that is a text."""
     tables = [file for folder in ('sources', 'data') for file in sorted((project.root / folder).glob('*.csv'))]
-    return [
-        'spec.yaml',
-        *(['solve.yaml'] if (project.root / 'solve.yaml').is_file() else []),
-        *(f'{one.parent.name}/{one.name}' for one in tables),
-    ]
+    return ['spec.yaml', 'solve.yaml', *(f'{one.parent.name}/{one.name}' for one in tables)]
 
 
 def text(project: Project, name: str) -> dict[str, str | None]:
@@ -174,9 +206,8 @@ def write(project: Project, name: str, typed: Text) -> None:
     Raises:
         ProjectError: It is none of :func:`files`, it has changed since it was read, or its text cannot be read.
     """
-    file = _typed(project, name)
-    if typed.digest != digest(project, name):
-        raise ProjectError(f'{name} has changed since this page read it. Read it again, and repeat your change')
+    _typed(project, name)
+    file = _unchanged(project, name, typed.digest)
     text = typed.text.removesuffix('\n') + '\n'
     if name == 'spec.yaml':
         parsed(name, lambda: mathspec.to_spec(text))
@@ -190,6 +221,12 @@ def write(project: Project, name: str, typed: Text) -> None:
 def _typed(project: Project, name: str) -> Path:
     if name not in (there := files(project)):
         raise ProjectError(f"'{name}' is no file to write here. There are: {', '.join(there)}")
+    return project.root / name
+
+
+def _unchanged(project: Project, name: str, read: str | None) -> Path:
+    if read != digest(project, name):
+        raise ProjectError(f'{name} has changed since this page read it. Read it again, and repeat your change')
     return project.root / name
 
 

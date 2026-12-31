@@ -413,7 +413,12 @@ dialog h2 { font-size: 18px; overflow-wrap: anywhere; }
 .solve .note { margin-bottom: 0; }
 .solve summary { cursor: pointer; }
 .solve summary small { color: var(--dim); }
-.solve details .pick { margin-top: 8px; }
+.solve .rows { display: grid; gap: 8px; margin-top: 8px; justify-items: start; }
+.solve pre { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+.solve .axis { display: grid; grid-template-columns: max-content max-content minmax(0, 1fr); gap: 8px 12px; align-items: center; }
+.solve .axis label { display: contents; }
+.solve .axis :is(input, select) { width: 130px; }
+.solve .rows > .pick { max-width: 100%; }
 .file-text { min-height: 60vh; margin-top: 10px; }
 
 /* Maths */
@@ -454,6 +459,8 @@ dialog h2 { font-size: 18px; overflow-wrap: anywhere; }
   .tile header:has(.seg) .title { flex-basis: 100%; }
 }
 @media (max-width: 480px) {
+  .solve .axis { grid-template-columns: max-content minmax(0, 1fr); }
+  .solve .axis > span { grid-column: 1 / -1; margin-top: -4px; }
   .top strong { display: none; }
 }
 

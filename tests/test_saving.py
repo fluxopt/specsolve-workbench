@@ -7,7 +7,7 @@ import pytest
 
 from workbench import Project, ProjectError, saving
 from workbench.check import check
-from workbench.project import Place, Tile
+from workbench.project import Place, Solving, Tile
 from workbench.runs import asks
 
 BOARD = """\
@@ -308,6 +308,48 @@ def test_a_model_that_is_refused_leaves_the_file_alone(mine, change: tuple, dige
         rewrite(mine, before.replace(*change), digest)
     assert message in str(refused.value)
     assert (mine / 'spec.yaml').read_text() == before
+
+
+def resolved(root: Path, **arguments) -> None:
+    project = Project(root)
+    now = project.solving.model_dump() | arguments
+    saving.solving(project, saving.Arguments(digest=saving.digest(project, 'solve.yaml'), arguments=now))
+
+
+def test_an_argument_is_all_that_changes(mine):
+    before = (mine / 'solve.yaml').read_text()
+    resolved(mine)
+    assert (mine / 'solve.yaml').read_text() == before, 'what says so already stays as it is'
+    resolved(mine, start=None, solver_options={'time_limit': 60})
+    assert (mine / 'solve.yaml').read_text() == before + 'solver_options: {time_limit: 60}\nstart:\n', 'comments too'
+    resolved(mine, start='previous', solver_options=None)
+    assert (mine / 'solve.yaml').read_text() == before, 'what specsolve does by default is not said'
+
+
+def test_a_model_is_solved_in_windows_and_as_one_again(dispatch):
+    root = dispatch({}).root
+    window = {'each': 'window', 'dim': 'time', 'horizon': 1, 'lookahead': 0}
+    resolved(root, over=window)
+    assert (root / 'solve.yaml').read_text() == 'over: {each: window, dim: time, horizon: 1, lookahead: 0}\n'
+    resolved(root, over=window | {'horizon': [1, 1]})
+    assert Project(root).solving.over['horizon'] == [1, 1]
+    resolved(root, over=None)
+    assert Project(root).solving == Solving()
+
+
+@pytest.mark.parametrize(
+    ('over', 'message'),
+    [
+        pytest.param({'each': 'window', 'dim': 'time', 'horizon': 0, 'lookahead': 0}, 'solve.yaml: over: every window must keep at least one label', id='no axis'),
+        pytest.param({'each': 'window', 'dim': 'unit', 'horizon': 1, 'lookahead': 0}, "solve.yaml: over: each: window cannot cut 'unit'", id='one that does not fit the model'),
+    ],
+)  # fmt: skip
+def test_an_axis_that_is_refused_is_not_written(dispatch, over: dict, message: str):
+    root = dispatch({}).root
+    with pytest.raises(ProjectError) as refused:
+        resolved(root, over=over)
+    assert message in str(refused.value)
+    assert not (root / 'solve.yaml').exists()
 
 
 def test_a_path_is_no_model(mine):

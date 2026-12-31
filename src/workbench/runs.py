@@ -55,8 +55,6 @@ from workbench.project import RUN, Project, ProjectError, Solving, parsed, whole
 DRAFTS = '.drafts'
 #: What the one record of an archive that is no sweep would lose, which is the time zone.
 AT = {'solved_at': pl.Datetime('us', 'UTC')}
-#: How many labels a person can choose from.
-FEW = 100
 #: What a selection of nothing is called, which is the whole model.
 ALL = 'all'
 #: The run that answers a selection, by the files that ask it.
@@ -317,20 +315,6 @@ def named(project: Project, select: Select | None = None) -> str:
     if isinstance(name, list):
         raise ProjectError(*name)
     return name
-
-
-def labels(project: Project) -> dict[str, list[str]]:
-    """The labels of each dimension that has few enough to choose from, as `ask` takes them, and nothing for a project that solves nothing.
-
-    Raises:
-        ProjectError: As `ask`.
-    """
-    if not project.solves:
-        return {}
-    spec, sources, over = project.spec, sources_of(project), project.solving.over
-    named = [name for name, one in spec.dimensions.items() if not one.alias and not one.over]
-    found = {dim: source.order(spec, sources, dim) or [] for dim in [*named, *([over['dim']] if over else [])]}
-    return {dim: some for dim, some in found.items() if 1 < len(some) <= FEW}
 
 
 def compared(project: Project) -> list[str] | None:
@@ -754,7 +738,7 @@ def _archived(asking: Question, solving: Solving, runs: Path) -> str | None:
         archive = Path(scratch) / asking.name
         try:
             if over:
-                sps.solve_over(spec, sources, over, archive=archive, **how)
+                sps.solve_over(spec, sources, over, start=solving.start, archive=archive, **how)
             else:
                 sps.solve(spec, sources, archive=archive, **how)
         except SpecsolveError:

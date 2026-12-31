@@ -160,3 +160,30 @@ test('a row more in a data file is a case more, and a file that cannot be read i
   await page.keyboard.press('Control+s')
   await expect(page.getByRole('button', { name: 'Compare sunny' }), 'without the row it is no case').toHaveCount(0)
 })
+
+test('how the model is solved is changed where it is solved, and kept in its file', async ({ page }) => {
+  const read = async () => ((await (await page.request.get('/api/files/solve.yaml')).json()) as { text: string }).text
+  const before = await read()
+  await page.goto('/')
+  const dialog = page.getByRole('dialog')
+  const group = (name: string) => dialog.getByRole('group', { name, exact: true })
+  const change = async (limit: string, start: string) => {
+    await page.getByRole('button', { name: 'Solve…' }).click()
+    await expect(dialog.getByRole('button', { name: 'Solve', exact: true }), 'nothing has changed yet').toBeVisible()
+    await group('Solver').locator('summary').click()
+    await group('Solver').getByLabel('Option 1').fill(limit && 'time_limit')
+    await group('Solver').getByLabel('Value 1').fill(limit)
+    await group('year').getByLabel('start').selectOption(start)
+  }
+  await change('60', 'None')
+  await expect(dialog.getByLabel('The call')).toHaveText("sps.solve_over(spec, sources, sps.EachLabel('year', carry={'existing': 'total'}), solver_options={'time_limit': 60}, start=None)")
+  await group('scenario').getByRole('button', { name: 'base', exact: true }).click()
+  await dialog.getByRole('button', { name: 'Save and solve' }).click()
+  await expect(dialog).toHaveCount(0)
+  expect(await read()).toBe(`${before}solver_options: {time_limit: 60}\nstart:\n`)
+  await expect(page.locator('.row', { has: page.getByRole('button', { name: 'Compare base' }) }), 'and it is solved that way').not.toContainText('changed', { timeout: 30_000 })
+  await change('', 'previous')
+  await dialog.getByRole('button', { name: 'Save and solve' }).click()
+  await expect(dialog).toHaveCount(0)
+  expect(await read(), 'what is as by default is not said').toBe(before)
+})

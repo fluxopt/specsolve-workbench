@@ -3,10 +3,11 @@ import { use, useState } from 'react'
 
 import type { Dimension, Entry } from './api'
 import { useCancel, useSolve } from './api'
-import { CaseDialog, SolveDialog } from './Case'
+import { CaseDialog } from './Case'
 import { huesOf, Named, painted } from './chart'
 import { label, short } from './format'
 import { Mark } from './parts'
+import { SolveDialog } from './Solve'
 import { kindOf, nameOf, type Drawn } from './view'
 import { asking, figuresIn, isAnswered, unsolved, useWorkspace, type Case } from './workspace'
 

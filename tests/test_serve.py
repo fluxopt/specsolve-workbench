@@ -43,6 +43,11 @@ def settled(client: TestClient, job: int, *, state: str | None = None) -> dict:
     raise AssertionError(f'job {job} is still {found["state"]} after 30 seconds')
 
 
+def choice(client: TestClient, dim: str) -> dict:
+    """What *dim* can be solved as."""
+    return next(one for one in client.get('/api/solving').json()['dimensions'] if one['name'] == dim)
+
+
 def states(client: TestClient) -> dict[str, str]:
     return {one['case']: one['state'] for one in client.get('/api/status').json()}
 
@@ -139,19 +144,36 @@ def test_a_row_added_to_a_table_is_one_more_scenario(fresh):
     saved = client.put('/api/files/data/scenario.csv', json=read | {'text': read['text'] + '6,mine,high,0.6,none'})
     assert saved.is_success
     assert states(client)['mine'] == 'unsolved'
-    assert client.get('/api/solving').json()['labels']['scenario'][-1] == 'mine', 'and can be chosen to solve'
+    assert choice(client, 'scenario')['labels'][-1] == 'mine', 'and can be chosen to solve'
 
 
 def test_what_can_be_chosen_to_solve_is_every_dimension_with_labels_enough_to_read(client):
     found = client.get('/api/solving').json()
-    assert found['over'] == {'each': 'label', 'dim': 'year', 'carry': {'existing': 'total'}}, "the file's own axis"
-    assert found['labels'] == {
+    assert found['arguments'] == {
+        'over': {'each': 'label', 'dim': 'year', 'carry': {'existing': 'total'}},
+        'solver_name': 'highs', 'solver_options': None, 'start': 'previous',
+    }, "the file's own axis, and what specsolve does by default"  # fmt: skip
+    assert {one['name']: one['labels'] for one in found['dimensions']} == {
         'scenario': ['base', 'carbon_cap', 'cheap_solar', 'high_demand', 'no_new_gas'],
         'generator': ['solar', 'wind', 'gas'],
         'day': ['winter', 'shoulder', 'summer'],
         'hour': [str(hour) for hour in range(24)],
         'year': ['2030', '2035', '2040', '2045'],
     }
+    assert [one['name'] for one in found['dimensions'] if not one['declared']] == ['year'], 'only the sources have it'
+
+
+def test_how_the_model_is_solved_is_changed_and_saved(fresh):
+    client, _ = fresh
+    settled(client, client.post('/api/jobs', json=ALONE['base']).json()['id'])
+    read = client.get('/api/solving').json()
+    asked = {'digest': read['digest'], 'arguments': read['arguments'] | {'solver_options': {'time_limit': 60}}}
+    saved = client.put('/api/solving', json=asked).json()
+    now = client.get('/api/solving').json()
+    assert (now['digest'], now['arguments']) == (saved['digest'], asked['arguments'])
+    assert states(client)['base'] == 'changed', 'it was solved without the limit'
+    refused = client.put('/api/solving', json=asked)
+    assert refused.status_code == 422 and 'has changed' in refused.json()['problems'][0], 'the first text is no more'
 
 
 def settled_digits(found: object) -> object:

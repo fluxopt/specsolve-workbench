@@ -55,10 +55,39 @@ export type Status = Listed & { state: 'current' | 'changed' | 'unsolved' | 'giv
 export interface Axis {
   each: 'label' | 'window'
   dim: string
-  /** The variable that each parameter is taken from, in the solve before. */
-  carry?: Record<string, string>
   horizon?: number | number[]
   lookahead?: number
+  /** The variable that each parameter is taken from, in the solve before. */
+  carry?: Record<string, string>
+  key_name?: string
+}
+/** The arguments of a solve beside the spec and its sources, by the names that specsolve has for them. */
+export interface Arguments {
+  over: Axis | null
+  solver_name: string
+  solver_options: Record<string, unknown> | null
+  start: 'previous' | null
+}
+/** A dimension that a solve can be of a part of, or go along. */
+export interface Choice {
+  name: string
+  count: number
+  /** Its labels, where they are few enough to choose from. */
+  labels: string[]
+  /** Whether the model has it, or only its sources. */
+  declared: boolean
+  ordered: boolean
+  /** Why it cannot be solved window by window. */
+  tied: string | null
+  /** How many labels a window has to look ahead at least. */
+  ahead: number
+  /** The variables that each parameter can be taken from in the solve before. */
+  carries: Record<string, string[]>
+}
+export interface Solving {
+  digest: string | null
+  arguments: Arguments
+  dimensions: Choice[]
 }
 export interface Job {
   id: number
@@ -358,8 +387,8 @@ export const useCheck = () => useQuery({ queryKey: ['check'], queryFn: () => cal
 export const useStatus = () => useQuery({ queryKey: ['status'], queryFn: () => call<Status[]>('status') })
 /** Every case, before anybody has asked whether its run is still the answer, which takes longer. */
 export const useCases = () => useQuery({ queryKey: ['cases'], queryFn: () => call<Listed[]>('cases') })
-/** What can be selected to solve, by dimension. */
-export const useSolving = () => useQuery({ queryKey: ['solving'], queryFn: () => call<{ labels: Record<string, string[]>; over: Axis | null }>('solving') })
+/** How the project is solved, and what else it could be. */
+export const useSolving = () => useQuery({ queryKey: ['solving'], queryFn: () => call<Solving>('solving') })
 
 export const waiting = (job: Job) => job.state === 'queued' || job.state === 'running'
 
@@ -565,6 +594,9 @@ export const useSaveText = (file: string) =>
 export type Answer = Table & Pick<Drawing, 'places'> & { more: boolean; problem: string | null; labels: Labels }
 export const useSelect = () =>
   useMutation({ mutationFn: (asked: { sql: string; tile: Tile | null }) => call<Answer>('query', post(asked)) })
+
+export const useSaveSolving = () =>
+  useMutation({ mutationFn: (asked: Pick<Solving, 'digest' | 'arguments'>) => call<{ digest: string }>('solving', post(asked, 'PUT')), onSettled: after(() => reread('solving')) })
 
 /** Solve each of what is *asked* on its own, one after another. */
 export const useSolve = () =>
