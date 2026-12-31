@@ -22,11 +22,11 @@ def check(project: Project) -> dict[str, list[str]]:
     for scenario in scenarios:
         try:
             case = project.case(scenario)
-            unmeasured -= _measured(project, case.spec)
+            unmeasured -= _measured(case.spec)
             prices |= {name for name in unmeasured if name in case.spec.constraints}
             bound = bindings.Bindings(project, case)
             unread -= bindings.columns(case.spec).keys()
-            problems = bound.check() + _weights(project, case.spec)
+            problems = bound.check() + _sweep(project, case.spec) + _weights(project, case.spec)
             if not problems:
                 limits = terms.refused(case.spec, project.settings.sweep)
                 problems, views, tables = warehouse.check(project, case, bound.schemas, limits)
@@ -47,27 +47,32 @@ def check(project: Project) -> dict[str, list[str]]:
     return {problem: some if len(some) < len(scenarios) else [] for problem, some in found.items()}
 
 
-def _measured(project: Project, spec: Spec) -> set[str]:
+def _measured(spec: Spec) -> set[str]:
     """What ``units`` can name: the dimensions, and the entries as a tile's ``show`` names them."""
-    sliced = bindings.sliced(project)
     named = [*spec.dimensions, *spec.parameters, *spec.variables, *spec.expressions]
     return {
         *named,
         *(f'{schema}.{name}' for schema in ('dual', 'terms') for name in spec.constraints),
-        *([sliced] if sliced else []),
     }
 
 
+def _sweep(project: Project, spec: Spec) -> list[str]:
+    """What keeps the sweep from cutting the spec, which declares the dimension it goes along."""
+    dim = (project.settings.sweep or {}).get('dim')
+    return [f"project.yaml: sweep: the spec has no dimension '{dim}'"] if dim and dim not in spec.dimensions else []
+
+
 def _weights(project: Project, spec: Spec) -> list[str]:
-    """What keeps a parameter from saying how many each label of a dimension stands for."""
-    problems = []
+    """What keeps a parameter from saying how many each label of a dimension stands for, in each slice of a sweep if it differs."""
+    problems, sliced = [], bindings.sliced(project)
     for dim, by in project.settings.weights.items():
         one = spec.parameters.get(by)
         wrong = (
             f"the spec has no dimension '{dim}'" if dim not in spec.dimensions
+            else f"the sweep solves each {dim} on its own, so each counts once" if dim == sliced
             else f"the spec has no parameter '{by}'" if one is None
             else f"'{by}' has the dimensions {', '.join(one.dims) or 'none'}, and has to have {dim} alone"
-            if [*one.dims] != [dim]
+            if {*one.dims} - {sliced} != {dim}
             else f"'{by}' is {one.dtype}, and has to be a number" if one.dtype not in ('int', 'float')
             else f"'{by}' may leave a {dim} out, and each has to count for something" if one.missing == 'absent'
             else None

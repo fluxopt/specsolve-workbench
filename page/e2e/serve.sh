@@ -9,8 +9,8 @@ echo "description: demand that no lever can meet
 patches: [impossible]" > "$work/pathway/scenarios/impossible.yaml"
 echo "constraints:
   no_power:
-    dims: []
-    expression: sum(p) <= 1" > "$work/pathway/patches/impossible.yaml"
+    dims: [year]
+    expression: sum(p, over=[day, hour, generator]) <= 1" > "$work/pathway/patches/impossible.yaml"
 git -C "$work/pathway" init -q -b main
 git -C "$work/pathway" add .
 git -C "$work/pathway" -c user.name=test -c user.email=test@example.com commit -q -m "the project"

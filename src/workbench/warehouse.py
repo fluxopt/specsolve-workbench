@@ -281,8 +281,8 @@ def check(
         each table, by its name with its schema.
     """
     slices = bindings.sliced(project)
-    key = next(({slices: found[slices]} for found in sources.values() if slices in found), {})
     program = case.spec.program
+    key = {slices: bindings.TYPES[program.dimensions[slices].dtype]} if slices in program.dimensions else {}
     declared = {'primal': program.variables, 'dual': program.constraints, 'expression': program.expressions}
     shapes = {
         (schema, name): key

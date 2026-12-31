@@ -241,8 +241,8 @@ where outlook = $demand_outlook
 ```
 
 - `raw.<table>` is a file under `data/`, and `$demand_outlook` is a lever.
-- A parameter's query returns the dimensions the spec declares and `value`. In a
-  sweep by label it may also return the sweep's column, here `year`.
+- A parameter's query returns the dimensions the spec declares and `value`. A
+  sweep adds no column of its own: `year` is a dimension of the spec.
 - A dimension's query returns its labels, and needs an `order by`: the order of
   the rows is the order of the labels.
 - A mapping is bound under its subject and its own name: `bindings/unit.site.sql`

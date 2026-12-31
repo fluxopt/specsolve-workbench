@@ -96,10 +96,13 @@ def read(project: Project, runs: Path) -> dict[str, Any]:
     except ProjectError:
         warehouse = None
     sliced = bindings.sliced(project)
-    if warehouse and sliced:
+    if sliced:
         for entry in found.values():
-            if entry.table.startswith('terms.') or sliced in _stored(warehouse, entry.table):
-                entry.dims.insert(0, sliced)
+            swept = sliced in entry.dims
+            if warehouse and not swept:
+                swept = entry.table.startswith('terms.') or sliced in _stored(warehouse, entry.table)
+            if swept:
+                entry.dims = [sliced, *(dim for dim in entry.dims if dim != sliced)]
     natures = {scenario: nature.of(spec) for scenario, spec in specs.items()}
     handed = nature.handed(project.settings.sweep)
     for entry in found.values():
@@ -113,9 +116,9 @@ def read(project: Project, runs: Path) -> dict[str, Any]:
             entry.terms = _parts(warehouse, name) if warehouse else {}
     declared = {name: one for spec in specs.values() for name, one in spec.program.dimensions.items() if not one.over}
     dimensions = [
-        *([_dimension(warehouse, sliced, 'number', 'what the sweep solves one after the other', swept=True)] if sliced else []),
-        *(_dimension(warehouse, name, KINDS.get(one.dtype, 'text'), one.description or '') for name, one in declared.items()),
-    ]  # fmt: skip
+        _dimension(warehouse, name, KINDS.get(one.dtype, 'text'), one.description or '', swept=name == sliced)
+        for name, one in declared.items()
+    ]
     placed, aliases = (
         places.files(project),
         {name: dim for one in natures.values() for name, dim in one.aliases.items()},
@@ -130,9 +133,7 @@ def read(project: Project, runs: Path) -> dict[str, Any]:
 KINDS = {'int': 'number', 'float': 'number', 'datetime': 'time'}
 
 
-def _dimension(
-    warehouse: Warehouse | None, name: str, kind: str, description: str, swept: bool = False
-) -> dict[str, Any]:
+def _dimension(warehouse: Warehouse | None, name: str, kind: str, description: str, swept: bool) -> dict[str, Any]:
     labels = _labels(warehouse, name) if warehouse else []
     if any(isinstance(label, str) for label in labels):
         kind = 'text'

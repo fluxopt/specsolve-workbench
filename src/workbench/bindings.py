@@ -62,7 +62,7 @@ def columns(spec: Spec) -> dict[str, dict[str, str]]:
 
 
 def sliced(project: Project) -> str | None:
-    """The dimension a sweep cuts the sources by and the spec does not declare, such as the year."""
+    """The dimension a sweep solves label by label, such as the year."""
     sweep = project.settings.sweep
     return sweep['dim'] if sweep and sweep.get('each') == 'label' else None
 
@@ -76,7 +76,7 @@ class Bindings:
 
     def __init__(self, project: Project, case: Case) -> None:
         self.project, self.case = project, case
-        self.files, self.slices = files(project), sliced(project)
+        self.files = files(project)
         self.schemas: dict[str, pl.Schema] = {}
         self._con = raw(project)
 
@@ -93,7 +93,7 @@ class Bindings:
             except Exception as error:  # a binding is the user's code, and may raise anything
                 problems.append(f'{where}: {str(error).splitlines()[0]}')
                 continue
-            if mismatch := _mismatch(found, needed, self.slices):
+            if mismatch := _mismatch(found, needed):
                 problems.append(f'{where}: {mismatch}')
             else:
                 self.schemas[name] = found
@@ -114,11 +114,14 @@ class Bindings:
             raise ProjectError(*problems)
         sources = {}
         for name, needed in columns(self.case.spec).items():
-            kept = [self.slices] * (self.slices in self.schemas[name]) + list(needed)
-            labels = [column for column in kept if column != 'value']
+            labels = [column for column in needed if column != 'value']
             ordered = name in self.case.spec.dimensions or not labels
             try:
-                table = self._frame(name).select(kept).with_columns(pl.col(c).cast(TYPES[t]) for c, t in needed.items())
+                table = (
+                    self._frame(name)
+                    .select(list(needed))
+                    .with_columns(pl.col(c).cast(TYPES[t]) for c, t in needed.items())
+                )
                 sources[name] = (table if ordered else table.sort(labels)).collect()
             except Exception as error:  # a binding is the user's code, and may raise anything
                 raise ProjectError(f'bindings/{self.files[name].name}: {str(error).splitlines()[0]}') from error
@@ -183,11 +186,10 @@ def by_name(folder: Path, suffixes: Iterable[str]) -> dict[str, Path]:
     return found
 
 
-def _mismatch(found: pl.Schema, needed: dict[str, str], slices: str | None) -> str | None:
-    """How *found* differs from the columns the spec needs, a sweep's own column being allowed."""
-    if found.keys() - {slices} != needed.keys():
-        also = f", and may return '{slices}'" if slices else ''
-        return f'returns the columns {", ".join(found)}. It has to return {", ".join(needed)}{also}'
+def _mismatch(found: pl.Schema, needed: dict[str, str]) -> str | None:
+    """How *found* differs from the columns the spec needs."""
+    if found.keys() != needed.keys():
+        return f'returns the columns {", ".join(found)}. It has to return {", ".join(needed)}'
     wrong = [column for column, dtype in needed.items() if not _fits(found[column], dtype)]
     if wrong:
         return f"column '{wrong[0]}' is {found[wrong[0]]}, and model.yaml declares it as {needed[wrong[0]]}"

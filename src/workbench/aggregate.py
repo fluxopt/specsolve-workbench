@@ -378,22 +378,14 @@ class _Entry:
         if fills:
             dims = [dim for dim in self.warehouse.columns(table) if dim not in ('run', 'value')]
             grid = f'(values {", ".join(f"({sql.quoted(run)}, {fill!r}::double)" for run, fill in fills.items())}) as f(run, fill)'
-            held = ['run']
             for dim in dims:
-                on = [one for one in held if one in ('run', *self._columns(dim))]
-                grid, held = f'{grid} join {self._labels(dim)} using ({_list(on)})', [*held, dim]
+                grid = f'{grid} join {self._labels(dim)} using (run)'
             text = (
                 f'select {_list(["run", *dims])}, coalesce(value, fill) as value from {grid} '
                 f'left join ({text}) using ({_list(["run", *dims])}) '
                 f'union all by name select * from ({text}) where run not in ({", ".join(map(sql.quoted, fills))})'
             )
         return f'select * from ({text}){where}'
-
-    def _columns(self, dim: str) -> list[str]:
-        """The columns that name a label of *dim*: itself, and the slice where each has labels of its own."""
-        if dim in (self.slices, terms.TERM if self.balance else None):
-            return [dim]
-        return [one for one in self.warehouse.columns(f'source.{dim}') if one in (dim, self.slices)]
 
     def _labels(self, dim: str) -> str:
         """Every label of *dim* in the runs of this tile, as SQL."""
@@ -403,7 +395,7 @@ class _Entry:
             else sql.table(self.table if self.balance and dim == terms.TERM else f'source.{dim}')
         )
         named = sql.name(dim)
-        return f'(select distinct run, {_list(self._columns(dim))} from {source} where run in ({self.runs}) and {named} is not null)'
+        return f'(select distinct run, {named} from {source} where run in ({self.runs}) and {named} is not null)'
 
     def _where(self, dims: Sequence[str]) -> str:
         """What the tile keeps of *dims*, as SQL."""
@@ -473,8 +465,7 @@ class _Entry:
         """Whether a mean is one of fewer than all, or a curve is shorter, because an entry has no row somewhere."""
         dims = [one for one in columns if one not in ('scenario', 'run', *self.parts)]
         stepped = any(self.how.get(dim) == 'sum' for dim in self.tile.every)
-        sliced = any(self.slices in self._columns(dim) for dim in dims if dim != self.slices)
-        if stepped or sliced or not any(self.table in one.sparse for one in self.natures):
+        if stepped or not any(self.table in one.sparse for one in self.natures):
             return []
         whole = sum(
             times * self._rows_at_most(run, one, dims)

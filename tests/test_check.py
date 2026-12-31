@@ -32,9 +32,7 @@ def test_a_project_as_committed_has_no_problem(name: str, capsys):
 
 def test_what_a_sweep_goes_along_has_a_unit_too(pathway, capsys):
     settings = SETTINGS.replace('hour: h', 'hour: h\n  year: a')
-    assert checked(pathway({'project.yaml': settings}), capsys) == [], (
-        'no spec declares year, and p has it all the same'
-    )
+    assert checked(pathway({'project.yaml': settings}), capsys) == [], 'year is a dimension like the others'
 
 
 @pytest.mark.parametrize('axis', ['[null, 5]', '[20, null]', '[20.5, 30]', '[-3, 0]'])
@@ -66,6 +64,7 @@ LINED = """
     [
         pytest.param({'bindings/rate.sql': None}, "bindings/rate.sql does not exist, and model.yaml declares 'rate'", id='missing'),
         pytest.param({'bindings/rate.sql': 'select generator as tech, 1.0 as value from raw.technology'}, 'bindings/rate.sql: returns the columns tech, value. It has to return generator, value', id='wrong column'),
+        pytest.param({'bindings/rate.sql': 'select year, generator, co2_t_per_mwh as value from raw.technology, (select distinct year from raw.build_cost)'}, 'bindings/rate.sql: returns the columns year, generator, value. It has to return generator, value', id='a year the spec does not give it'),
         pytest.param({'bindings/rate.sql': 'select generator, generator as value from raw.technology'}, "bindings/rate.sql: column 'value' is String, and model.yaml declares it as float", id='wrong type'),
         pytest.param({'bindings/rate.sql': 'select generator, co2 as value from raw.technology'}, 'Referenced column "co2" not found', id='no such raw column'),
         pytest.param({'bindings/rate.sql': 'select generator, 1.0 as value from raw.technologies'}, 'technologies does not exist', id='no such raw table'),
@@ -152,9 +151,10 @@ LINED = """
         pytest.param({'dashboards/mine.yaml': 'title: M\ntiles: [{title: T, show: p, mark: line, x: hour, color: scenario, facet: generator, at: {year: 2030}, over: {day: sum}, range: {hour: [3]}}]'}, 'tiles.0.range.hour: ', id='tile: a range with one end'),
         pytest.param({'dashboards/mine.yaml': 'title: M\ntiles: [{title: T, show: p, mark: line, x: hour, color: scenario, facet: generator, at: {year: 2030}, range: {day: [a, b]}, at: {day: winter}}]'}, "tiles.0: 'at' and 'range' both say which labels of 'day' to keep. Name one of them", id='tile: held and ranged'),
         pytest.param({'dashboards/mine.yaml': 'title: M\ntiles: [{title: T, show: emissions, mark: line, x: year, over: {scenario: sum}}]'}, 'tiles.0: scenarios are alternatives, so they do not add up', id='tile: scenarios added up'),
-        pytest.param({'project.yaml': 'levers: {demand_outlook: {default: reference}, solar_cost: {default: 1.0}, co2_policy: {default: none}}\nsweep: {each: label, dim: year, carry: {existing: total}}\nweights: {year: weight}'}, "project.yaml: weights: the spec has no dimension 'year'", id='weights: the sweep'),
+        pytest.param({'project.yaml': 'levers: {demand_outlook: {default: reference}, solar_cost: {default: 1.0}, co2_policy: {default: none}}\nsweep: {each: label, dim: year, carry: {existing: total}}\nweights: {year: weight}'}, "project.yaml: weights: the sweep solves each year on its own, so each counts once", id='weights: the sweep'),
+        pytest.param({'project.yaml': 'levers: {demand_outlook: {default: reference}, solar_cost: {default: 1.0}, co2_policy: {default: none}}\nsweep: {each: label, dim: period, carry: {existing: total}}\nweights: {day: weight}'}, "project.yaml: sweep: the spec has no dimension 'period'", id='sweep: no such dimension'),
         pytest.param({'project.yaml': 'levers: {demand_outlook: {default: reference}, solar_cost: {default: 1.0}, co2_policy: {default: none}}\nsweep: {each: label, dim: year, carry: {existing: total}}\nweights: {day: heft}'}, "project.yaml: weights: the spec has no parameter 'heft'", id='weights: no such parameter'),
-        pytest.param({'project.yaml': 'levers: {demand_outlook: {default: reference}, solar_cost: {default: 1.0}, co2_policy: {default: none}}\nsweep: {each: label, dim: year, carry: {existing: total}}\nweights: {day: load}'}, "project.yaml: weights: 'load' has the dimensions day, hour, and has to have day alone", id='weights: of more than one dimension'),
+        pytest.param({'project.yaml': 'levers: {demand_outlook: {default: reference}, solar_cost: {default: 1.0}, co2_policy: {default: none}}\nsweep: {each: label, dim: year, carry: {existing: total}}\nweights: {day: load}'}, "project.yaml: weights: 'load' has the dimensions day, hour, year, and has to have day alone", id='weights: of more than one dimension'),
         pytest.param({'dashboards/mine.yaml': 'title: M\ntiles: [{title: T, show: p, mark: line, x: hour, over: {hour: sum}}]'}, "tiles.0: 'hour' is on a channel, so 'over' cannot put it together, unless 'every' cuts it into steps", id='tile: drawn and added up'),
         pytest.param({'dashboards/mine.yaml': 'title: M\ntiles: [{title: T, show: power, mark: line, x: hour}]'}, "tiles.0: show: the spec has no 'power'", id='tile: no such entry'),
         pytest.param({'dashboards/mine.yaml': 'title: M\ntiles: [{title: T, show: balance, mark: line, x: hour}]'}, "tiles.0: show: the spec has no 'balance'. Its price is 'dual.balance'", id='tile: a constraint without its schema'),

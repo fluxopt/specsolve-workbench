@@ -262,7 +262,7 @@ def test_a_run_without_a_solution_has_no_terms(dispatch, tmp_path: Path):
 
 def test_a_sweep_without_a_solution_has_no_terms_either(pathway, tmp_path: Path):
     project = pathway({
-        'patches/never.yaml': 'constraints: {no_power: {dims: [], expression: sum(p) <= 1}}',
+        'patches/never.yaml': 'constraints: {no_power: {dims: [year], expression: "sum(p, over=[day, hour, generator]) <= 1"}}',
         'scenarios/never.yaml': 'patches: [never]',
     })  # fmt: skip
     run(project, 'never', runs=tmp_path)

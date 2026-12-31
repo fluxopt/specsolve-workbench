@@ -644,7 +644,10 @@ def test_a_curve_counts_by_a_weight_that_the_maths_has_counted_too(dispatch, tmp
 def test_a_weight_that_differs_between_years_counts_in_its_own(pathway, tmp_path):
     """A total over the days first knows no year any more, so with the years put together before them there is none."""
     weight = 'select year, day, days + if(year = 2045, 1, 0) as value from raw.typical_day, (select distinct year from raw.build_cost)'
-    project = pathway({'bindings/weight.sql': weight})
+    patch = 'parameters: {weight: {dims: [year, day]}}'
+    project = pathway(
+        {'bindings/weight.sql': weight, 'patches/yearly.yaml': patch, 'scenarios/base.yaml': 'patches: [yearly]'}
+    )
     runs = tmp_path / 'runs'
     run(project, 'base', runs=runs)
     p, over = {'show': 'p', 'mark': 'bar', 'at': {'scenario': 'base'}}, {'hour': 'sum', 'generator': 'sum'}
