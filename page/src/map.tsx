@@ -19,6 +19,7 @@ import { NOISE, shade, shareOf, type Frame } from './chart'
 import { arrow, pointOf, thick, type Found } from './flows'
 import { label, quantity } from './format'
 import { stepOf } from './steps'
+import { nameOf } from './view'
 
 const world = atlas as unknown as Topology<{ countries: GeometryCollection; land: GeometryCollection }>
 const LAND = feature(world, world.objects.land)
@@ -180,7 +181,7 @@ function running(frame: Frame, rows: Row[], places: Placed, said: (some: number)
     const wide = thick(frame, amount)
     return [{
       key: names.join(' to '), from: turned ? end : from, to: turned ? from : end, wide, side: both.has(`${row[to]}|${row[x]}`) ? (turned ? -1 : 1) : 0, colour, shaded: rate,
-      found: { title: (turned ? names.toReversed() : names).join(' to '), rows: [{ label: tile.show?.split('.').at(-1) ?? value, value: said(turned ? -amount : amount), color: colour }] },
+      found: { title: (turned ? names.toReversed() : names).join(' to '), rows: [{ label: tile.show === null ? value : nameOf(tile.show), value: said(turned ? -amount : amount), color: colour }] },
     }] // prettier-ignore
   })
   return runs.sort((a, b) => b.wide - a.wide)
@@ -212,7 +213,7 @@ function spotted({ tile, value, along, rate, kinds, colour, widest, ...frame }: 
       if (!at || (kind !== null && (row[tile.color!] !== kind || amount < 0))) continue
       const spot = spots.get(one) ?? { name: label(one, stepOf(tile, along)), at, parts: [], together: 0, radius: 0, shaded: rate }
       const paint = kind !== null ? colour(String(kind)) : rate ? shade(frame, amount) : amount < 0 ? 'var(--orange)' : 'var(--blue)'
-      spot.parts.push({ name: kind === null ? (tile.show?.split('.').at(-1) ?? value) : label(kind, stepOf(tile, tile.color!)), amount, colour: paint })
+      spot.parts.push({ name: kind === null ? (tile.show === null ? value : nameOf(tile.show)) : label(kind, stepOf(tile, tile.color!)), amount, colour: paint })
       spot.together += amount
       spots.set(one, spot)
     }

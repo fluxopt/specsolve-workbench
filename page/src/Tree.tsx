@@ -3,14 +3,14 @@ import { use, useState } from 'react'
 
 import type { Dimension, Entry } from './api'
 import { useCancel, useSolve } from './api'
-import { CaseDialog, TryDialog } from './Case'
+import { CaseDialog } from './Case'
 import { huesOf, Named, painted } from './chart'
 import { label, short } from './format'
 import { Mark } from './parts'
-import { kindOf, nameOf, type Drawn } from './view'
-import { figuresIn, useWorkspace, type Case } from './workspace'
+import { SolveDialog } from './Solve'
+import { KINDS, kindOf, nameOf, type Drawn } from './view'
+import { asking, figuresIn, isAnswered, unsolved, useWorkspace, type Case } from './workspace'
 
-const KINDS = { source: 'Inputs', primal: 'Decisions', expression: 'Results', terms: 'Balances', dual: 'What each constraint costs' }
 /** A dimension with more labels than this is a scale, and is cut on the chart. */
 const LISTED = 12
 
@@ -33,11 +33,12 @@ export function Tree({ find, done }: { find: string; done: () => void }) {
 }
 
 function Cases({ cases, all }: { cases: Case[]; all: boolean }) {
-  const { cases: ticked, setCases, known } = useWorkspace()
-  const answered = known.filter((one) => one.run?.status === 'optimal').map((one) => one.name)
-  const [trying, setTrying] = useState(false)
-  const filed = cases.filter((one) => one.filed)
-  const tried = cases.filter((one) => !one.filed)
+  const { cases: ticked, setCases, known, project } = useWorkspace()
+  const answered = known.filter(isAnswered).map((one) => one.name)
+  const [solving, setSolving] = useState(false)
+  const own = cases.filter((one) => one.own)
+  const given = cases.filter((one) => one.given)
+  const parts = cases.filter((one) => !one.own && !one.given)
   if (cases.length === 0 && !all) return null
   return (
     <section aria-label="Cases">
@@ -46,36 +47,40 @@ function Cases({ cases, all }: { cases: Case[]; all: boolean }) {
         <span>
           {ticked.length > 1 && <button aria-label="Tick one case" onClick={() => setCases(ticked.slice(0, 1))}>One</button>}
           {ticked.length < answered.length && <button aria-label="Tick every case" onClick={() => setCases(answered)}>All</button>}
-          <button onClick={() => setTrying(true)}>Try levers</button>
+          {project.solves && <button onClick={() => setSolving(true)}>Solve…</button>}
         </span>
       </h2>
-      {filed.map((one) => (
+      {own.map((one) => (
         <CaseRow key={one.name} of={one} />
       ))}
-      {tried.length > 0 && <h2>Tried</h2>}
-      {tried.map((one) => (
+      {parts.length > 0 && <h2>Parts</h2>}
+      {parts.map((one) => (
         <CaseRow key={one.name} of={one} />
       ))}
-      {trying && <TryDialog close={() => setTrying(false)} />}
+      {own.length > 0 && given.length > 0 && <h2>Archives</h2>}
+      {given.map((one) => (
+        <CaseRow key={one.name} of={one} />
+      ))}
+      {solving && <SolveDialog close={() => setSolving(false)} />}
     </section>
   )
 }
 
 function CaseRow({ of }: { of: Case }) {
-  const { cases, setCases, figures, project } = useWorkspace()
+  const { cases, setCases, figures } = useWorkspace()
   const [open, setOpen] = useState(false)
   const cancel = useCancel()
   const [first] = figuresIn(figures)
   const figure = first === undefined ? null : of.figures?.[first]
   const ticked = cases.includes(of.name)
-  const answered = of.run?.status === 'optimal'
+  const answered = isAnswered(of)
   const known = [...cases.filter((name) => name !== of.name), ...(ticked ? [] : [of.name])]
   return (
     <div className="row">
       <button className="tick" aria-pressed={ticked} aria-label={`Compare ${of.name}`} disabled={!answered || (ticked && cases.length === 1)} onClick={() => setCases(known)}>
         {ticked ? '✓' : ''}
       </button>
-      <button className="item" title={project.scenarios[of.name]?.description || of.name} onClick={() => (answered ? setCases([of.name]) : setOpen(true))}>
+      <button className="item" title={of.name} onClick={() => (answered ? setCases([of.name]) : setOpen(true))}>
         <span className="grow">{of.name}</span>
         <Mark of={of} />
         {typeof figure === 'number' && <small title={first}>{short(figure)}</small>}
@@ -115,7 +120,7 @@ const UNPAINTED: Drawn[] = ['cells', 'flows', 'sankey']
 /** The dimensions, whose labels cut every chart of the explorer at once. */
 function Dimensions({ dimensions }: { dimensions: Dimension[] }) {
   const { kept: { keep, range }, setKept, view, scope } = useWorkspace()
-  const named = use(Named)
+  const { colors } = use(Named)
   const some = Object.values(keep).some((labels) => labels.length) || Object.keys(range).length > 0
   return (
     <section aria-label="Dimensions">
@@ -125,7 +130,7 @@ function Dimensions({ dimensions }: { dimensions: Dimension[] }) {
       </h2>
       {dimensions.map((dim) => {
         const labels = dim.labels.map(String)
-        const colour = painted(labels, huesOf(dim.name, named, scope?.entry.terms))
+        const colour = painted(labels, huesOf(dim.name, colors, scope?.entry.terms))
         const listed = labels.length <= LISTED
         const kept = keep[dim.name] ?? []
         const toggled = (one: string) => (kept.includes(one) ? kept.filter((other) => other !== one) : [...kept, one])
@@ -153,15 +158,15 @@ function Dimensions({ dimensions }: { dimensions: Dimension[] }) {
   )
 }
 
-/** Solve every scenario whose files ask something that has no answer yet. */
+/** Solve every case whose files ask something that has no answer yet. */
 export function SolveAll() {
   const { known } = useWorkspace()
   const solve = useSolve()
-  const open = known.filter((one) => !one.job && (one.status?.state === 'changed' || one.status?.state === 'unsolved')).map((one) => one.name)
+  const open = unsolved(known)
   if (open.length === 0) return null
   return (
-    <button className="btn go" disabled={solve.isPending} onClick={() => solve.mutate(open.map((scenario) => ({ scenario, levers: {} })))}>
-      Solve {open.length === 1 ? open[0] : `${open.length} cases`}
+    <button className="btn go" disabled={solve.isPending} onClick={() => solve.mutate(asking(open))}>
+      Solve {open.length === 1 ? open[0]!.name : `${open.length} cases`}
     </button>
   )
 }

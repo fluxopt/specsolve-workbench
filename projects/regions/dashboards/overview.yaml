@@ -1,6 +1,12 @@
 title: Overview
 description: What the year costs in each scenario, and what makes it differ from the first.
+# Each label of it is a case, to put beside the others.
+compare: scenario
 filters: {scenario: many}
+# The view with the key figures: a row per scenario, the first number shown first.
+figures: headline
+# Every board has these colours.
+colors: {tech: {solar: yellow, wind: blue, hydro: teal, gas: orange}}
 tiles:
   - title: Key figures
     summary: figures
@@ -12,7 +18,7 @@ tiles:
     color: tech
     unit: EUR
   - title: Energy by technology
-    show: p
+    show: hours * p
     mark: bar
     x: scenario
     color: tech

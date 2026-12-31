@@ -7,7 +7,7 @@ in any of them.
 
 from __future__ import annotations
 
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Collection, Mapping, Sequence
 from datetime import datetime
 from graphlib import CycleError, TopologicalSorter
 from pathlib import Path
@@ -16,55 +16,45 @@ from typing import Any
 import polars as pl
 from pydantic import ValidationError
 
-from workbench import aggregate, places, sql, terms
+from workbench import aggregate, nature, places, sql, terms
 from workbench.project import CHANNELS, Dashboard, Line, Project, ProjectError, Tile
-from workbench.warehouse import SEARCHED, SECONDS, Warehouse
+from workbench.warehouse import SECONDS, Shapes, Warehouse
 
-#: What a summary has to be narrowed by.
-SUMMED = pl.Schema({'scenario': pl.String})
 #: How many rows a tile may have. More than a page can draw, and a sign that the view should aggregate.
 ROWS = 20_000
 
 
-def check(
-    project: Project,
-    views: Mapping[str, pl.Schema],
-    tables: Mapping[str, pl.Schema],
-    limits: Mapping[str, str],
-    aliases: Mapping[str, str],
-) -> list[str]:
-    """Every tile and filter that names a view, an entry or a column there is none of.
+def check(project: Project, views: Mapping[str, pl.Schema], shapes: Shapes, cases: Collection[str]) -> list[str]:
+    """Every tile and filter that names a view, an entry or a column there is none of, or shows what is no expression.
 
     Args:
         project: The project folder.
         views: The columns of each view that holds to the spec. A tile of
             another view is left alone, because the view is reported already.
-        tables: The columns of each entry of the spec, by its table, as ``primal.p``.
-        limits: Why a constraint is no balance, by its name.
-        aliases: The dimensions that take the labels of another, each with that other.
+        shapes: The columns of every entry and of every expression.
+        cases: The cases that a tile can hold the others against.
     """
-    problems = []
+    problems, aliases = [], nature.written(shapes.model.written).aliases
     for name, dashboard in project.dashboards.items():
         where, used = f'dashboards/{name}.yaml', []
         for at, tile in enumerate(dashboard.tiles):
-            schema = _columns(tile, views, tables, limits)
+            schema = _columns(tile, views, shapes)
             if isinstance(schema, str):
                 problems.append(f'{where}: tiles.{at}: {schema}')
             elif schema is not None:
                 used.append(schema)
                 held = {column for column, pick in dashboard.filters.items() if pick == 'one'}
-                if wrong := _unsettled(tile, schema, held, project.settings.weights) or _mismatch(
+                if wrong := _unsettled(tile, schema, held, shapes.by, _entry(tile.lasts, shapes.of)) or _mismatch(
                     tile.drawn, _made(tile, schema)
                 ):
                     problems.append(f'{where}: tiles.{at}: {wrong}')
-                elif tile.against is not None and tile.against not in project.scenarios:
-                    problems.append(f'{where}: tiles.{at}: against: scenarios/{tile.against}.yaml does not exist')
+                elif tile.against is not None and tile.against not in cases:
+                    problems.append(f"{where}: tiles.{at}: against: there is no case '{tile.against}'")
                 elif nowhere := places.missing(project, tile, aliases):
                     problems.append(f'{where}: tiles.{at}: {nowhere}')
                 else:
                     for line in tile.crossing:
-                        found = _columns(Tile(title='A line', show=line.show), views, tables, limits)
-                        if wrong := _amiss(project, tile, schema, line, found, held):
+                        if wrong := _amiss(project, tile, schema, line, shapes, held):
                             problems.append(f'{where}: tiles.{at}: {wrong}')
             elif tile.view not in project.views:
                 problems.append(f'{where}: tiles.{at}: views/{tile.view}.sql does not exist')
@@ -74,27 +64,26 @@ def check(
     return problems
 
 
-def _columns(
-    tile: Tile, views: Mapping[str, pl.Schema], tables: Mapping[str, pl.Schema], limits: Mapping[str, str]
-) -> pl.Schema | dict[str, pl.DataType] | str | None:
+def _columns(tile: Tile, views: Mapping[str, pl.Schema], shapes: Shapes) -> pl.Schema | str | None:
     """The columns *tile* may name, why there are none, or ``None`` for a view that is not among *views*."""
     if tile.text is not None:
         return pl.Schema()
     if tile.summary:
-        return SUMMED
+        return pl.Schema({shapes.by: pl.String})
     if tile.show is None:
         return views.get(tile.view)
-    names = [tile.show] if '.' in tile.show else [f'{schema}.{tile.show}' for schema in SEARCHED]
-    found = next((tables[name] for name in names if name in tables), None)
-    if found is None:
-        if tile.show.startswith('terms.') and (why := limits.get(tile.show.removeprefix('terms.'))):
-            return f'show: {why}'
-        also = f". Its price is 'dual.{tile.show}'" if f'dual.{tile.show}' in tables else ''
-        also += f", and what balances in it is 'terms.{tile.show}'" if f'terms.{tile.show}' in tables else ''
-        return f"show: the spec has no '{tile.show}'{also}"
-    if 'value' not in found:
-        return f"show: '{tile.show}' is a list of labels, and has no value to draw"
-    return {'scenario': pl.String(), **{name: dtype for name, dtype in found.items() if name != 'run'}}
+    found = _entry(tile.show, shapes.of)
+    return f'show: {found}' if isinstance(found, str) else found
+
+
+def _entry(show: str | None, columns: Callable[[str], pl.Schema]) -> pl.Schema | str | None:
+    """The *columns* of an entry or an expression, or why there are none."""
+    if show is None:
+        return None
+    try:
+        return columns(show)
+    except ProjectError as error:
+        return str(error)
 
 
 def _made(tile: Tile, schema: Mapping[str, pl.DataType]) -> Mapping[str, pl.DataType]:
@@ -121,7 +110,32 @@ def _mismatch(tile: Tile, schema: Mapping[str, pl.DataType]) -> str | None:
     return f"a tile with mark '{tile.mark}' needs {needs}, and '{value(tile, schema)}' is text"
 
 
-def _unsettled(tile: Tile, schema: Mapping[str, pl.DataType], held: set[str], weights: Mapping[str, str]) -> str | None:
+def _alternatives(tile: Tile, by: str) -> str | None:
+    """What *tile* makes of the cases as if they were parts of something, or came one after another. They are alternatives."""
+    if by in (tile.duration or []):
+        return f'duration: one {by} is an alternative to another, so none lasts longer than another'
+    if tile.over.get(by) == 'sum':
+        return f'over: one {by} is an alternative to another, so they do not add up'
+    if tile.duration and by in tile.over:
+        return f"over: a duration curve is of one {by}. Name '{by}' as color or facet, or hold it with 'at'"
+    if tile.against and by in tile.over:
+        return f"over: 'against' holds each {by} against another, so they cannot be put together first"
+    if tile.against and _listed(tile.at.get(by)) == [tile.against]:
+        return f"at: '{tile.against}' is held 'against' itself. Name another one"
+    if tile.to and by in (tile.x, tile.to):
+        return f'to: nothing runs from one {by} to another. Give each a chart of its own with facet'
+    if tile.mark == 'map' and tile.color == by:
+        return f'color: a pie has the parts of a whole, and no {by} is part of another. Give each a map with facet'
+    return None
+
+
+def _unsettled(
+    tile: Tile,
+    schema: Mapping[str, pl.DataType],
+    held: set[str],
+    by: str,
+    lasts: Mapping[str, pl.DataType] | str | None = None,
+) -> str | None:
     """What *tile* says of a dimension that the entry does not have or that is of another kind, or the first it leaves open.
 
     Adding a dimension up unasked draws a number nobody meant, so it is refused.
@@ -130,7 +144,8 @@ def _unsettled(tile: Tile, schema: Mapping[str, pl.DataType], held: set[str], we
         tile: A tile of an entry. One of a view has nothing to settle.
         schema: The entry's columns.
         held: What a filter holds at one label.
-        weights: The parameter that each dimension counts by, as project.yaml has it.
+        by: The column that tells one case from another.
+        lasts: The columns of what says how long a number of a duration curve lasts, or why there are none.
     """
     if tile.show is None:
         return None
@@ -141,6 +156,8 @@ def _unsettled(tile: Tile, schema: Mapping[str, pl.DataType], held: set[str], we
     ):  # fmt: skip
         if wrong := [column for column in named if column not in dims]:
             return f"{key}: {tile.show} has no dimension '{wrong[0]}'. It has: {', '.join(dims)}"
+    if wrong := _alternatives(tile, by):
+        return wrong
     if tile.show.startswith('terms.') and terms.TERM in tile.over:
         return (
             f'over: all the terms of {tile.show.removeprefix("terms.")} come to nothing together. '
@@ -150,10 +167,14 @@ def _unsettled(tile: Tile, schema: Mapping[str, pl.DataType], held: set[str], we
         return wrong
     if lasting and 'duration' in schema:
         return f"{tile.show} has a dimension 'duration' of its own, which a curve over how long cannot have beside it"
-    if wrong := [dim for dim in lasting if dim not in weights and not _is_scale(schema[dim])]:
+    if isinstance(lasts, str):
+        return f'lasts: {lasts}'
+    if wrong := [dim for dim in _dims(lasts or {}) if dim not in dims]:
+        return f"lasts: {tile.lasts} has a dimension '{wrong[0]}', and {tile.show} has none"
+    if wrong := [dim for dim in lasting if dim not in (lasts or {}) and not _is_scale(schema[dim])]:
         return (
             f"duration: the labels of '{wrong[0]}' are names, and nothing says how long one lasts. "
-            "Say so with 'weights' in project.yaml, or put it together with 'over'"
+            "Say so with 'lasts', as a parameter that has it, or put it together with 'over'"
         )
     if wrong := _parted(tile, schema):
         return wrong
@@ -172,9 +193,7 @@ def _loose(tile: Tile, dims: Sequence[str], held: set[str]) -> list[str]:
     return [column for column in dims if column not in shown | one]
 
 
-def _crossed(
-    tile: Tile, line: Line, schema: Mapping[str, pl.DataType] | str, held: set[str], weights: Mapping[str, str]
-) -> Tile:
+def _crossed(tile: Tile, line: Line, schema: Mapping[str, pl.DataType] | str, held: set[str], by: str) -> Tile:
     """*line* over *tile* as a tile of its own, which has one number at each place across a panel.
 
     Args:
@@ -182,7 +201,7 @@ def _crossed(
         line: One of its lines.
         schema: The columns of the entry of the line, or why there are none.
         held: What a filter holds at one label.
-        weights: The parameter that each dimension counts by, as project.yaml has it.
+        by: The column that tells one case from another.
 
     Raises:
         ProjectError: What the line says of a dimension that its entry does not have, or the first it leaves open.
@@ -196,30 +215,26 @@ def _crossed(
         raise ProjectError(f'lines: {line.name}: {error.errors()[0]["msg"].removeprefix("Value error, ")}') from error
     held = held - one.at.keys()
     if loose := _loose(one, dims, held):
-        how = 'mean' if loose[0] == 'scenario' else 'sum'
+        how = 'mean' if loose[0] == by else 'sum'
         raise ProjectError(
             f"lines: nothing says what {line.name} does with '{loose[0]}', and a line has one number at each place. "
             f"Put it together, as {{show: {line.show}, over: {{{loose[0]}: {how}}}}}, or hold it at one label with 'at'"
         )
-    if wrong := _unsettled(one, schema, held, weights):
+    if wrong := _unsettled(one, schema, held, by):
         raise ProjectError(f'lines: {line.name}: {wrong}')
     return one
 
 
 def _amiss(
-    project: Project,
-    tile: Tile,
-    schema: Mapping[str, pl.DataType],
-    line: Line,
-    found: Mapping[str, pl.DataType] | str,
-    held: set[str],
+    project: Project, tile: Tile, schema: Mapping[str, pl.DataType], line: Line, shapes: Shapes, held: set[str]
 ) -> str | None:
     """What keeps *line* from being drawn over *tile*, as far as that is known before anything is solved."""
+    found = _entry(line.show, shapes.of)
     try:
-        one = _crossed(tile, line, found, held, project.settings.weights)
+        one = _crossed(tile, line, found, held, shapes.by)
     except ProjectError as error:
         return str(error)
-    unit, other = _unit(tile, schema, project), _unit(one, found, project)
+    unit, other = _unit(tile, schema, shapes, project), _unit(one, found, shapes, project)
     return _unlike(tile, line, unit, other) if unit and other and unit != other else None
 
 
@@ -230,12 +245,11 @@ def _unlike(tile: Tile, line: Line, unit: str, other: str) -> str:
     )
 
 
-def _unit(tile: Tile, schema: Mapping[str, pl.DataType], project: Project) -> str | None:
-    """What *tile* is in, where that is what project.yaml says of its entry: a sum over a time makes something else of it."""
-    settings = project.settings
-    if any(how == 'sum' and (dim in settings.weights or _is_scale(schema[dim])) for dim, how in tile.over.items()):
+def _unit(tile: Tile, schema: Mapping[str, pl.DataType], shapes: Shapes, project: Project) -> str | None:
+    """What *tile* is in, where that is what its entry is in: a sum over a time makes something else of it."""
+    if any(how == 'sum' and _is_scale(schema[dim]) for dim, how in tile.over.items()):
         return None
-    return settings.unit(tile.show if tile.show.startswith(('dual.', 'terms.')) else f'.{tile.show.rpartition(".")[2]}')
+    return shapes.unit(tile.show, project.units)
 
 
 def _parted(tile: Tile, schema: Mapping[str, pl.DataType]) -> str | None:
@@ -346,11 +360,8 @@ class Page:
         self.warehouse, self.dashboard = warehouse, dashboard
         self.tiles = [tile for tile in dashboard.tiles if tile.text is None]
         self.schemas = {_named(tile): self._schema(tile) for tile in self.tiles}
-        self.schemas |= {
-            (None, line.show): self._schema(Tile(title='A line', show=line.show))
-            for tile in self.tiles
-            for line in tile.crossing
-        }
+        beside = [one for tile in self.tiles for one in (tile.lasts, *(line.show for line in tile.crossing)) if one]
+        self.schemas |= {(None, show): self._schema(Tile(title='Another', show=show)) for show in beside}
         self.drawn = self._drawn()
         self.parts = {show: warehouse.parts(show.removeprefix('terms.')) for show in self._balances()}
         self.present = {column: self._present(column) for column in {**dashboard.filters, **self.drawn}}
@@ -378,14 +389,11 @@ class Page:
     def _schema(self, tile: Tile) -> pl.Schema | str:
         """The columns *tile* may name, or why there are none."""
         if tile.summary:
-            return SUMMED
+            return pl.Schema({self.warehouse.by: pl.String})
         try:
             if tile.show is None:
                 return self.warehouse.query(f'from {sql.name(tile.view)}', limit=0).schema
-            stored = self.warehouse.columns(self.warehouse.named(tile.show))
-            return pl.Schema(
-                {'scenario': pl.String, **{name: dtype for name, dtype in stored.items() if name != 'run'}}
-            )
+            return _entry(tile.show, lambda show: self.warehouse.columns(self.warehouse.named(show)))
         except ProjectError as error:
             return str(error)
 
@@ -400,18 +408,17 @@ class Page:
             if show in self.parts and column == terms.TERM:
                 found |= {one.name for one in self.parts[show]}
             elif not isinstance(schema, str) and column in schema:
-                source = sql.name(view) if view else self._table(column)
                 rows = self.warehouse.query(
-                    f'select distinct {sql.name(column)} as label from {source}', seconds=SECONDS
+                    f'select distinct {sql.name(column)} as label {self._where(view, column)}', seconds=SECONDS
                 )
                 found |= set(rows['label'].drop_nulls())
         return sorted(found)
 
-    def _table(self, column: str) -> str:
-        """Where the labels of an entry's *column* are, as SQL."""
-        if column in ('scenario', self.warehouse.slices):
-            return 'scenarios' if column == 'scenario' else 'solves'
-        return sql.table(f'source.{column}')
+    def _where(self, view: str | None, column: str) -> str:
+        """Where the labels of a *column* are, as SQL: in the view that has it, or beside the entries."""
+        if view or column == self.warehouse.by:
+            return f'from {sql.name(view or "cases")}'
+        return self.warehouse.labels(column)
 
     def _drawn(self) -> dict[str, None]:
         """Every column a chart reads as labels: all but the number it draws, and a scale such as a time."""
@@ -442,7 +449,8 @@ class Page:
             return {'problem': schema}
         kept = {one['column']: one['chosen'] for one in filters if one['column'] in schema}
         one = {column for column, labels in kept.items() if len(labels) == 1 and column not in tile.at}
-        if wrong := _unsettled(tile, schema, one, self.warehouse.project.settings.weights):
+        lasts = self.schemas.get((None, tile.lasts)) if tile.lasts else None
+        if wrong := _unsettled(tile, schema, one, self.warehouse.by, lasts):
             return {'problem': wrong}
         said = {}
         try:
@@ -451,6 +459,7 @@ class Page:
             else:
                 drawn = aggregate.draw(self.warehouse, tile, kept, ROWS + 1)
                 rows, said = drawn.rows, {'said': drawn.said, 'mind': drawn.mind, 'measured': drawn.unit}
+                said |= {'instead': drawn.instead} if drawn.instead else {}
                 said |= {'lasting': drawn.lasting} if tile.duration else {}
                 said |= {'rate': drawn.rate} if tile.mark == 'map' else {}
                 said |= {'terms': terms.told(self.parts[tile.show])} if tile.show in self.parts else {}
@@ -472,7 +481,7 @@ class Page:
         kept = {} if isinstance(schema, str) else {f['column']: f['chosen'] for f in filters if f['column'] in schema}
         held = {column for column, labels in kept.items() if len(labels) == 1}
         try:
-            one = _crossed(tile, line, schema, held, self.warehouse.project.settings.weights)
+            one = _crossed(tile, line, schema, held, self.warehouse.by)
             found = aggregate.draw(self.warehouse, one, kept, ROWS + 1)
             if found.unit and chart.unit and found.unit != chart.unit:
                 raise ProjectError(_unlike(tile, line, chart.unit, found.unit))
@@ -482,9 +491,7 @@ class Page:
             return {'name': line.name, 'problem': str(error)}
         mind = [words for words in found.mind if words not in chart.mind]
         if not (found.unit and chart.unit):
-            mind.append(
-                f"Whether it is in what {tile.show} is in is not known, because 'units' in project.yaml does not say."
-            )
+            mind.append(f'Whether it is in what {tile.show} is in is not known, because units.yaml does not say.')
         if found.rows.is_empty():
             mind.append('It has no row for this selection, so it is not drawn.')
         said = '' if found.said == chart.said else found.said
@@ -508,7 +515,7 @@ def _select(tile: Tile, kept: Mapping[str, list[Any]]) -> str:
 def problem(tile: Tile, rows: pl.DataFrame) -> str | None:
     """Why *tile* cannot draw *rows*: too many, a column that is not there, or several numbers drawn as one.
 
-    Five scenarios stacked into one bar look like one scenario that costs five
+    Five cases stacked into one bar look like one case that costs five
     times as much, so rows that no channel tells apart are refused.
     """
     if rows.height > ROWS:
@@ -563,12 +570,12 @@ def _labelled(tile: Tile, schema: Mapping[str, pl.DataType]) -> list[str]:
 
 
 def labelled(warehouse: Warehouse, column: str, present: list[Any]) -> list[Any]:
-    """*present* in the column's own order: the scenarios' as named, a dimension's binding, or as they are.
+    """*present* in the column's own order: the cases' as every page has them, a dimension's source, or as they are.
 
     A label no row has is in it too, so that a chart gives the others the same
     colours once it is there.
     """
-    if column == 'scenario':
+    if column == warehouse.by:
         known = warehouse.order
     elif (part := _part(column)) != column and part in aggregate.PARTS:
         known = list(aggregate.PARTS[part].labels)

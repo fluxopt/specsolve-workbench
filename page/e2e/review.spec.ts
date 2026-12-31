@@ -91,7 +91,7 @@ test('a view that is another query changes the charts of it, on each board that 
 
 test('each side is over the results of its time, and says so', async ({ page, request }) => {
   const write = await drafted(request, 'results')
-  write('scenarios/cheap_solar.yaml', (text) => text.replace('0.6', '0.2'))
+  write('data/scenario.csv', (text) => text.replace('cheap_solar,reference,0.6', 'cheap_solar,reference,0.2'))
   await review(page, 'results')
   await region(page, 'What it does').getByRole('button', { name: 'Solve cheap_solar' }).click()
   await expect(region(page, 'What it does')).toContainText('What moved', { timeout: 60_000 })
@@ -117,7 +117,7 @@ test('tiles that only moved are not drawn again', async ({ page, request }) => {
 
 test('what could not be read before is said, and the board is drawn as it is', async ({ page, request }) => {
   await drafted(request, 'unread')
-  await page.route('**/api/changes?*', (route) => route.fulfill({ json: { commit: 'abc', branch: true, files: [{ path: 'dashboards/pathway.yaml', state: 'changed', diff: [], left: 0 }], scenarios: [], boards: ['pathway'] } }))
+  await page.route('**/api/changes?*', (route) => route.fulfill({ json: { commit: 'abc', branch: true, files: [{ path: 'dashboards/pathway.yaml', state: 'changed', diff: [], left: 0 }], cases: [], boards: ['pathway'] } }))
   await page.route('**/api/changes/*/pathway?*', async (route) => {
     const board = await (await request.get('/drafts/unread/api/dashboards/pathway?scenario=base')).json()
     await route.fulfill({ json: { title: 'Pathway', by: [], tiles: board.tiles.map((now: object) => ({ by: [], was: null, now })), same: 0, moved: 0, labels: board.labels, apart: false, unread: 'dashboards/pathway.yaml: tiles.0.shows: Extra inputs are not permitted' } })

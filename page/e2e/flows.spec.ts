@@ -17,7 +17,7 @@ interface Answer {
 }
 type Point = [number, number]
 const figure = (page: Page, of: string) => page.locator(`main figure.${of}`)
-const FLOWS = '/#/explore?show=primal.flow&mark=flows&x=origin&color=zone&over.snapshot=sum&case=base'
+const FLOWS = '/#/explore?show=hours%20*%20flow&mark=flows&x=origin&color=zone&over.snapshot=sum&case=base'
 const SANKEY = FLOWS.replace('mark=flows', 'mark=sankey')
 
 /** The page at *path*, with the answer to its tile changed by *change*, and that answer. */
@@ -65,7 +65,7 @@ const between = (a: Point, b: Point, t: number): Point => [a[0] + (b[0] - a[0]) 
 const nameOf = (row: Row) => `${row.origin} to ${row.zone}`
 
 test('a click draws what each zone sends to another, and every arrow says so', async ({ page }) => {
-  await page.goto('/#/explore?show=flow&case=base&case=more_grid')
+  await page.goto('/#/explore?show=hours%20*%20flow&case=base&case=more_grid')
   const asked = page.waitForResponse((response) => response.url().endsWith('/api/tile') && response.request().postData()!.includes('"to":"zone"'))
   await page.getByRole('button', { name: 'Flows', exact: true }).click()
   const { rows }: Answer = await (await asked).json()
@@ -73,7 +73,7 @@ test('a click draws what each zone sends to another, and every arrow says so', a
   await expect(column(page, 'zone')).toContainText('To')
   await expect(column(page, 'scenario')).toContainText('Panels')
   await expect(column(page, 'snapshot')).toContainText('sum of all')
-  await expect(page.locator('main')).toContainText('Added up over snapshot (1460, counted by hours). So MW become MWh.')
+  await expect(page.locator('main')).toContainText('Added up over snapshot (1460).')
   await expect(figure(page, 'map')).toHaveCount(2)
   const first = figure(page, 'map').first()
   const sent = rows.filter((row) => row.scenario === 'base' && (row.value as number) > 100)
@@ -240,7 +240,7 @@ test('without a line that carries anything there is nothing to draw, and that is
 const total = (rows: Row[], some: (row: Row) => boolean) => rows.filter(some).reduce((sum, row) => sum + (row.value as number), 0)
 
 test('a Sankey has a ribbon each, and a pixel is worth the same in every panel', async ({ page }) => {
-  await opened(page, '/#/explore?show=output&case=base&case=no_trade', ({ rows }) => rows.forEach((row) => (row.value = (row.value as number) * (row.scenario === 'base' ? 1 : 0.4))))
+  await opened(page, '/#/explore?show=hours%20*%20output&case=base&case=no_trade', ({ rows }) => rows.forEach((row) => (row.value = (row.value as number) * (row.scenario === 'base' ? 1 : 0.4))))
   const asked = page.waitForResponse((response) => response.url().endsWith('/api/tile') && response.request().postData()!.includes('"sankey"'))
   await page.getByRole('button', { name: 'Sankey', exact: true }).click()
   const { rows }: Answer = await (await asked).json()
@@ -369,10 +369,10 @@ test('on a phone both fit the page', async ({ page }) => {
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390)
 })
 
-const dim = (name: string, more: Partial<Dimension> = {}): Dimension => ({ name, kind: 'text', swept: false, description: '', labels: ['a', 'b', 'c'], stands: null, placed: false, ...more })
+const dim = (name: string, more: Partial<Dimension> = {}): Dimension => ({ name, kind: 'text', swept: false, description: '', labels: ['a', 'b', 'c'], counted: null, placed: false, ...more })
 const DIMS = Object.fromEntries([dim('origin', { placed: true }), dim('zone', { placed: true }), dim('fuel'), dim('snapshot', { kind: 'number', labels: [0, 1, 2] })].map((one) => [one.name, one]))
-const entryOf = (table: string, dims: string[], how: How = 'sum') => ({ table, dims, usual: Object.fromEntries(dims.map((one) => [one, { how, why: null }])), scenarios: [] }) as unknown as Entry
-const SCOPE: Scope = { entry: entryOf('primal.flow', ['origin', 'zone', 'snapshot']), dims: DIMS, cases: ['base', 'high'], keep: {}, range: {} }
+const entryOf = (table: string, dims: string[], how: How = 'sum') => ({ table, dims, usual: Object.fromEntries(dims.map((one) => [one, { how, why: null }])), only: [] }) as unknown as Entry
+const SCOPE: Scope = { entry: entryOf('primal.flow', ['origin', 'zone', 'snapshot']), dims: DIMS, by: 'scenario', cases: ['base', 'high'], keep: {}, range: {} }
 const OUTPUT: Scope = { ...SCOPE, entry: entryOf('expression.output', ['fuel', 'snapshot', 'zone']) }
 const LINE: View = { show: 'primal.flow', mark: 'line', x: 'snapshot', color: 'scenario', facet: null, sorted: [], at: {}, over: { origin: 'sum', zone: 'sum' }, every: {}, against: null }
 for (const [name, mark, before, scope, after] of [
@@ -389,7 +389,7 @@ for (const [name, mark, before, scope, after] of [
     expect(view).toMatchObject({ mark, sorted: [], ...after })
     const tile = tileOf(view, scope)
     expect(tile).toMatchObject({ mark: mark === 'flows' ? 'map' : 'sankey', x: after.x, to: after.color, color: null, y: null, facet: after.facet })
-    const back = viewOf(tile, [])
+    const back = viewOf(tile, [], 'scenario')
     const of = { ...scope, cases: back.cases }
     expect(tileOf(settled({ ...back.view, show: view.show }, of), of), 'and a tile of a board is opened as it was').toEqual(tile)
   })

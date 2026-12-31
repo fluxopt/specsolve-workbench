@@ -5,7 +5,6 @@ select
   sum(value) filter (generator = 'solar') as solar,
   sum(value) filter (generator = 'wind') as wind,
   sum(value) filter (generator = 'gas') as gas
-from scenarios
-join total using (run)
+from total
 group by all
 order by scenario, year

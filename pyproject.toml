@@ -5,7 +5,7 @@ build-backend = "hatchling.build"
 [project]
 name = "specsolve-workbench"
 version = "0.1.0"
-description = "Run a specsolve model from a project folder: SQL bindings, scenarios, stored runs, dashboards and a page."
+description = "Run a specsolve model from a project folder: sources as tables or SQL, stored runs, dashboards and a page."
 readme = "README.md"
 requires-python = ">=3.12"
 license = "MIT"
@@ -33,7 +33,7 @@ dev = ["httpx>=0.27", "pytest>=8", "pytest-xdist>=3.6", "ruff>=0.12"]
 
 # No release of specsolve reads mathspec 0.5 yet, so this is a commit of its main.
 [tool.uv.sources]
-specsolve = { git = "https://github.com/fluxopt/specsolve", rev = "2f17ea10398c897ba6388dedf716fe5322ab9053" }
+specsolve = { git = "https://github.com/fluxopt/specsolve", rev = "4145117d4377632505800c767a8c399c98056514" }
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/workbench"]

@@ -35,7 +35,7 @@ function App() {
   const Page = PAGES[tab]
   const done = () => (setFind(''), setOpen(false))
   return (
-    <Named value={project.colors}>
+    <Named value={project}>
       <Top find={find} setFind={(text) => (setFind(text), setOpen(text !== '' || open))} toggle={() => setOpen(!open)} open={open} done={done} />
       <div className={tab === 'explore' ? 'app' : 'app plainly'}>
         <aside id="left" className={open ? 'left open' : 'left'} aria-label="Cases and model">
@@ -158,7 +158,7 @@ function Away() {
 function Checked() {
   const { data } = useCheck()
   if (!data?.length) return null
-  return <Problems error={data.map(({ problem, scenarios }) => problem + (scenarios.length ? ` (in ${scenarios.join(', ')})` : '')).join('\n')} />
+  return <Problems error={data.join('\n')} />
 }
 
 if (!window.location.hash) go(link('boards'), true)

@@ -14,39 +14,85 @@ export interface Table {
   rows: Row[]
 }
 
-export type Value = string | number | boolean
-export interface Lever {
-  default: Value
-  choices: Value[]
-  description: string
-}
 export interface Project {
   name: string
-  levers: Record<string, Lever>
-  scenarios: Record<string, { description: string; levers: Record<string, Value>; patches: string[] }>
+  /** What tells one case from another: the dimension that the overview compares, or `run`. */
+  by: string
+  /** Whether it has a model to solve, and is no folder of archives alone. */
+  solves: boolean
   views: string[]
   dashboards: Record<string, string>
   /** The colour a label is given by name, by dimension. */
   colors: Record<string, Record<string, string>>
+  /** The case that comes first and that others are held against, if the project names one. */
+  reference: string | null
 }
 
-export interface Status {
-  scenario: string
+/** The labels to solve of each dimension that is not solved whole. */
+export type Select = Record<string, string[]>
+/** What is put beside another: a run, or what a run has at one label of what is compared. */
+export interface Listed {
+  case: string
+  /** The run it is from, as every question to the server takes it, or `null` before it is solved. */
   run: string | null
+  /** The one of what is compared that it is, or `null` where all of a run is the case. */
+  label: string | null
+  /** What was asked, or what would have to be. */
+  select: Select
   status: string | null
-  state: 'current' | 'changed' | 'unsolved' | 'refused'
-  problems?: string[]
-}
-export interface Run {
-  run: string
-  status: string
+  /** Whether it has a solution, as one that was stopped early may have too. */
+  answered: boolean
+  /** The constraints and bounds that exclude a solution. */
   conflict: string | null
-  asked: Record<string, { levers: Record<string, Value>; at: string; commit: string | null }>
+  /** How many labels were solved as one with it, itself included. */
+  together: number
+  at: string | null
+  /** Whether it is an archive that was not solved here. */
+  given: boolean
+}
+export type Status = Listed & { state: 'current' | 'changed' | 'unsolved' | 'given' | 'refused'; problems?: string[] }
+/** What a solve goes along, as `EachLabel` or `EachWindow` of specsolve writes it. */
+export interface Axis {
+  each: 'label' | 'window'
+  dim: string
+  horizon?: number | number[]
+  lookahead?: number
+  /** The variable that each parameter is taken from, in the solve before. */
+  carry?: Record<string, string>
+  key_name?: string
+}
+/** The arguments of a solve beside the spec and its sources, by the names that specsolve has for them. */
+export interface Arguments {
+  over: Axis | null
+  solver_name: string
+  solver_options: Record<string, unknown> | null
+  start: 'previous' | null
+}
+/** A dimension that a solve can be of a part of, or go along. */
+export interface Choice {
+  name: string
+  /** Its labels, in order. */
+  labels: string[]
+  ordered: boolean
+  /** Whether no two of its labels are tied, so that some of them have the answers that they have among all. */
+  apart: boolean
+  /** Whether its labels are few enough for a solve of each. */
+  few: boolean
+  /** Why it cannot be solved window by window. */
+  tied: string | null
+  /** How many labels a window has to look ahead at least. */
+  ahead: number
+  /** The variables that each parameter can be taken from in the solve before. */
+  carries: Record<string, string[]>
+}
+export interface Solving {
+  digest: string | null
+  arguments: Arguments
+  dimensions: Choice[]
 }
 export interface Job {
   id: number
-  scenario: string
-  levers: Record<string, Value>
+  select: Select
   label: string
   state: 'queued' | 'running' | 'done' | 'failed' | 'cancelled'
   run: string | null
@@ -65,10 +111,13 @@ export interface Entry {
   uses: string[]
   file: string | null
   text: string | null
-  scenarios: string[]
+  /** The models that have it, where that is not all of them. */
+  only: string[]
+  /** Whether it is one for all cases that were solved together, because its model does not tell them apart there. */
+  whole: boolean
   /** How it is put together over each dimension, and why, where its maths says so. */
   usual: Record<string, { how: How; why: string }>
-  /** What it is in, where project.yaml says so. */
+  /** What it is in, where units.yaml says so. */
   unit: string | null
   /** What an equation adds up, in order, once it is solved. */
   terms: Terms | null
@@ -81,8 +130,8 @@ export interface Dimension {
   swept: boolean
   description: string
   labels: Cell[]
-  /** The parameter that says how many each label stands for. */
-  stands: string | null
+  /** The parameter that the model counts each label by, as a typical day by the days it stands for. */
+  counted: string | null
   /** Whether a file under `places/` says where each label is, so that a map can be drawn. */
   placed: boolean
 }
@@ -116,7 +165,9 @@ export interface Tile {
   over: Record<string, How>
   /** The dimensions whose numbers a duration curve sorts, over how long each lasts. */
   duration: string[] | null
-  /** The scenario that the others are held against: what is drawn is the change from it. */
+  /** How long each of them lasts: a parameter that has it, or an expression. */
+  lasts: string | null
+  /** The case that the others are held against: what is drawn is the change from it. */
   against: string | null
   /** Other entries as lines over the chart, by name or with what they do otherwise. A file has them, and the page keeps them. */
   lines: (string | { show: string; title: string; at: Record<string, Cell | Cell[]>; over: Record<string, How> })[]
@@ -136,6 +187,8 @@ export interface Drawing {
   /** What was done to the numbers, and what there is to mind in them. */
   said?: string
   mind?: string[]
+  /** The expression that counts each label as often as the model does, where these numbers do not. */
+  instead?: string
   /** What the numbers are in, and what the length of a duration curve is in. */
   measured?: string
   lasting?: string
@@ -170,7 +223,7 @@ export interface Board {
   tiles: { was: number | null; tile: Tile }[]
 }
 
-/** How far an entry is from what it is in another case, as `effects.py` has it: whole, or at the label its change is in. */
+/** How far an entry, which is the title of the tile, is from what it is in another case, as `effects.py` has it: whole, or at the label its change is in. */
 export interface Move {
   tile: Tile
   at: Row
@@ -182,12 +235,27 @@ export interface Move {
   share: number
 }
 
+/** How one input of a case is another than in the first, as `effects.py` has it. */
+export interface Given {
+  name: string
+  rows: number
+  of: number
+  /** The label by its dimension, where all of those rows are at one. */
+  at: Row
+  before: number | null
+  after: number | null
+  /** What each number is multiplied by, where that is the same for all of them. */
+  times: number | null
+}
+
 export interface Comparison {
+  /** What tells each of them from every other, as `run` of a case. */
   runs: [string, string]
-  levers: Record<string, [Value, Value]>
+  /** Whether each of them has a solution. */
+  answered: [boolean, boolean]
   spec: string[]
   sources: Record<string, (Table & { height: number }) | null>
-  objective: Table
+  records: Table
   figures: Table | null
   quantities: Move[]
   prices: Move[]
@@ -201,7 +269,7 @@ export interface Changes {
   commit: string
   branch: boolean
   files: { path: string; state: 'added' | 'changed' | 'removed'; diff: string[]; left: number }[]
-  scenarios: { scenario: string; state: 'added' | 'changed' | 'removed'; before: Asking | null; now: Asking | null }[]
+  cases: { case: string; state: 'added' | 'changed' | 'removed'; before: Asking | null; now: Asking | null }[]
   /** The boards that are written otherwise or draw a view that is, by the names of their files. */
   boards: string[]
 }
@@ -222,8 +290,8 @@ export interface ChangedBoard {
   apart: boolean
   unread: string | null
 }
-/** The run that would answer a scenario, and whether it is there, or why there can be none. */
-export type Asking = { run: string; solved: boolean } | { problems: string[] }
+/** The run that answers a case, or `null` where nobody has solved it, or why there can be none. */
+export type Asking = { run: string | null } | { problems: string[] }
 
 /** What an agent was asked in a draft, and what it has said so far. */
 export interface Task {
@@ -316,10 +384,12 @@ export const client = new QueryClient({
 })
 
 export const useProject = () => useQuery({ queryKey: ['project'], queryFn: () => call<Project>('project') })
-export const useCheck = () =>
-  useQuery({ queryKey: ['check'], queryFn: () => call<{ problem: string; scenarios: string[] }[]>('check') })
+export const useCheck = () => useQuery({ queryKey: ['check'], queryFn: () => call<string[]>('check') })
 export const useStatus = () => useQuery({ queryKey: ['status'], queryFn: () => call<Status[]>('status') })
-export const useRuns = () => useQuery({ queryKey: ['runs'], queryFn: () => call<Run[]>('runs') })
+/** Every case, before anybody has asked whether its run is still the answer, which takes longer. */
+export const useCases = () => useQuery({ queryKey: ['cases'], queryFn: () => call<Listed[]>('cases') })
+/** How the project is solved, and what else it could be. */
+export const useSolving = () => useQuery({ queryKey: ['solving'], queryFn: () => call<Solving>('solving') })
 
 export const waiting = (job: Job) => job.state === 'queued' || job.state === 'running'
 
@@ -333,10 +403,13 @@ export const useJobs = () =>
 
 export const useEntries = () =>
   useQuery({ queryKey: ['entries'], queryFn: () => call<{ entries: Entry[]; dimensions: Dimension[] }>('entries') })
+/** An expression over the entries, as an entry itself. */
+export const useExpression = (text: string | null) =>
+  useQuery({ queryKey: ['expression', text], queryFn: () => call<Entry>(`expression?${new URLSearchParams({ text: text! })}`), enabled: text !== null })
 export const useFigures = () => useQuery({ queryKey: ['figures'], queryFn: () => call<(Table & { note: string }) | null>('figures') })
 
 /**
- * One tile over the runs, with *cases* naming the runs that `scenario` tells apart where it is not every scenario.
+ * One tile over the runs, with *cases* naming those it draws where that is not every one there is.
  *
  * Until it is there it is the tile before, where that is of the same entry: a chart never stands under another's name.
  */
@@ -352,10 +425,10 @@ export const useChanges = (since: 'HEAD' | 'main') =>
   useQuery({ queryKey: ['changes', since], queryFn: () => call<Changes | null>(`changes?since=${since}`), staleTime: 20_000 })
 
 /** A board that has changed, there or removed, as it was beside what it is, of some *cases*. */
-export const useChangedBoard = (since: 'HEAD' | 'main', name: string, cases: string[]) =>
+export const useChangedBoard = (since: 'HEAD' | 'main', name: string, by: string, cases: string[]) =>
   useQuery({
-    queryKey: ['changes', since, name, cases],
-    queryFn: () => call<ChangedBoard>(`changes/${since}/${encodeURIComponent(name)}?${new URLSearchParams(cases.map((one) => ['scenario', one]))}`),
+    queryKey: ['changes', since, name, by, cases],
+    queryFn: () => call<ChangedBoard>(`changes/${since}/${encodeURIComponent(name)}?${new URLSearchParams(cases.map((one) => [by, one]))}`),
   })
 
 /** The drafts of the project, wherever this page is. */
@@ -403,7 +476,7 @@ const after = (then: () => Promise<unknown>) => (_: unknown, error: Error | null
 
 /** Everything that a file or a finished solve may have changed is read again. */
 export const refresh = () => client.invalidateQueries({ predicate: ({ queryKey }) => queryKey[0] !== 'jobs' })
-/** The same, done once what is *first* on screen is there. The rest asks every scenario again, which takes longer. */
+/** The same, done once what is *first* on screen is there. The rest asks every case again, which takes longer. */
 const reread = (first: string) => {
   void client.invalidateQueries({ predicate: ({ queryKey }) => queryKey[0] !== 'jobs' && queryKey[0] !== first })
   return client.invalidateQueries({ queryKey: [first] })
@@ -475,12 +548,6 @@ export const usePin = () =>
     onSettled: after(() => reread('dashboard')),
   })
 
-export const useSaveScenario = () =>
-  useMutation({
-    mutationFn: ({ name, scenario }: { name: string; scenario: Project['scenarios'][string] }) => call<void>(`scenarios/${name}`, post(scenario, 'PUT')),
-    onSuccess: () => reread('project'),
-  })
-
 export const useDashboard = (name: string, chosen: URLSearchParams) =>
   useQuery({
     queryKey: ['dashboard', name, chosen.toString()],
@@ -489,11 +556,17 @@ export const useDashboard = (name: string, chosen: URLSearchParams) =>
     placeholderData: (before, query) => (query?.queryKey[1] === name ? before : undefined),
   })
 
+/** What a case was given otherwise than the first, and what came of it. */
+export interface Differing {
+  inputs: Given[]
+  quantities: Move[]
+  prices: Move[]
+}
 /** What makes each of *cases* differ from the first of them. */
 export const useDifferences = (cases: string[]) =>
   useQuery({
     queryKey: ['differences', cases],
-    queryFn: () => call<{ first: string | null; others: Record<string, { quantities: Move[]; prices: Move[] }> }>(`differences?${new URLSearchParams(cases.map((one) => ['case', one]))}`),
+    queryFn: () => call<{ first: string | null; others: Record<string, Differing> }>(`differences?${new URLSearchParams(cases.map((one) => ['case', one]))}`),
     enabled: cases.length > 0,
     placeholderData: (before) => before,
   })
@@ -505,29 +578,31 @@ export const useCompare = (one: string, other: string) =>
     enabled: one !== '' && other !== '',
   })
 
-export const useModel = (scenario: string) =>
-  useQuery({
-    queryKey: ['model', scenario],
-    queryFn: () => call<Model>(`model/${encodeURIComponent(scenario)}`),
-    enabled: scenario !== '',
-  })
+/** The model that a case was solved by, or that of the project, for none. */
+export const useModel = (of: string) => useQuery({ queryKey: ['model', of], queryFn: () => call<Model>(of ? `model/${encodeURIComponent(of)}` : 'model') })
 
-/** `model.yaml` as it is written, before any patch. */
+/** A file of the project as it is written. */
 export interface Text extends Unsaved {
   text: string
 }
-export const useText = () => useQuery({ queryKey: ['text'], queryFn: () => call<Text>('model') })
-export const useSaveText = () =>
-  useMutation({ mutationFn: (typed: Text) => call<{ digest: string }>('model', post(typed, 'PUT')), onSettled: after(() => reread('text')) })
+const typedAt = (file: string) => `files/${file.split('/').map(encodeURIComponent).join('/')}`
+/** The files that can be typed into: the model, how it is solved, and its tables. */
+export const useFiles = () => useQuery({ queryKey: ['files'], queryFn: () => call<string[]>('files') })
+export const useText = (file: string) => useQuery({ queryKey: ['text', file], queryFn: () => call<Text>(typedAt(file)) })
+export const useSaveText = (file: string) =>
+  useMutation({ mutationFn: (typed: Text) => call<{ digest: string }>(typedAt(file), post(typed, 'PUT')), onSettled: after(() => reread('text')) })
 
 export type Answer = Table & Pick<Drawing, 'places'> & { more: boolean; problem: string | null; labels: Labels }
 export const useSelect = () =>
   useMutation({ mutationFn: (asked: { sql: string; tile: Tile | null }) => call<Answer>('query', post(asked)) })
 
+export const useSaveSolving = () =>
+  useMutation({ mutationFn: (asked: Pick<Solving, 'digest' | 'arguments'>) => call<{ digest: string }>('solving', post(asked, 'PUT')), onSettled: after(() => reread('solving')) })
+
+/** Solve each of what is *asked* on its own, one after another. */
 export const useSolve = () =>
   useMutation({
-    mutationFn: (asked: { scenario: string; levers: Record<string, Value> }[]) =>
-      Promise.all(asked.map((one) => call<Job>('jobs', post(one)))),
+    mutationFn: (asked: Select[]) => Promise.all(asked.map((select) => call<Job>('jobs', post({ select })))),
     onSettled: after(() => client.invalidateQueries({ queryKey: ['jobs'] })),
   })
 

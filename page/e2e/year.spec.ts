@@ -1,6 +1,7 @@
 import { expect, test, type Page } from '@playwright/test'
 
 import { column, list, open, put, row, step as stepIn, values } from './columns'
+import { line, pick, which } from './solve'
 
 /** A model of real size: 8,760 hours in ten regions. */
 test.use({ baseURL: 'http://localhost:8766' })
@@ -25,7 +26,7 @@ test('a year opens as a chart of its days, and says so', async ({ page }) => {
   await page.goto('/#/explore')
   await expect(page.locator('main figure')).toHaveCount(2)
   await expect(steps(page)).toContainText('daily average')
-  await expect(page.locator('main')).toContainText('Added up over bus (10), then the average over each day, counted by hours.')
+  await expect(page.locator('main')).toContainText('Added up over bus (10), then the average over each day.')
   await expect(page.getByRole('alert')).toHaveCount(0)
 })
 
@@ -52,7 +53,7 @@ test('a range is typed too, and cuts the next quantity alike', async ({ page }) 
   await page.getByLabel('snapshot, to').fill('2030-06-02')
   await expect(page.locator('main')).toContainText('At snapshot 2030-06-01 to 2030-06-02.')
   await page.keyboard.press('Escape')
-  await page.getByRole('region', { name: 'Decisions' }).getByRole('link', { name: /^shed/ }).click()
+  await page.getByRole('region', { name: 'Variables' }).getByRole('link', { name: /^shed/ }).click()
   await expect(page.getByRole('heading', { name: 'shed', level: 1 })).toBeVisible()
   await expect(page.locator('main')).toContainText('At snapshot 2030-06-01 to 2030-06-02.')
 })
@@ -186,4 +187,18 @@ test('every quantity of a year opens within the limit of what is drawn', async (
     await expect(page.locator('main figure').first(), table).toBeVisible()
     await expect(page.getByRole('alert'), table).toHaveCount(0)
   }
+})
+
+test('a week of a year is solved by its first and its last day, and is called by them', async ({ page }) => {
+  await page.goto('/')
+  await page.getByRole('button', { name: 'Solve…' }).click()
+  const dialog = page.getByRole('dialog')
+  await pick(page, 'scenario', 'base')
+  await which(page, 'snapshot')
+  await line(page, 'snapshot').getByLabel('to', { exact: true }).fill('2030-01-07')
+  await expect(line(page, 'snapshot')).toContainText('168 of 8,760, solved as if nothing came before or after.')
+  await page.keyboard.press('Escape')
+  await expect(line(page, 'snapshot')).toContainText('2030-01-01 to 2030-01-07')
+  await dialog.getByRole('button', { name: 'Solve', exact: true }).click()
+  await expect(page.getByRole('button', { name: 'Compare base snapshot=2030-01-01..2030-01-07', exact: true })).toHaveAttribute('aria-pressed', 'true', { timeout: 60_000 })
 })

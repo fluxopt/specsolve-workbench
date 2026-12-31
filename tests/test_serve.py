@@ -7,10 +7,14 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 import pytest
+from conftest import only
 from fastapi.testclient import TestClient
 
-from workbench import dashboards, run
+from workbench import dashboards, solve
 from workbench.serve import create_app
+
+#: What asks for one scenario.
+ALONE = {name: {'select': only(name)} for name in ('base', 'carbon_cap', 'cheap_solar', 'no_new_gas')}
 
 
 @pytest.fixture
@@ -39,20 +43,32 @@ def settled(client: TestClient, job: int, *, state: str | None = None) -> dict:
     raise AssertionError(f'job {job} is still {found["state"]} after 30 seconds')
 
 
+def choice(client: TestClient, dim: str) -> dict:
+    """What *dim* can be solved as."""
+    return next(one for one in client.get('/api/solving').json()['dimensions'] if one['name'] == dim)
+
+
 def states(client: TestClient) -> dict[str, str]:
-    return {one['scenario']: one['state'] for one in client.get('/api/status').json()}
+    return {one['case']: one['state'] for one in client.get('/api/status').json()}
 
 
 @pytest.mark.parametrize(
     'path',
     [
-        'project', 'check', 'status', 'runs', 'jobs', 'dashboards/pathway', 'dashboards/dispatch?year=2045',
-        'compare?one=base&other=no_new_gas', 'model/no_new_gas', 'entries', 'figures', 'changes', 'changes?since=main',
+        'project', 'check', 'status', 'cases', 'jobs', 'dashboards/pathway', 'dashboards/dispatch?year=2045',
+        'compare?one=base&other=no_new_gas', 'model/no_new_gas', 'files', 'files/spec.yaml', 'files/data/scenario.csv', 'solving', 'entries', 'figures', 'changes', 'changes?since=main',
         'dashboards/overview', 'differences', 'differences?case=nope',
     ],
 )  # fmt: skip
 def test_every_page_is_answered(client, path: str):
     assert client.get(f'/api/{path}').status_code == 200
+
+
+def test_an_expression_is_answered_as_an_entry_or_with_why_not(client):
+    found = client.get('/api/expression', params={'text': 'weight * p'})
+    assert (found.status_code, found.json()['table']) == (200, 'evaluate.weight * p')
+    refused = client.get('/api/expression', params={'text': 'weight * q'})
+    assert refused.status_code == 422 and "'q' not found" in refused.json()['problems'][0]
 
 
 def test_the_differences_are_those_of_the_cases_asked_for(client):
@@ -73,7 +89,7 @@ def test_the_differences_are_those_of_the_cases_asked_for(client):
 def test_a_project_that_names_no_figures_has_the_objective(dispatch, tmp_path: Path):
     root = dispatch({}).root
     with TestClient(create_app(root, tmp_path / 'runs'), base_url='http://localhost') as client:
-        settled(client, client.post('/api/jobs', json={'scenario': 'base'}).json()['id'])
+        settled(client, client.post('/api/jobs', json=ALONE['base']).json()['id'])
         found = client.get('/api/figures').json()
     assert (found['rows'], found['note']) == (
         [{'scenario': 'base', 'objective': 3620}],
@@ -83,11 +99,11 @@ def test_a_project_that_names_no_figures_has_the_objective(dispatch, tmp_path: P
 
 def test_a_tile_is_drawn_and_kept_on_a_board(fresh):
     client, _ = fresh
-    settled(client, client.post('/api/jobs', json={'scenario': 'base'}).json()['id'])
+    settled(client, client.post('/api/jobs', json=ALONE['base']).json()['id'])
     tile = {'title': 'CO2', 'show': 'emissions', 'mark': 'line', 'x': 'year', 'at': {'scenario': 'base'}}
     drawn = client.post('/api/tile', json={'tile': tile}).json()
     assert (len(drawn['rows']), drawn['columns']) == (4, {'year': 'number', 'value': 'number'}), 'a row a year'
-    run = client.get('/api/runs').json()[0]['run']
+    run = client.get('/api/cases').json()[0]['run']
     again = client.post(
         '/api/tile', json={'tile': tile | {'at': {}, 'color': 'scenario'}, 'cases': {'now': run}}
     ).json()
@@ -109,21 +125,57 @@ def test_a_tile_is_drawn_and_kept_on_a_board(fresh):
 
 def test_the_model_is_read_changed_and_saved(fresh):
     client, _ = fresh
-    settled(client, client.post('/api/jobs', json={'scenario': 'base'}).json()['id'])
-    read = client.get('/api/model').json()
+    settled(client, client.post('/api/jobs', json=ALONE['base']).json()['id'])
+    read = client.get('/api/files/spec.yaml').json()
     text = read['text'].replace('p <= total * avail', 'p <= 0.9 * total * avail')
-    saved = client.put('/api/model', json=read | {'text': text}).json()
-    assert client.get('/api/model').json() == {'digest': saved['digest'], 'text': text}
-    assert '0.9 * avail' in client.get('/api/model/base').json()['yaml'], 'every scenario starts from it'
+    saved = client.put('/api/files/spec.yaml', json=read | {'text': text}).json()
+    assert client.get('/api/files/spec.yaml').json() == {'digest': saved['digest'], 'text': text}
+    assert '0.9 * avail' in client.get('/api/model').json()['yaml'], 'and it is what is solved next'
+    assert '0.9 * avail' not in client.get('/api/model/base').json()['yaml'], 'which this case was not'
     assert states(client)['base'] == 'changed', 'it was solved with the model before'
-    refused = client.put('/api/model', json=read)
+    refused = client.put('/api/files/spec.yaml', json=read)
     assert refused.status_code == 422 and 'has changed' in refused.json()['problems'][0], 'the first text is no more'
 
 
-def test_a_scenario_kept_from_the_page_is_one_like_the_others(fresh):
+def test_a_row_added_to_a_table_is_one_more_scenario(fresh):
     client, _ = fresh
-    assert client.put('/api/scenarios/mine', json={'levers': {'solar_cost': 1}}).status_code == 204
+    assert client.get('/api/files').json()[:2] == ['spec.yaml', 'solve.yaml']
+    read = client.get('/api/files/data/scenario.csv').json()
+    saved = client.put('/api/files/data/scenario.csv', json=read | {'text': read['text'] + '6,mine,high,0.6,none'})
+    assert saved.is_success
     assert states(client)['mine'] == 'unsolved'
+    assert choice(client, 'scenario')['labels'][-1] == 'mine', 'and can be chosen to solve'
+
+
+def test_what_can_be_chosen_to_solve_is_every_dimension_with_labels_enough_to_read(client):
+    found = client.get('/api/solving').json()
+    assert found['arguments'] == {
+        'over': {'each': 'label', 'dim': 'year', 'carry': {'existing': 'total'}},
+        'solver_name': 'highs', 'solver_options': None, 'start': 'previous',
+    }, "the file's own axis, and what specsolve does by default"  # fmt: skip
+    assert {one['name']: one['labels'] for one in found['dimensions']} == {
+        'scenario': ['base', 'carbon_cap', 'cheap_solar', 'high_demand', 'no_new_gas'],
+        'generator': ['solar', 'wind', 'gas'],
+        'day': ['winter', 'shoulder', 'summer'],
+        'hour': [str(hour) for hour in range(24)],
+        'year': ['2030', '2035', '2040', '2045'],
+    }
+    assert {one['name']: one['carries'] for one in found['dimensions'] if one['carries']} == {
+        'year': {'existing': ['build', 'total']}
+    }, 'only what has an order hands on, and all that fits is offered'
+
+
+def test_how_the_model_is_solved_is_changed_and_saved(fresh):
+    client, _ = fresh
+    settled(client, client.post('/api/jobs', json=ALONE['base']).json()['id'])
+    read = client.get('/api/solving').json()
+    asked = {'digest': read['digest'], 'arguments': read['arguments'] | {'solver_options': {'time_limit': 60}}}
+    saved = client.put('/api/solving', json=asked).json()
+    now = client.get('/api/solving').json()
+    assert (now['digest'], now['arguments']) == (saved['digest'], asked['arguments'])
+    assert states(client)['base'] == 'changed', 'it was solved without the limit'
+    refused = client.put('/api/solving', json=asked)
+    assert refused.status_code == 422 and 'has changed' in refused.json()['problems'][0], 'the first text is no more'
 
 
 def settled_digits(found: object) -> object:
@@ -149,7 +201,7 @@ def test_requests_at_the_same_time_do_not_read_each_others_answers(client):
 def test_a_scenario_is_solved_and_then_changed(fresh):
     client, root = fresh
     assert set(states(client).values()) == {'unsolved'}
-    job = client.post('/api/jobs', json={'scenario': 'base'}).json()
+    job = client.post('/api/jobs', json=ALONE['base']).json()
     ended = settled(client, job['id'])
     assert (ended['state'], len(ended['run'])) == ('done', 12), 'a solve ends in a run, named by 12 digits'
     assert states(client)['base'] == 'current'
@@ -158,58 +210,58 @@ def test_a_scenario_is_solved_and_then_changed(fresh):
     assert states(client)['base'] == 'changed'
 
 
-def test_a_lever_moved_on_the_page_is_the_run_of_the_scenario_that_sets_it(solved, tmp_path: Path):
-    """A browser has one kind of number, so it sends 1 for 1.0."""
+def test_the_page_and_the_command_line_ask_for_one_run(solved, tmp_path: Path):
     project, _ = solved
     with TestClient(create_app(project.root, tmp_path)) as client:
-        job = client.post('/api/jobs', json={'scenario': 'cheap_solar', 'levers': {'solar_cost': 1}}).json()
+        job = client.post('/api/jobs', json=ALONE['cheap_solar']).json()
+        assert job['label'] == 'scenario=cheap_solar'
         found = settled(client, job['id'])['run']
-    known, solved_now = run(project, 'base', runs=tmp_path)
+    known, solved_now = solve(project, only('cheap_solar'), runs=tmp_path)
     assert (found, solved_now) == (known.run, False)
 
 
 def test_a_solve_that_fails_says_why_and_the_next_one_runs(fresh):
     client, root = fresh
-    broken = root / 'bindings' / 'cost.sql'
+    broken = root / 'sources' / 'cost.sql'
     text = broken.read_text()
     broken.write_text('select nope from raw.technology')
-    failed = settled(client, client.post('/api/jobs', json={'scenario': 'base'}).json()['id'])
-    assert failed['state'] == 'failed' and 'bindings/cost.sql' in failed['error']
+    failed = settled(client, client.post('/api/jobs', json=ALONE['base']).json()['id'])
+    assert failed['state'] == 'failed' and 'sources/cost.sql' in failed['error']
     broken.write_text(text)
-    assert settled(client, client.post('/api/jobs', json={'scenario': 'base'}).json()['id'])['state'] == 'done'
+    assert settled(client, client.post('/api/jobs', json=ALONE['base']).json()['id'])['state'] == 'done'
 
 
 def test_a_cancelled_solve_leaves_nothing_and_the_next_one_runs(fresh, tmp_path: Path):
-    """The binding of the first never returns, so only the cancel can end it."""
+    """The source of the first never returns, so only the cancel can end it."""
     client, root = fresh
-    sql = root / 'bindings' / 'cost.sql'
+    sql = root / 'sources' / 'cost.sql'
     text = sql.read_text()
     sql.unlink()
-    slow = root / 'bindings' / 'cost.py'
-    slow.write_text('import time\n\ndef cost(raw, levers):\n    time.sleep(600)\n')
-    running = client.post('/api/jobs', json={'scenario': 'base'}).json()['id']
-    again = client.post('/api/jobs', json={'scenario': 'base'}).json()['id']
+    slow = root / 'sources' / 'cost.py'
+    slow.write_text('import time\n\ndef cost(raw):\n    time.sleep(600)\n')
+    running = client.post('/api/jobs', json=ALONE['base']).json()['id']
+    again = client.post('/api/jobs', json=ALONE['base']).json()['id']
     assert again == running, 'the same question waits once'
-    waiting = client.post('/api/jobs', json={'scenario': 'cheap_solar'}).json()['id']
+    waiting = client.post('/api/jobs', json=ALONE['cheap_solar']).json()['id']
     settled(client, running, state='running')
     client.delete(f'/api/jobs/{waiting}')
     client.delete(f'/api/jobs/{running}')
     slow.unlink()
     sql.write_text(text)
-    assert settled(client, client.post('/api/jobs', json={'scenario': 'carbon_cap'}).json()['id'])['state'] == 'done'
+    assert settled(client, client.post('/api/jobs', json=ALONE['carbon_cap']).json()['id'])['state'] == 'done'
     assert {settled(client, job)['state'] for job in (running, waiting)} == {'cancelled'}
-    assert [one['asked'].keys() for one in client.get('/api/runs').json()] == [{'carbon_cap'}]
+    assert [one['case'] for one in client.get('/api/cases').json() if one['run']] == ['carbon_cap']
 
 
 def test_what_a_killed_solve_wrote_is_cleared(fresh, tmp_path: Path):
     client, root = fresh
-    (root / 'bindings' / 'existing.sql').unlink()
-    (root / 'bindings' / 'existing.py').write_text(
-        'import os, pathlib, time\n\ndef existing(raw, levers):\n'
+    (root / 'sources' / 'existing.sql').unlink()
+    (root / 'sources' / 'existing.py').write_text(
+        'import os, pathlib, time\n\ndef existing(raw):\n'
         f'    pathlib.Path({str(tmp_path / "runs")!r}, f".solving-{{os.getpid()}}-x").mkdir(parents=True)\n'
         '    time.sleep(600)\n'
     )
-    job = client.post('/api/jobs', json={'scenario': 'base'}).json()['id']
+    job = client.post('/api/jobs', json=ALONE['base']).json()['id']
     until(lambda: any((tmp_path / 'runs').glob('.solving-*')))
     client.delete(f'/api/jobs/{job}')
     until(lambda: not any((tmp_path / 'runs').glob('.solving-*')))
@@ -226,12 +278,8 @@ def until(true) -> None:
 @pytest.mark.parametrize(
     ('asked', 'problem'),
     [
-        pytest.param({'scenario': 'nope'}, 'scenarios/nope.yaml does not exist', id='no such scenario'),
-        pytest.param({'scenario': 'base', 'levers': {'nope': 1}}, "no lever 'nope'", id='no such lever'),
-        pytest.param({'scenario': 'base', 'levers': {'solar_cost': 'x'}}, 'Write a float', id='text for a number'),
-        pytest.param(
-            {'scenario': 'base', 'levers': {'co2_policy': 'x'}}, 'lets it be: none, tightening', id='no choice'
-        ),
+        pytest.param({'select': only('nope')}, "There is no scenario 'nope'", id='no such label'),
+        pytest.param({'select': {'region': ['north']}}, "There is no dimension 'region'", id='no such dimension'),
     ],
 )
 def test_what_cannot_run_is_refused_before_it_waits(client, asked: dict, problem: str):
@@ -274,9 +322,9 @@ def test_a_page_elsewhere_cannot_reach_a_server_on_this_machine(solved):
 
 def test_the_solve_ends_with_the_server(fresh):
     client, root = fresh
-    (root / 'bindings' / 'cost.sql').unlink()
-    (root / 'bindings' / 'cost.py').write_text('import time\n\ndef cost(raw, levers):\n    time.sleep(600)\n')
-    settled(client, client.post('/api/jobs', json={'scenario': 'base'}).json()['id'], state='running')
+    (root / 'sources' / 'cost.sql').unlink()
+    (root / 'sources' / 'cost.py').write_text('import time\n\ndef cost(raw):\n    time.sleep(600)\n')
+    settled(client, client.post('/api/jobs', json=ALONE['base']).json()['id'], state='running')
     client.__exit__(None, None, None)
     assert not [one for one in threading.enumerate() if one.name == 'workbench-solve'], 'no worker is left waiting'
     client.__enter__()
@@ -292,13 +340,13 @@ def test_a_board_is_drawn_again_only_once_its_files_or_the_runs_change(fresh, mo
         tiles = client.get(f'/api/dashboards/pathway{query}').json()['tiles']
         return tiles[0]['rows'], len(drawn) - before
 
-    settled(client, client.post('/api/jobs', json={'scenario': 'base'}).json()['id'])
+    settled(client, client.post('/api/jobs', json=ALONE['base']).json()['id'])
     (first, times), again = cost(), cost()
     assert (len(first), times, again) == (1, 1, (first, 0)), 'the second visit has the same rows, and draws nothing'
     rows, times = cost('?scenario=base')
     assert times == 1, 'another selection is another drawing'
     assert rows == [pytest.approx(first[0])], 'of the same numbers, though DuckDB may add them up in another order'
-    settled(client, client.post('/api/jobs', json={'scenario': 'no_new_gas'}).json()['id'])
+    settled(client, client.post('/api/jobs', json=ALONE['no_new_gas']).json()['id'])
     assert (len(cost()[0]), cost()[1]) == (2, 0), 'the new run is on the board at once'
     view = root / 'views' / 'headline.sql'
     view.write_text(view.read_text().replace('sum(', '2 * sum('))

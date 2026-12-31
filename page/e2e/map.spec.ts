@@ -28,20 +28,20 @@ async function answered(page: Page, change: (answer: Answer) => void) {
     await route.fulfill({ response, json: answer })
   })
 }
-const OUTPUT = '/#/explore?show=p&mark=map&x=bus&over.snapshot=sum&over.tech=sum&case=base'
-const PIES = '/#/explore?show=p&mark=map&x=bus&color=tech&over.snapshot=sum&case=base'
+const OUTPUT = '/#/explore?show=hours%20*%20p&mark=map&x=bus&over.snapshot=sum&over.tech=sum&case=base'
+const PIES = '/#/explore?show=hours%20*%20p&mark=map&x=bus&color=tech&over.snapshot=sum&case=base'
 
 test('a click puts a year of output on the map: a pie a region, as large as its number, and nobody else is asked', async ({ page }) => {
   const outside: string[] = []
   page.on('request', (request) => /^(data|blob):|^http:\/\/localhost:8766\//.test(request.url()) || outside.push(request.url()))
-  await page.goto('/#/explore?show=p&case=base&case=dear_gas')
+  await page.goto('/#/explore?show=hours%20*%20p&case=base&case=dear_gas')
   const asked = page.waitForResponse((response) => response.url().endsWith('/api/tile') && response.request().postData()!.includes('"map"'))
   await page.getByRole('button', { name: 'Map', exact: true }).click()
   const { rows }: Answer = await (await asked).json()
   await expect(column(page, 'bus')).toContainText('Place')
   await expect(column(page, 'tech')).toContainText('Slices')
   await expect(column(page, 'snapshot'), 'the whole year, and not one hour of it').toContainText('sum of all')
-  await expect(page.locator('main')).toContainText('Added up over snapshot (8760, counted by hours). So MW become MWh.')
+  await expect(page.locator('main')).toContainText('Added up over snapshot (8760).')
   await expect(map(page), 'a panel each scenario').toHaveCount(2)
   const first = map(page).first()
   await expect(spots(first)).toHaveCount(10)
@@ -72,10 +72,10 @@ test('a click puts a year of output on the map: a pie a region, as large as its 
 })
 
 test('a price has a shade and no size, between the lowest and the highest there are', async ({ page }) => {
-  await page.goto('/#/explore?show=dual.balance&case=base&case=dear_gas')
+  await page.goto('/#/explore?show=dual(balance)%20/%20hours&case=base&case=dear_gas')
   await page.getByRole('button', { name: 'Map', exact: true }).click()
   await expect(column(page, 'scenario'), 'cases are no parts of a whole').toContainText('Panels')
-  await expect(page.locator('main')).toContainText('The average over snapshot (8760, counted by hours).')
+  await expect(page.locator('main')).toContainText('The average over snapshot (8760).')
   await expect(page.locator('main .scale')).toHaveText(/^4\d\.\d\d6\d\.\d\d EUR\/MWh$/)
   await expect(spots(map(page).first())).toHaveCount(10)
   const across = (await middles(map(page).first())).map((one) => Math.round(one.across))
@@ -198,7 +198,7 @@ test('the keyboard goes from place to place, the largest first', async ({ page }
 
 test('a query is drawn on the map by the name of its column', async ({ page }) => {
   await page.goto('/#/sql')
-  await page.getByRole('textbox').first().fill('select bus, sum(value) as mw from p join scenarios using (run) where scenario = \'base\' group by bus')
+  await page.getByRole('textbox').first().fill('select bus, sum(value) as mw from p where scenario = \'base\' group by bus')
   await page.getByRole('button', { name: 'Run' }).click()
   await page.getByLabel('draw as').selectOption('map')
   await page.getByLabel('x', { exact: true }).selectOption('bus')

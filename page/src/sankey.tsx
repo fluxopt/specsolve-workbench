@@ -9,6 +9,7 @@ import { useMemo } from 'react'
 import type { Tile } from './api'
 import { pointOf, type Flow, type Found, type Spot } from './flows'
 import { brief, quantity } from './format'
+import { nameOf } from './view'
 
 interface End {
   id: string
@@ -105,7 +106,7 @@ export default function Sankey({ tile, flows, all, colour, height, title }: Draw
             const runs = links.toSorted((a, b) => b.width - a.width).map((one, at) => {
               const color = colour(one.sourceNode.data.name)
               const { path, points, middle } = curve(one)
-              const found = { title: `${one.sourceNode.data.name} to ${one.targetNode.data.name}`, rows: [{ label: tile.show?.split('.').at(-1) ?? tile.y!, value: said(one.value), color }] }
+              const found = { title: `${one.sourceNode.data.name} to ${one.targetNode.data.name}`, rows: [{ label: tile.show === null ? tile.y! : nameOf(tile.show), value: said(one.value), color }] }
               const point = pointOf(id, found, boxes.length + at, middle, color)
               const node: SceneNode = { kind: 'polyline', key: `${one.key}`, points, path, interaction: { point }, style: { fill: 'none', stroke: color, strokeOpacity: 0.45, strokeWidth: Math.max(1, one.width) } }
               return { node, point }

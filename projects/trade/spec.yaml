@@ -1,0 +1,90 @@
+description: >-
+  A year of trade between nine zones: which plants run, and what each line carries, so that every
+  zone meets its load at the least cost.
+version: 0
+
+dimensions:
+  scenario: {dtype: str, description: "years to compare, each run on its own"}
+  snapshot: {dtype: datetime, ordered: true, description: "steps of several hours through the year"}
+  zone: {dtype: str, description: "the zones of the market"}
+  origin: {alias: zone, description: "the zone that a flow leaves"}
+  line: {over: [origin, zone], missing: absent, description: "the lines, once in each direction"}
+  plant: {dtype: str, description: "all plants of one fuel in one zone, or one part of them"}
+  fuel: {dtype: str, description: "what a plant runs on"}
+
+mappings:
+  plant:
+    zone: {dim: zone, description: "where a plant is"}
+    fuel: {dim: fuel, description: "what it runs on"}
+
+parameters:
+  hours: {dims: [snapshot], description: "how many hours a snapshot stands for"}
+  load: {dims: [snapshot, zone], description: "demand to be met, in MW"}
+  avail: {dims: [snapshot, plant], missing: 1, description: "capacity factor, between 0 and 1. A plant without one can always run"}
+  capacity: {dims: [plant], description: "standing capacity, in MW"}
+  cost: {dims: [scenario, plant], description: "what a MWh costs a plant, its CO2 included"}
+  rate: {dims: [plant], description: "tonnes of CO2 per MWh"}
+  water: {dims: [plant], missing: absent, description: "what the reservoir of a plant gives in a year, in MWh"}
+  room: {dims: [scenario, line], description: "what a line can carry in one direction, in MW"}
+  kept: {dims: [line], description: "the share of a flow that arrives"}
+
+variables:
+  p:
+    description: output of a plant, in MW
+    dims: [scenario, snapshot, plant]
+    bounds: {lower: 0}
+  flow:
+    description: what leaves a zone over a line, in MW
+    dims: [scenario, snapshot, line]
+    bounds: {lower: 0}
+  shed:
+    description: load that is not met, in MW
+    dims: [scenario, snapshot, zone]
+    bounds: {lower: 0}
+
+expressions:
+  arriving:
+    description: what reaches a zone over its lines, in MW
+    expression: sum(kept * flow, over=line, by=line[zone])
+  leaving:
+    description: what a zone sends over its lines, in MW
+    expression: at(sum(flow, over=line, by=line[origin]), by=zone[origin])
+  output:
+    description: output of all plants of a fuel in a zone, in MW
+    expression: sum(p, over=plant, by=plant[zone, fuel])
+  spend:
+    description: what the plants of a fuel cost across the year, their CO2 included
+    expression: sum(sum(hours * cost * p, over=snapshot), over=plant, by=plant[fuel])
+  unmet:
+    description: what the load that is not met costs across the year, at 3000 a MWh
+    expression: sum(hours * 3000 * shed, over=[snapshot, zone])
+  emissions:
+    description: tonnes of CO2 a zone emits across the year
+    expression: sum(sum(hours * rate * p, over=snapshot), over=plant, by=plant[zone])
+  loading:
+    description: how full a line is, 1 being all it can carry
+    expression: flow / room
+
+constraints:
+  available:
+    description: output stays under what is available
+    dims: [scenario, snapshot, plant]
+    expression: p <= capacity * avail
+  reservoir:
+    description: a plant with a reservoir has the water of one year
+    dims: [scenario, plant]
+    where: water
+    expression: sum(hours * p, over=snapshot) <= water
+  transfer:
+    description: a line carries no more than it has room for
+    dims: [scenario, snapshot, line]
+    expression: flow <= room
+  balance:
+    description: each zone meets its load in every snapshot, from its plants and from what arrives
+    dims: [scenario, snapshot, zone]
+    expression: sum(p, over=plant, by=plant[zone]) + shed + arriving - leaving == load
+
+objective:
+  sense: minimize
+  description: what output costs across the year, and 3000 for each MWh of load that is not met
+  expression: sum(spend) + sum(unmet)

@@ -5,54 +5,55 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 import pytest
+from conftest import ask
 
 from workbench import runs
 from workbench.memory import Memory
 
 
 @pytest.fixture
-def asked(monkeypatch: pytest.MonkeyPatch) -> list[str]:
-    """Every scenario that is asked rather than remembered, with a memory of its own for the test."""
+def asked(monkeypatch: pytest.MonkeyPatch) -> list[dict]:
+    """Every selection that is asked rather than remembered, with a memory of its own for the test."""
     found, ask = [], runs.ask
     monkeypatch.setattr(runs, '_NAMES', Memory(500))
-    monkeypatch.setattr(runs, 'ask', lambda project, scenario: found.append(scenario) or ask(project, scenario))
+    monkeypatch.setattr(runs, 'ask', lambda project, select: found.append(select) or ask(project, select))
     return found
 
 
-def test_a_scenario_is_asked_again_only_once_a_file_of_its_question_changes(pathway, asked: list[str]):
+def test_a_selection_is_asked_again_only_once_a_file_of_its_question_changes(pathway, asked: list[dict]):
     project = pathway({})
-    every = list(project.scenarios)
-    before = {name: runs.named(project, name) for name in every}
-    assert {name: runs.named(pathway({}), name) for name in every} == before
+    every = runs.asks(project)
+    before = {name: runs.named(project, select) for name, select in every.items()}
+    assert {name: runs.named(pathway({}), select) for name, select in every.items()} == before
     pathway({'views/headline.sql': 'select 1'})
-    assert ({name: runs.named(pathway({}), name) for name in every}, asked) == (before, every), 'a view asks nothing'
-    changed = pathway({'scenarios/cheap_solar.yaml': 'levers: {solar_cost: 0.5}'})
-    after = {name: runs.named(changed, name) for name in every}
-    assert [name for name in every if after[name] != before[name]] == ['cheap_solar']
-    assert asked == [*every, 'cheap_solar'], 'a scenario file is its own scenario alone'
+    again = {name: runs.named(pathway({}), select) for name, select in every.items()}
+    assert (again, asked) == (before, [*every.values()]), 'a view asks nothing'
+    changed = ask(project.root, cheap_solar={'solar_cost': 0.5}, new={})
+    after = {name: runs.named(changed, select) for name, select in every.items()}
+    assert [name for name in every if after[name] != before[name]] == ['cheap_solar'], 'the others are asked the same'
     data = (changed.root / 'data' / 'typical_day.csv').read_text()
     other = pathway({'data/typical_day.csv': data.replace('winter,120.0', 'winter,121.0')})
-    assert runs.named(other, 'base') != before['base'], 'data of the same length is other data'
+    assert runs.named(other, every['base']) != before['base'], 'data of the same length is other data'
 
 
 def test_what_cannot_be_asked_says_so_every_time(pathway):
-    project = pathway({'scenarios/base.yaml': 'patches: [nope]'})
+    project = pathway({'sources/cap.sql': None})
     for _ in range(2):
-        with pytest.raises(runs.ProjectError, match='patches/nope'):
-            runs.named(project, 'base')
+        with pytest.raises(runs.ProjectError, match="sources/ has no 'cap'"):
+            runs.named(project, {})
 
 
 def test_a_file_edited_during_the_work_leaves_nothing_behind(tmp_path: Path):
-    file, memory = tmp_path / 'model.yaml', Memory(500)
+    file, memory = tmp_path / 'spec.yaml', Memory(500)
     file.write_text('old')
 
     def work() -> str:
         file.write_text('newer')
         return 'of the newer file'
 
-    memory.recall(tmp_path, ('model.yaml',), None, work)
+    memory.recall(tmp_path, ('spec.yaml',), None, work)
     file.write_text('old')
-    assert memory.recall(tmp_path, ('model.yaml',), None, lambda: 'of the old file') == 'of the old file'
+    assert memory.recall(tmp_path, ('spec.yaml',), None, lambda: 'of the old file') == 'of the old file'
 
 
 def test_what_many_ask_at_once_is_worked_out_once_and_others_do_not_wait(tmp_path: Path):

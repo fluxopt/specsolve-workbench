@@ -1,12 +1,13 @@
-"""The command line over a project folder.
+"""The command line over a project folder: what specsolve does, by the same names, and what to do with the answers.
 
-workbench check                              every scenario, binding and view held to the spec, nothing solved
-workbench run                                every scenario
-workbench status                             which scenarios have changed since they were solved
-workbench run base --set solar_cost=0.7      one, with a lever moved
-workbench inputs base cost                   what a binding returns
+workbench check                              every source, view and dashboard held to the spec, nothing solved
+workbench solve                              the spec with its sources, all of them in one call
+workbench solve scenario=base                one label of a dimension, or several as scenario=base,high
+workbench evaluate "sum(p, over=hour)"       an expression at the solution of every case
+workbench sources cost scenario=base         a source, as a solve gets it
+workbench status                             which cases have changed since they were solved
 workbench query headline                     a view, or one SELECT in quotes
-workbench compare base cheap_solar           what two runs ask differently, and what comes of it
+workbench compare base cheap_solar           what two cases are given otherwise, and what comes of it
 workbench review                             what has changed since the last commit, and what it does to the results
 workbench draft new cheaper                  a copy of the project on a branch of its own, to change something in
 workbench draft propose --title "…"          a pull request of it, with what it does to the results
@@ -26,12 +27,11 @@ from typing import Any
 
 import polars as pl
 import uvicorn
-import yaml
 from specsolve.errors import SpecsolveError
 
-from workbench import bindings, changes, drafts, effects, runs, warehouse
+from workbench import changes, drafts, effects, maths, runs, sql, warehouse
 from workbench.check import check
-from workbench.project import Project, ProjectError, Tile, Value
+from workbench.project import Project, ProjectError, Tile
 from workbench.serve import create_app
 
 
@@ -40,7 +40,10 @@ def main(argv: list[str] | None = None) -> None:
     args = _parser().parse_args(argv)
     try:
         project = Project(args.project)
-        found = args.command(project, (args.runs or project.root / 'runs').resolve(), args)
+        folder = (args.runs or project.root / 'runs').resolve()
+        if args.command is not _guide and not ((project.root / 'spec.yaml').is_file() or folder.is_dir()):
+            raise ProjectError(f'{project.root} has no spec.yaml to solve, and {folder} is no folder of runs')
+        found = args.command(project, folder, args)
     except (ProjectError, SpecsolveError) as error:
         sys.exit(str(error))
     if args.json:
@@ -62,20 +65,21 @@ def _parser() -> argparse.ArgumentParser:
         added.set_defaults(command=does)
         return added
 
-    command('check', _check, 'hold every scenario, binding, view and dashboard to the spec, and solve nothing')
-    command('status', _status, 'say which scenarios have changed since they were solved')
-    run = command('run', _run, 'solve scenarios, or read back the runs that already answer them')
-    run.add_argument('scenarios', nargs='*', help='which to run; all by default')
-    inputs = command('inputs', _inputs, 'print what the bindings of one scenario return')
-    inputs.add_argument('scenario')
-    inputs.add_argument('name', help='a parameter, a dimension or a relation of the spec')
-    for added in (run, inputs):
-        added.add_argument('--set', action='append', default=[], metavar='lever=value', help='move a lever; repeatable')
-    query = command('query', _query, 'select from the runs')
+    command('check', _check, 'hold every source, view and dashboard to the spec, and solve nothing')
+    command('status', _status, 'say which cases have changed since they were solved')
+    solve = command('solve', _solve, 'solve the spec with its sources, or read back the run that already answers it')
+    sources = command('sources', _sources, 'print a source, as a solve gets it')
+    sources.add_argument('name', help='a parameter, a dimension or a mapping of the spec')
+    text = 'only these labels of a dimension, or those from one to another as first..last; all by default'
+    for added in (solve, sources):
+        added.add_argument('select', nargs='*', metavar='dimension=label,…', help=text)
+    evaluate = command('evaluate', _evaluate, 'print what an expression comes to at the solution of every case')
+    evaluate.add_argument('expression', help='any that the spec could have, such as "sum(p * cost, over=[day, hour])"')
+    query = command('query', _query, 'select from the cases')
     query.add_argument('sql', help='one SELECT, or the name of a view under views/')
-    compare = command('compare', _compare, 'print what two runs ask differently, and what comes of it')
-    compare.add_argument('one', help='a scenario that has run, or a run')
-    compare.add_argument('other', help='a scenario that has run, or a run')
+    compare = command('compare', _compare, 'print what two cases are given otherwise, and what comes of it')
+    compare.add_argument('one', help='a case that has run, or a run')
+    compare.add_argument('other', help='a case that has run, or a run')
     review = command('review', _review, 'print what a change of the files does to the results, before and now')
     review.add_argument('--branch', action='store_true', help='since this branch began, and not since the last commit')
     text = 'change something beside the project, on a branch of its own that ends in a pull request'
@@ -102,24 +106,24 @@ def _parser() -> argparse.ArgumentParser:
     return parser
 
 
-def _check(project: Project, _: Path, args: argparse.Namespace) -> dict[str, Any]:
-    problems = check(project)
+def _check(project: Project, folder: Path, args: argparse.Namespace) -> dict[str, Any]:
+    problems = check(project, folder)
     if not args.json:
-        for problem, scenarios in problems.items():
-            some = f' (in {", ".join(scenarios)})' if scenarios else ''
-            print(f'{problem}{some}', file=sys.stderr)
+        for problem in problems:
+            print(problem, file=sys.stderr)
         if not problems:
-            print(
-                f'{len(project.scenarios)} scenarios, {len(project.views)} views and {len(project.dashboards)} dashboards hold to the spec'
-            )
-    return {'ok': not problems, 'problems': [{'problem': p, 'scenarios': s} for p, s in problems.items()]}
+            print(f'{len(project.views)} views and {len(project.dashboards)} dashboards hold to the spec')
+    return {'ok': not problems, 'problems': problems}
 
 
 def _status(project: Project, folder: Path, args: argparse.Namespace) -> list[dict[str, Any]]:
     found = runs.status(project, folder)
     if not args.json:
+        wide = {name: max((len(one[name] or '') for one in found), default=0) for name in ('case', 'run', 'status')}
         for one in found:
-            print(f'{one["scenario"]:<20} {one["run"] or "-":<12}  {one["status"] or "-":<10}  {one["state"]}')
+            print('  '.join([*((one[name] or '-').ljust(wide[name]) for name in wide), one['state']]))
+            for problem in one.get('problems', []):
+                print(f'    {problem}')
     return found
 
 
@@ -188,24 +192,30 @@ def _guide(project: Project, _: Path, args: argparse.Namespace) -> str:
     return text
 
 
-def _run(project: Project, folder: Path, args: argparse.Namespace) -> list[dict[str, Any]]:
-    done = []
-    for scenario in args.scenarios or project.scenarios:
-        run, solved = runs.run(project, scenario, _changes(args), runs=folder)
-        done.append({'scenario': scenario, 'run': run.run, 'status': run.status, 'solved': solved})
-        if not args.json:
-            print(f'{scenario:<20} {run.run}  {run.status}{"" if solved else "  (already solved)"}')
-            for line in (run.conflict or '').splitlines()[:8]:
-                print(f'    {line}')
-        done[-1] |= {'conflict': run.conflict} if run.conflict else {}
-    return done
+def _solve(project: Project, folder: Path, args: argparse.Namespace) -> dict[str, Any]:
+    select = runs.selected(args.select)
+    run, solved = runs.solve(project, select, runs=folder)
+    if not args.json:
+        print(f'{runs.said(select)}  {run.run}  {run.status}{"" if solved else "  (already solved)"}')
+        for line in (run.conflict or '').splitlines()[:8]:
+            print(f'    {line}')
+    found = {'select': select, 'run': run.run, 'status': run.status, 'solved': solved}
+    return found | ({'conflict': run.conflict} if run.conflict else {})
 
 
-def _inputs(project: Project, _: Path, args: argparse.Namespace) -> pl.DataFrame:
-    sources = bindings.Bindings(project, project.case(args.scenario, _changes(args))).resolve()
+def _sources(project: Project, _: Path, args: argparse.Namespace) -> pl.DataFrame:
+    sources = runs.ask(project, runs.selected(args.select)).sources
     if args.name not in sources:
-        raise ProjectError(f"model.yaml declares no '{args.name}'. It declares: {', '.join(sources)}")
+        raise ProjectError(f"spec.yaml declares no '{args.name}'. It declares: {', '.join(sources)}")
     return _shown(sources[args.name], args)
+
+
+def _evaluate(project: Project, folder: Path, args: argparse.Namespace) -> pl.DataFrame:
+    here, table = warehouse.Warehouse(project, folder), f'{maths.MATHS}.{args.expression}'
+    found = _shown(here.query(f'from {sql.table(table)}'), args)
+    if together := here.alike(table, here.cases):
+        print(together, file=sys.stderr)
+    return found
 
 
 def _query(project: Project, folder: Path, args: argparse.Namespace) -> pl.DataFrame:
@@ -213,18 +223,16 @@ def _query(project: Project, folder: Path, args: argparse.Namespace) -> pl.DataF
 
 
 def _compare(project: Project, folder: Path, args: argparse.Namespace) -> dict[str, Any]:
-    found = runs.compare(folder, args.one, args.other) | effects.read(project, folder, args.one, args.other)
+    found = runs.compare(project, folder, args.one, args.other) | effects.read(project, folder, args.one, args.other)
     if not args.json:
         print(f'{args.one} is run {found["runs"][0]}, {args.other} is run {found["runs"][1]}')
-        for name, (one, other) in found['levers'].items():
-            print(f'lever {name}: {one} -> {other}')
         for line in found['spec']:
             print(line)
         for name, rows in found['sources'].items():
             print(f'source {name}: ' + ('only one of them has it' if rows is None else f'{rows.height} rows differ'))
             if rows is not None:
                 _shown(rows.head(5), args)
-        _shown(found['objective'], args)
+        _shown(found['records'], args)
         if found['figures'] is not None:
             _shown(found['figures'], args)
         for of in effects.OF:
@@ -232,20 +240,6 @@ def _compare(project: Project, folder: Path, args: argparse.Namespace) -> dict[s
             for move in found[of][:8]:
                 print(f'  {effects.said(move)}')
     return found
-
-
-def _changes(args: argparse.Namespace) -> dict[str, Value]:
-    """``--set lever=value``, each value read as JSON where it is JSON, and as YAML reads it otherwise."""
-    changes = {}
-    for text in args.set:
-        name, equals, value = text.partition('=')
-        if not equals:
-            raise ProjectError(f"--set {text} has no '='. Write --set lever=value")
-        try:
-            changes[name] = json.loads(value)
-        except json.JSONDecodeError:
-            changes[name] = yaml.safe_load(value)
-    return changes
 
 
 def _shown(table: pl.DataFrame, args: argparse.Namespace) -> pl.DataFrame:

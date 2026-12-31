@@ -1,16 +1,16 @@
 /** What a board says of the cases as a whole: their key figures, and what makes each of them differ from the first. */
 import type { ReactNode } from 'react'
 
-import { useDifferences, type Move } from './api'
+import { useDifferences, type Differing, type Given, type Move } from './api'
 import { FigureTable } from './Explore'
-import { change, label, short } from './format'
+import { change, inUnit, label, short } from './format'
 import { Problems } from './parts'
 import { link } from './place'
 import { asked, nameOf, viewOf } from './view'
 import { figuresIn, useWorkspace } from './workspace'
 
-/** How many quantities and how many prices a case has here. The review has them all. */
-const MOST = { quantities: 4, prices: 2 }
+/** How many inputs, quantities and prices a case has here. The review has them all. */
+const MOST = { inputs: 4, quantities: 4, prices: 2 }
 /** What moves less than this part of the most there is in its unit is left to the review. */
 const TRIFLE = 0.001
 
@@ -20,12 +20,12 @@ export function KeyFigures() {
   if (!figures || rows.length === 0)
     return (
       <p className="note">
-        Write a view with a row per scenario, and name it as <code>figures</code> in <code>project.yaml</code>.
+        Write a view with a row per {project.by}, and name it as <code>figures</code> in <code>dashboards/overview.yaml</code>.
       </p>
     )
   return (
     <>
-      <FigureTable table={{ columns: figures.columns, rows }} about={(name) => project.scenarios[name]?.description} />
+      <FigureTable table={{ columns: figures.columns, rows }} />
       <p className="note said">{figures.note}</p>
     </>
   )
@@ -47,14 +47,14 @@ export function Differences() {
   )
 }
 
-/** One case beside the first: what it sets otherwise, and what that moves most. */
-function Different({ name, first, moves }: { name: string; first: string; moves: Record<'quantities' | 'prices', Move[]> }) {
-  const { figures, known } = useWorkspace()
+/** One case beside the first: what it was given otherwise, and what that moves most. */
+function Different({ name, first, moves }: { name: string; first: string; moves: Differing }) {
+  const { figures, known, project } = useWorkspace()
   const [figure] = figuresIn(figures)
   const [from, to] = [first, name].map((one) => known.find((other) => other.name === one)?.figures?.[figure ?? ''])
   const large = { quantities: moves.quantities.filter((one) => one.share >= TRIFLE).slice(0, MOST.quantities), prices: moves.prices.filter((one) => one.share >= TRIFLE).slice(0, MOST.prices) }
   const open = (move: Move) => {
-    const { view, kept } = viewOf(move.tile, [])
+    const { view, kept } = viewOf(move.tile, [], project.by)
     return link('explore', '', asked(view, kept, [first, name]))
   }
   return (
@@ -67,13 +67,13 @@ function Different({ name, first, moves }: { name: string; first: string; moves:
           </span>
         )}
       </h3>
-      <Sets name={name} first={first} />
+      <Inputs of={moves.inputs} />
       {moves.quantities.length + moves.prices.length === 0 ? (
         <p>Every number is as in {first}.</p>
       ) : (
         <>
-          <Moves title="Quantities" moves={large.quantities} name={(move) => <a href={open(move)}>{nameOf(move.tile.show!)}</a>} />
-          <Moves title="Prices" moves={large.prices} name={(move) => <a href={open(move)}>{nameOf(move.tile.show!)}</a>} />
+          <Moves title="Quantities" moves={large.quantities} name={(move) => <a href={open(move)}>{nameOf(move.tile.title)}</a>} />
+          <Moves title="Prices" moves={large.prices} name={(move) => <a href={open(move)}>{nameOf(move.tile.title)}</a>} />
           <a className="plain" href={link('review', '', { since: 'cases', one: first, other: name })}>
             All that differs
           </a>
@@ -83,35 +83,29 @@ function Different({ name, first, moves }: { name: string; first: string; moves:
   )
 }
 
-/** The levers and patches in which *name* is not as *first*. */
-function Sets({ name, first }: { name: string; first: string }) {
-  const { known, project } = useWorkspace()
-  const levers = (one: string) => known.find((other) => other.name === one)?.run?.asked[one]?.levers ?? {}
-  const patches = (one: string) => project.scenarios[one]?.patches ?? []
-  const [was, is] = [levers(first), levers(name)]
-  const moved = Object.keys(is).filter((lever) => is[lever] !== was[lever])
-  const more = patches(name).filter((patch) => !patches(first).includes(patch))
-  const less = patches(first).filter((patch) => project.scenarios[name] && !patches(name).includes(patch))
-  if (moved.length + more.length + less.length === 0) return null
+/** The inputs that are other ones than those of the first case. */
+function Inputs({ of }: { of: Given[] }) {
+  if (of.length === 0) return null
   return (
     <p className="sets">
-      {moved.map((lever) => (
-        <span key={lever}>
-          {lever.replaceAll('_', ' ')} {String(was[lever] ?? '–')} → <b>{String(is[lever])}</b>
+      {of.slice(0, MOST.inputs).map((one) => (
+        <span key={one.name}>
+          {[one.name, ...Object.values(one.at).map((at) => label(at))].join(', ')} <Otherwise of={one} />
         </span>
       ))}
-      {more.map((patch) => (
-        <span key={patch}>
-          with the patch <b>{patch}</b>
-        </span>
-      ))}
-      {less.map((patch) => (
-        <span key={patch}>
-          without the patch <b>{patch}</b>
-        </span>
-      ))}
+      {of.length > MOST.inputs && <span>and {of.length - MOST.inputs} more</span>}
     </p>
   )
+}
+
+function Otherwise({ of: { before, after, times, rows, of } }: { of: Given }) {
+  if (before !== null && after !== null)
+    return (
+      <>
+        {short(before)} → <b>{short(after)}</b>
+      </>
+    )
+  return <b>{times === null ? `in ${rows} of ${of} rows` : `× ${short(times)}`}</b>
 }
 
 interface Moving {
@@ -130,13 +124,13 @@ export function Moves({ title, moves, name, picked }: Moving) {
         <caption>{title}</caption>
         <tbody>
           {moves.map((move) => (
-            <tr key={move.tile.show} aria-selected={picked && move === picked}>
+            <tr key={move.tile.title} aria-selected={picked && move === picked}>
               <th scope="row">
                 {name(move)} {Object.values(move.at).map((one) => label(one)).join(', ')}
-                <small>{entries.find((one) => one.table === move.tile.show)?.description}</small>
+                <small>{entries.find((one) => one.table === move.tile.title)?.description}</small>
               </th>
               <td>
-                {told(move.before)} → <b>{told(move.after)}</b> <small>{move.unit}</small>
+                {told(move.before)} → <b>{told(move.after)}</b> <small>{inUnit(move.unit)}</small>
                 {move.how && (
                   <small className="how" title={move.said}>
                     {move.how}

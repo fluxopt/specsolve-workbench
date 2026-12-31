@@ -5,6 +5,7 @@ import { heading } from './chart'
 import { label, printer } from './format'
 import { isIn, linesOver, withSteps } from './lines'
 import { stepOf } from './steps'
+import { nameOf } from './view'
 
 const FIRST = 50
 
@@ -81,7 +82,7 @@ export function Pivot({ tile, table, labels }: { tile: Tile; table: Table & Pick
   const cells = new Map(table.rows.map((row) => [place(row), row.value ?? null]))
   const across = of(tile.x, withSteps(tile.x, table.rows, table.crossed))
   const lines = linesOver(tile.x, across, table.crossed)
-  const own = lines.length > 0 ? tile.show.split('.').at(-1) : ''
+  const own = lines.length > 0 ? nameOf(tile.show) : ''
   return (
     <>
       {of(tile.facet).map((panel) => (

@@ -1,0 +1,4 @@
+position,scenario,gas_price,storage
+1,base,60.0,1.0
+2,dear_gas,90.0,1.0
+3,more_storage,60.0,4.0

@@ -3,11 +3,11 @@
 from pathlib import Path
 
 import pytest
-from conftest import write
+from conftest import only, write
 from fastapi.testclient import TestClient
 from test_members import TRADE
 
-from workbench import Project, dashboards, entries, run
+from workbench import Project, dashboards, entries, solve
 from workbench.check import check
 from workbench.project import Tile
 from workbench.serve import create_app
@@ -15,9 +15,9 @@ from workbench.warehouse import Warehouse
 
 #: What is made in a site, runs through it, and is used there or sent on: a chain of names.
 CHAIN = """
-    select scenario, unit as source, 'south' as target, p.value as mwh from p join scenarios using (run)
-    union all select scenario, 'south', 'load', 4 from scenarios
-    union all select scenario, 'south', 'spare', 1 from scenarios
+    select scenario, unit as source, 'south' as target, p.value as mwh from p
+    union all select scenario, 'south', 'load', 4 from cases
+    union all select scenario, 'south', 'spare', 1 from cases
     """
 PLACED = TRADE | {
     'places/site.sql': "select 'south' as site, 11.0 as lon, 47.5 as lat",
@@ -30,8 +30,8 @@ FLOWS = {'show': 'f', 'x': 'site', 'to': 'to_site'}
 def placed(tmp_path_factory: pytest.TempPathFactory) -> tuple[Project, Path]:
     root = tmp_path_factory.mktemp('placed')
     project = write(root, PLACED)
-    for scenario in project.scenarios:
-        run(project, scenario, runs=root / 'runs')
+    for scenario in ('base', 'wide'):
+        solve(project, only(scenario), runs=root / 'runs')
     return project, root / 'runs'
 
 
@@ -47,7 +47,7 @@ def test_a_map_of_flows_has_a_row_each_and_the_places_of_both_ends(placed):
     ]
     south = {'file': 'places/site.sql', 'at': {'south': (11.0, 47.5)}}
     assert found['places'] == {'site': south, 'to_site': south}, 'an alias is where its dimension is'
-    assert found['labels']['to_site'] == ['south', 'north'], 'and has all its labels, in the order of the binding'
+    assert found['labels']['to_site'] == ['south', 'north'], 'and has all its labels, in the order of the source'
     assert found['rate'] is False
 
 
@@ -105,7 +105,7 @@ def test_a_chain_of_names_is_a_view(placed):
     ],
 )
 def test_a_chain_has_a_first_and_a_last_name(placed, tmp_path: Path, row: str, circle: str | None):
-    back = f"{CHAIN} union all select scenario, {row} from scenarios where scenario = 'wide'"
+    back = f"{CHAIN} union all select scenario, {row} from cases where scenario = 'wide'"
     project = write(tmp_path, PLACED | {'views/chain.sql': back})
     chain = {'view': 'chain', 'mark': 'sankey', 'x': 'source', 'to': 'target', 'y': 'mwh'}
     found = drawn((project, placed[1]), **chain, facet='scenario')
@@ -145,8 +145,8 @@ def test_each_panel_is_a_chain_of_its_own(placed, tmp_path: Path, facet: str | N
         pytest.param('show: f, mark: sankey, x: site, over: {to_site: sum}', "a tile with mark 'sankey' names a column as to", id='one end'),
         pytest.param('show: f, mark: map, x: site, to: site, over: {to_site: sum}', "'site' is where the flows come from", id='the same twice'),
         pytest.param('show: f, mark: map, x: site, to: to_site, color: scenario', 'a flow has one colour', id='a colour'),
-        pytest.param('show: f, mark: sankey, x: scenario, to: to_site, over: {site: sum}', 'scenarios are alternatives, so nothing runs', id='from a scenario'),
-        pytest.param('show: f, mark: sankey, x: site, to: scenario, over: {to_site: sum}', 'scenarios are alternatives, so nothing runs', id='to a scenario'),
+        pytest.param('show: f, mark: sankey, x: scenario, to: to_site, over: {site: sum}', 'nothing runs from one scenario to another', id='from a scenario'),
+        pytest.param('show: f, mark: sankey, x: site, to: scenario, over: {to_site: sum}', 'nothing runs from one scenario to another', id='to a scenario'),
         pytest.param('show: f, mark: sankey, x: site, to: to_site, against: base, facet: scenario', "a sankey has the parts of a whole, and a change can be below zero", id='a change'),
         pytest.param('show: f, mark: sankey, x: site, to: to_site, axis: [0, 5]', "a sankey has no 'axis'", id='an axis'),
         pytest.param('show: f, mark: sankey, x: site, to: port, over: {to_site: sum}', "port", id='no such column'),
@@ -157,7 +157,9 @@ def test_each_panel_is_a_chain_of_its_own(placed, tmp_path: Path, facet: str | N
 )  # fmt: skip
 def test_what_is_no_flow_is_said_before_a_run(tmp_path: Path, tile: str, message: str):
     board = f'title: M\nfilters: {{scenario: one}}\ntiles: [{{title: T, {tile}}}]'
-    port = "select scenario, 'south' as site, 'quay' as port, 1 as mw from scenarios"
-    (problem, *more) = check(write(tmp_path, PLACED | {'views/port.sql': port, 'dashboards/mine.yaml': board}))
+    port = "select scenario, 'south' as site, 'quay' as port, 1 as mw from cases"
+    (problem, *more) = check(
+        write(tmp_path, PLACED | {'views/port.sql': port, 'dashboards/mine.yaml': board}), tmp_path / 'runs'
+    )
     assert message in problem
     assert more == [], 'one problem is said once'
