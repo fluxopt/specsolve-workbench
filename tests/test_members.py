@@ -1,21 +1,21 @@
-"""An alias and a dimension with members, from the bindings to a tile."""
+"""An alias and a dimension with members, from the sources to a tile."""
 
 from pathlib import Path
 
 import pytest
-from conftest import only, write
+from conftest import only, taken, write
 
-from workbench import Project, dashboards, entries, run
+from workbench import Project, dashboards, entries, solve
 from workbench.check import check
 from workbench.project import Tile
-from workbench.runs import compare
+from workbench.runs import compare, every
 from workbench.warehouse import Warehouse, query
 
 #: Two sites with a unit each, and one link between them, which carries 3 of the 4 that the south needs.
 TRADE = {
     'dashboards/overview.yaml': 'compare: scenario',
     'data/scenario.csv': 'scenario,times\nbase,3.0\nwide,5.0\n',
-    'model.yaml': """
+    'spec.yaml': """
         dimensions:
           scenario: {dtype: str}
           site: {dtype: str}
@@ -45,15 +45,15 @@ TRADE = {
         """,
     'data/units.csv': 'unit,site,cost\na,south,1\nb,north,5\n',
     'data/links.csv': 'site,to_site,room\nsouth,north,1\n',
-    'bindings/scenario.sql': 'select scenario from raw.scenario order by scenario',
-    'bindings/site.sql': 'select distinct site from raw.units order by site desc',
-    'bindings/unit.sql': 'select unit from raw.units order by unit',
-    'bindings/unit.place.py': "def unit_place(raw): return raw['units'].select('unit', place='site')",
-    'bindings/link.sql': 'select site, to_site from raw.links order by all',
-    'bindings/cost.sql': 'select unit, cost as value from raw.units',
-    'bindings/need.sql': 'select site, 4 as value from raw.units',
-    'bindings/room.sql': 'select scenario, site, to_site, room * times as value from raw.links cross join raw.scenario',
-    'bindings/toll.sql': 'select site, to_site, 1 as value from raw.links where false',
+    'sources/scenario.sql': 'select scenario from raw.scenario order by scenario',
+    'sources/site.sql': 'select distinct site from raw.units order by site desc',
+    'sources/unit.sql': 'select unit from raw.units order by unit',
+    'sources/unit.place.py': "def unit_place(raw): return raw['units'].select('unit', place='site')",
+    'sources/link.sql': 'select site, to_site from raw.links order by all',
+    'sources/cost.sql': 'select unit, cost as value from raw.units',
+    'sources/need.sql': 'select site, 4 as value from raw.units',
+    'sources/room.sql': 'select scenario, site, to_site, room * times as value from raw.links cross join raw.scenario',
+    'sources/toll.sql': 'select site, to_site, 1 as value from raw.links where false',
     'views/sent.sql': 'select f.site, t.to_site, value from f join source.to_site t using (scenario, to_site)',
     'dashboards/out.yaml': """
         title: out
@@ -68,12 +68,19 @@ def trade(tmp_path_factory: pytest.TempPathFactory) -> tuple[Project, Path]:
     root = tmp_path_factory.mktemp('trade')
     project = write(root, TRADE)
     for scenario in ('base', 'wide'):
-        run(project, only(scenario), runs=root / 'runs')
+        solve(project, only(scenario), runs=root / 'runs')
     return project, root / 'runs'
 
 
 def test_a_project_with_members_and_an_alias_has_no_problem(trade):
     assert check(*trade) == []
+
+
+def test_a_table_with_members_is_a_source_as_its_archive_has_it(trade, tmp_path: Path):
+    (first,) = (one for one in every(trade[1]) if 'scenario=base' in one.asked)
+    project = taken(trade[1] / first.run, tmp_path)
+    assert check(project, tmp_path / 'runs') == []
+    assert solve(project, runs=tmp_path / 'runs')[0].status == 'optimal'
 
 
 def test_a_label_with_members_is_a_column_per_member(trade):
@@ -137,15 +144,15 @@ def test_a_combination_that_is_no_label_counts_for_nothing(trade, show: str, val
 @pytest.fixture(scope='module')
 def three(tmp_path_factory: pytest.TempPathFactory) -> Warehouse:
     """The south sends to the north alone, and the north to both, which is three links of the four that there could be."""
-    model = TRADE['model.yaml'].replace('variables:', 'variables:\n          used: {dims: [scenario, link]}')
+    model = TRADE['spec.yaml'].replace('variables:', 'variables:\n          used: {dims: [scenario, link]}')
     model = model.replace(
         'constraints:', 'constraints:\n          same: {dims: [scenario, link], expression: used == f}'
     )
     model = model.replace('objective:', 'expressions:\n          share: {expression: f / room}\n        objective:')
     links = 'site,to_site,room\nsouth,north,1\nnorth,north,1\nnorth,south,1\n'
     root = tmp_path_factory.mktemp('three')
-    project = write(root, TRADE | {'model.yaml': model, 'data/links.csv': links})
-    run(project, only('base'), runs=root / 'runs')
+    project = write(root, TRADE | {'spec.yaml': model, 'data/links.csv': links})
+    solve(project, only('base'), runs=root / 'runs')
     return Warehouse(project, root / 'runs')
 
 
@@ -167,7 +174,7 @@ def test_no_link_is_missing_where_there_is_none(three, show: str, tile: dict):
 
 def test_a_run_from_before_the_members_were_one_dimension_is_read_beside_the_others(tmp_path: Path):
     runs = tmp_path / 'runs'
-    before = TRADE['model.yaml'].replace('dims: [scenario, link]', 'dims: [scenario, site, to_site], missing: absent')
+    before = TRADE['spec.yaml'].replace('dims: [scenario, link]', 'dims: [scenario, site, to_site], missing: absent')
     before = before.replace('dims: [link]', 'dims: [site, to_site], missing: absent').replace(
         'over=link)', 'over=[site, to_site])'
     )
@@ -179,9 +186,9 @@ def test_a_run_from_before_the_members_were_one_dimension_is_read_beside_the_oth
         'most: {dims: [scenario, site, to_site], missing: absent,',
         'most: {dims: [scenario, site, to_site], where: room,',
     )
-    run(write(tmp_path, TRADE | {'model.yaml': before}), only('base'), runs=runs)
+    solve(write(tmp_path, TRADE | {'spec.yaml': before}), only('base'), runs=runs)
     project = write(tmp_path, TRADE)
-    run(project, only('wide'), runs=runs)
+    solve(project, only('wide'), runs=runs)
     found = query(project, 'select scenario, site, to_site from primal.f order by all', runs=runs)
     assert found.rows() == [('base', 'south', 'north'), ('wide', 'south', 'north')]
 
@@ -192,7 +199,5 @@ def test_two_runs_are_compared_by_the_members(trade):
 
 
 def test_a_mapping_that_is_not_bound_is_named_by_its_file(tmp_path: Path):
-    project = write(tmp_path, TRADE | {'bindings/unit.place.py': None})
-    assert [*check(project, project.root / 'runs')] == [
-        "bindings/unit.place.sql does not exist, and model.yaml declares 'unit.place'"
-    ]
+    project = write(tmp_path, TRADE | {'sources/unit.place.py': None})
+    assert [*check(project, project.root / 'runs')] == ["sources/ has no 'unit.place', and spec.yaml declares it"]

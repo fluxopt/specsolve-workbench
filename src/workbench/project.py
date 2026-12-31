@@ -6,14 +6,15 @@
     places/*.sql       where the labels of a dimension are, for a map
     units.yaml         what the numbers are in
 
-    model.yaml         the spec, in mathspec's language
-    data/*             raw tables, csv or parquet
-    bindings/*         one query per name the spec declares, .sql or .py
-    solve.yaml         the sweep and the solver, where it is not one solve by highs
+    spec.yaml          the spec, in mathspec's language
+    sources/*          one per name the spec declares: a table, or a query or a function that makes it
+    data/*             raw tables for those to read, csv or parquet
+    solve.yaml         the other arguments of the solve, where it is not one by highs
 
-Each of them is there only where it is needed: a folder of runs is a project,
-and so is one with a model alone. All but the runs is a text file or a table,
-so the folder is what a team versions.
+The second group is one call, ``specsolve.solve_over(spec, sources, over, …)``,
+and ``runs/`` is where its ``archive`` goes. Each file is there only where it is
+needed: a folder of runs is a project, and so is one with a spec alone. All
+but the runs is a text file or a table, so the folder is what a team versions.
 """
 
 from __future__ import annotations
@@ -548,7 +549,7 @@ class Project:
     @property
     def solves(self) -> bool:
         """Whether it has a model to solve, or runs alone."""
-        return (self.root / 'model.yaml').is_file()
+        return (self.root / 'spec.yaml').is_file()
 
     @cached_property
     def spec(self) -> Spec:
@@ -557,7 +558,7 @@ class Project:
         Raises:
             ProjectError: There is none, or it does not load.
         """
-        return parsed('model.yaml', lambda: mathspec.to_spec(self.root / 'model.yaml'))
+        return parsed('spec.yaml', lambda: mathspec.to_spec(self.root / 'spec.yaml'))
 
     @cached_property
     def solving(self) -> Solving:

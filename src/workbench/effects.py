@@ -136,7 +136,7 @@ def figures(warehouse: Warehouse) -> pl.DataFrame | None:
     if warehouse.slices or all(warehouse.cases[case].together > 1 for case in cases):
         return None
     by = sql.name(warehouse.by)
-    return warehouse.query(f'select {by}, objective from cases join solves using ({by}) where answered')
+    return warehouse.query(f'select {by}, objective from cases join records using ({by}) where answered')
 
 
 def given(warehouse: Warehouse, cases: Sequence[str]) -> dict[str, list[Given]]:

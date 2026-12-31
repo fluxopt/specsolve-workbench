@@ -7,7 +7,7 @@ test.describe.configure({ mode: 'serial' })
 const text = (page: Page) => page.getByRole('textbox', { name: 'The model, in YAML' })
 const kept = (page: Page) => page.locator('main').getByRole('status')
 const save = (page: Page) => kept(page).getByRole('button', { name: 'Save' })
-const file = async (page: Page) => ((await (await page.request.get('/api/files/model.yaml')).json()) as { text: string; digest: string }).text
+const file = async (page: Page) => ((await (await page.request.get('/api/files/spec.yaml')).json()) as { text: string; digest: string }).text
 const marked = (page: Page) => page.locator('.cm-content :is(.cm-lintRange-error, .cm-ms-unknown)')
 
 async function edit(page: Page) {
@@ -42,7 +42,7 @@ test('a change of the model is saved, and every case has to be solved again', as
   const before = await file(page)
   await expect(kept(page), 'nothing has changed yet').toHaveCount(0)
   await retype(page, 'expression: p <=', 'p <= total * avail', 'p <= 0.9 * total * avail')
-  await expect(kept(page)).toContainText('Your changes are not in model.yaml yet')
+  await expect(kept(page)).toContainText('Your changes are not in spec.yaml yet')
   expect(await file(page), 'the file is as it was until it is saved').toBe(before)
   await page.keyboard.press('Control+s')
   await expect(kept(page)).toHaveCount(0)
@@ -64,7 +64,7 @@ test('what mathspec refuses is marked on its line, and the file stays', async ({
   const before = await file(page)
   await retype(page, 'expression: total ==', 'existing + build', 'existing + p')
   await save(page).click()
-  await expect(kept(page).getByRole('alert')).toContainText("model.yaml: Constraint 'accumulate'")
+  await expect(kept(page).getByRole('alert')).toContainText("spec.yaml: Constraint 'accumulate'")
   await expect(page.locator('.cm-lintRange-error')).toContainText('total == existing + p')
   await expect(text(page), 'what was typed stays').toContainText('total == existing + p')
   expect(await file(page)).toBe(before)
@@ -82,21 +82,21 @@ test('what was typed outlives a look at another tab, and a change of the file by
   await retype(page, 'expression: p <=', 'p <= total * avail', 'p <= 0.8 * total * avail')
   await page.getByRole('navigation', { name: 'Pages' }).getByRole('link', { name: 'Explore' }).click()
   await expect(text(page)).toHaveCount(0)
-  const read = page.waitForResponse('**/api/files/model.yaml')
+  const read = page.waitForResponse('**/api/files/spec.yaml')
   await page.goBack()
-  await expect(kept(page)).toContainText('are not in model.yaml yet')
+  await expect(kept(page)).toContainText('are not in spec.yaml yet')
   await read
   const theirs = `${before}# somebody else\n`
-  const digest = async () => ((await (await page.request.get('/api/files/model.yaml')).json()) as { digest: string }).digest
-  expect((await page.request.put('/api/files/model.yaml', { data: { digest: await digest(), text: theirs } })).ok()).toBe(true)
+  const digest = async () => ((await (await page.request.get('/api/files/spec.yaml')).json()) as { digest: string }).digest
+  expect((await page.request.put('/api/files/spec.yaml', { data: { digest: await digest(), text: theirs } })).ok()).toBe(true)
   await page.evaluate(() => window.dispatchEvent(new Event('visibilitychange')))
-  await expect(kept(page)).toContainText('no longer fit model.yaml, which has changed in the meantime')
+  await expect(kept(page)).toContainText('no longer fit spec.yaml, which has changed in the meantime')
   await expect(save(page), 'theirs is not written over').toHaveCount(0)
   await kept(page).getByRole('button', { name: 'Discard' }).click()
   await text(page).press('Control+End')
   await expect(text(page)).toContainText('# somebody else')
   await expect(kept(page), 'the file as it is now is no change').toHaveCount(0)
-  expect((await page.request.put('/api/files/model.yaml', { data: { digest: await digest(), text: before } })).ok()).toBe(true)
+  expect((await page.request.put('/api/files/spec.yaml', { data: { digest: await digest(), text: before } })).ok()).toBe(true)
 })
 
 test('closing the page asks first, while something typed is in no file', async ({ page }) => {
@@ -114,10 +114,10 @@ test('closing the page asks first, while something typed is in no file', async (
 test('nothing can be typed while a save is under way, because it would be lost', async ({ page }) => {
   let go = () => {}
   const held = new Promise<void>((done) => (go = done))
-  await page.route('**/api/files/model.yaml', async (route) => {
+  await page.route('**/api/files/spec.yaml', async (route) => {
     if (route.request().method() !== 'PUT') return route.continue()
     await held
-    await route.fulfill({ status: 422, json: { problems: ['model.yaml: no'] } })
+    await route.fulfill({ status: 422, json: { problems: ['spec.yaml: no'] } })
   })
   page.removeAllListeners('console')
   await edit(page)
@@ -126,14 +126,14 @@ test('nothing can be typed while a save is under way, because it would be lost',
   await expect(text(page)).toHaveAttribute('aria-readonly', 'true')
   await page.keyboard.type(' * 2')
   go()
-  await expect(kept(page).getByRole('alert')).toHaveText('model.yaml: no')
+  await expect(kept(page).getByRole('alert')).toHaveText('spec.yaml: no')
   await expect(text(page)).not.toContainText('avail * 2')
   await page.keyboard.type(' * 3')
   await expect(text(page), 'the reader goes on where they were').toContainText('avail * 3')
 })
 
 test('a model that was broken elsewhere is marked where it is broken', async ({ page }) => {
-  await page.route('**/api/check', (route) => route.fulfill({ json: ["model.yaml: Constraint 'carbon': no such name"] }))
+  await page.route('**/api/check', (route) => route.fulfill({ json: ["spec.yaml: Constraint 'carbon': no such name"] }))
   await page.goto('/#/model?as=files')
   await expect(page.locator('.cm-lintRange-error'), 'the editor goes there').toContainText('emissions <= cap')
   await expect(kept(page), 'nothing was typed').toHaveCount(0)

@@ -219,8 +219,8 @@ def _beside(rows: pl.DataFrame, values: pl.DataFrame) -> pl.DataFrame:
 
 
 def _labels(archive: Path, spec: Spec, dim: str) -> list[Any]:
-    source = spec.program.dimensions[dim].alias or dim
-    return pl.read_parquet(archive / 'sources' / f'{source}.parquet')[source].unique(maintain_order=True).to_list()
+    own = spec.program.dimensions[dim].alias or dim
+    return pl.read_parquet(archive / 'sources' / f'{own}.parquet')[own].unique(maintain_order=True).to_list()
 
 
 def _split(node: program.Expression, sign: int) -> Iterator[tuple[program.Expression, int]]:

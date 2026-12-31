@@ -55,7 +55,7 @@ export function Sql() {
         <summary>Tables</summary>
         <dl className="facts">
           <Names title="views" names={project.views} pick={(name) => run({ sql: name, tile: NONE })} />
-          <Names title="runs" names={['cases', 'solves']} pick={(name) => run({ sql: `from ${name}`, tile: NONE })} />
+          <Names title="runs" names={['cases', 'records']} pick={(name) => run({ sql: `from ${name}`, tile: NONE })} />
           {Object.entries(SCHEMAS).map(([schema, title]) => (
             <Names key={schema} title={title} names={entries.filter((one) => one.table.startsWith(`${schema}.`)).map((one) => nameOf(one.table))} pick={(name) => run({ sql: `from ${schema}.${name}`, tile: NONE })} />
           ))}

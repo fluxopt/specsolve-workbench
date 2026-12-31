@@ -15,5 +15,5 @@ git -C "$work/pathway" add .
 git -C "$work/pathway" commit -q -m "the project"
 git -C "$work/pathway" remote add origin "$work/origin.git"
 git -C "$work/pathway" push -q origin main
-uv run workbench run --project "$work/pathway" --each scenario scenario=base,cheap_solar
+uv run workbench solve --project "$work/pathway" --each scenario scenario=base,cheap_solar
 PATH="$here:$PATH" exec uv run workbench serve --project "$work/pathway" --port 8768 --agent "python3 '$here/agent.py'"

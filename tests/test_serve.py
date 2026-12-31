@@ -10,7 +10,7 @@ import pytest
 from conftest import only
 from fastapi.testclient import TestClient
 
-from workbench import dashboards, run
+from workbench import dashboards, solve
 from workbench.serve import create_app
 
 #: What asks for one scenario.
@@ -51,7 +51,7 @@ def states(client: TestClient) -> dict[str, str]:
     'path',
     [
         'project', 'check', 'status', 'cases', 'jobs', 'dashboards/pathway', 'dashboards/dispatch?year=2045',
-        'compare?one=base&other=no_new_gas', 'model/no_new_gas', 'files', 'files/model.yaml', 'files/data/scenario.csv', 'solving', 'entries', 'figures', 'changes', 'changes?since=main',
+        'compare?one=base&other=no_new_gas', 'model/no_new_gas', 'files', 'files/spec.yaml', 'files/data/scenario.csv', 'solving', 'entries', 'figures', 'changes', 'changes?since=main',
         'dashboards/overview', 'differences', 'differences?case=nope',
     ],
 )  # fmt: skip
@@ -61,7 +61,7 @@ def test_every_page_is_answered(client, path: str):
 
 def test_an_expression_is_answered_as_an_entry_or_with_why_not(client):
     found = client.get('/api/expression', params={'text': 'weight * p'})
-    assert (found.status_code, found.json()['table']) == (200, 'maths.weight * p')
+    assert (found.status_code, found.json()['table']) == (200, 'evaluate.weight * p')
     refused = client.get('/api/expression', params={'text': 'weight * q'})
     assert refused.status_code == 422 and "'q' not found" in refused.json()['problems'][0]
 
@@ -121,20 +121,20 @@ def test_a_tile_is_drawn_and_kept_on_a_board(fresh):
 def test_the_model_is_read_changed_and_saved(fresh):
     client, _ = fresh
     settled(client, client.post('/api/jobs', json=ALONE['base']).json()['id'])
-    read = client.get('/api/files/model.yaml').json()
+    read = client.get('/api/files/spec.yaml').json()
     text = read['text'].replace('p <= total * avail', 'p <= 0.9 * total * avail')
-    saved = client.put('/api/files/model.yaml', json=read | {'text': text}).json()
-    assert client.get('/api/files/model.yaml').json() == {'digest': saved['digest'], 'text': text}
+    saved = client.put('/api/files/spec.yaml', json=read | {'text': text}).json()
+    assert client.get('/api/files/spec.yaml').json() == {'digest': saved['digest'], 'text': text}
     assert '0.9 * avail' in client.get('/api/model').json()['yaml'], 'and it is what is solved next'
     assert '0.9 * avail' not in client.get('/api/model/base').json()['yaml'], 'which this case was not'
     assert states(client)['base'] == 'changed', 'it was solved with the model before'
-    refused = client.put('/api/files/model.yaml', json=read)
+    refused = client.put('/api/files/spec.yaml', json=read)
     assert refused.status_code == 422 and 'has changed' in refused.json()['problems'][0], 'the first text is no more'
 
 
 def test_a_row_added_to_a_table_is_one_more_scenario(fresh):
     client, _ = fresh
-    assert client.get('/api/files').json()[:2] == ['model.yaml', 'solve.yaml']
+    assert client.get('/api/files').json()[:2] == ['spec.yaml', 'solve.yaml']
     read = client.get('/api/files/data/scenario.csv').json()
     saved = client.put('/api/files/data/scenario.csv', json=read | {'text': read['text'] + '6,mine,high,0.6,none'})
     assert saved.is_success
@@ -192,28 +192,28 @@ def test_the_page_and_the_command_line_ask_for_one_run(solved, tmp_path: Path):
         job = client.post('/api/jobs', json=ALONE['cheap_solar']).json()
         assert job['label'] == 'scenario=cheap_solar'
         found = settled(client, job['id'])['run']
-    known, solved_now = run(project, only('cheap_solar'), runs=tmp_path)
+    known, solved_now = solve(project, only('cheap_solar'), runs=tmp_path)
     assert (found, solved_now) == (known.run, False)
 
 
 def test_a_solve_that_fails_says_why_and_the_next_one_runs(fresh):
     client, root = fresh
-    broken = root / 'bindings' / 'cost.sql'
+    broken = root / 'sources' / 'cost.sql'
     text = broken.read_text()
     broken.write_text('select nope from raw.technology')
     failed = settled(client, client.post('/api/jobs', json=ALONE['base']).json()['id'])
-    assert failed['state'] == 'failed' and 'bindings/cost.sql' in failed['error']
+    assert failed['state'] == 'failed' and 'sources/cost.sql' in failed['error']
     broken.write_text(text)
     assert settled(client, client.post('/api/jobs', json=ALONE['base']).json()['id'])['state'] == 'done'
 
 
 def test_a_cancelled_solve_leaves_nothing_and_the_next_one_runs(fresh, tmp_path: Path):
-    """The binding of the first never returns, so only the cancel can end it."""
+    """The source of the first never returns, so only the cancel can end it."""
     client, root = fresh
-    sql = root / 'bindings' / 'cost.sql'
+    sql = root / 'sources' / 'cost.sql'
     text = sql.read_text()
     sql.unlink()
-    slow = root / 'bindings' / 'cost.py'
+    slow = root / 'sources' / 'cost.py'
     slow.write_text('import time\n\ndef cost(raw):\n    time.sleep(600)\n')
     running = client.post('/api/jobs', json=ALONE['base']).json()['id']
     again = client.post('/api/jobs', json=ALONE['base']).json()['id']
@@ -231,8 +231,8 @@ def test_a_cancelled_solve_leaves_nothing_and_the_next_one_runs(fresh, tmp_path:
 
 def test_what_a_killed_solve_wrote_is_cleared(fresh, tmp_path: Path):
     client, root = fresh
-    (root / 'bindings' / 'existing.sql').unlink()
-    (root / 'bindings' / 'existing.py').write_text(
+    (root / 'sources' / 'existing.sql').unlink()
+    (root / 'sources' / 'existing.py').write_text(
         'import os, pathlib, time\n\ndef existing(raw):\n'
         f'    pathlib.Path({str(tmp_path / "runs")!r}, f".solving-{{os.getpid()}}-x").mkdir(parents=True)\n'
         '    time.sleep(600)\n'
@@ -298,8 +298,8 @@ def test_a_page_elsewhere_cannot_reach_a_server_on_this_machine(solved):
 
 def test_the_solve_ends_with_the_server(fresh):
     client, root = fresh
-    (root / 'bindings' / 'cost.sql').unlink()
-    (root / 'bindings' / 'cost.py').write_text('import time\n\ndef cost(raw):\n    time.sleep(600)\n')
+    (root / 'sources' / 'cost.sql').unlink()
+    (root / 'sources' / 'cost.py').write_text('import time\n\ndef cost(raw):\n    time.sleep(600)\n')
     settled(client, client.post('/api/jobs', json=ALONE['base']).json()['id'], state='running')
     client.__exit__(None, None, None)
     assert not [one for one in threading.enumerate() if one.name == 'workbench-solve'], 'no worker is left waiting'

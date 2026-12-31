@@ -1,11 +1,12 @@
-"""The command line over a project folder.
+"""The command line over a project folder: what specsolve does, by the same names, and what to do with the answers.
 
-workbench check                              every binding, view and dashboard held to the spec, nothing solved
-workbench run                                solve the model, all of it as one
-workbench run scenario=base                  one label of a dimension, or several as scenario=base,high
-workbench run --each scenario                every label of a dimension on its own
+workbench check                              every source, view and dashboard held to the spec, nothing solved
+workbench solve                              the spec with its sources, all of them in one call
+workbench solve scenario=base                one label of a dimension, or several as scenario=base,high
+workbench solve --each scenario              every label of a dimension in a call of its own
+workbench evaluate "sum(p, over=hour)"       an expression at the solution of every case
+workbench sources cost scenario=base         a source, as a solve gets it
 workbench status                             which cases have changed since they were solved
-workbench inputs cost scenario=base          what a binding returns
 workbench query headline                     a view, or one SELECT in quotes
 workbench compare base cheap_solar           what two cases are given otherwise, and what comes of it
 workbench review                             what has changed since the last commit, and what it does to the results
@@ -30,7 +31,7 @@ import polars as pl
 import uvicorn
 from specsolve.errors import SpecsolveError
 
-from workbench import bindings, changes, drafts, effects, runs, warehouse
+from workbench import changes, drafts, effects, maths, runs, source, sql, warehouse
 from workbench.check import check
 from workbench.project import Project, ProjectError, Tile
 from workbench.serve import create_app
@@ -42,8 +43,8 @@ def main(argv: list[str] | None = None) -> None:
     try:
         project = Project(args.project)
         folder = (args.runs or project.root / 'runs').resolve()
-        if args.command is not _guide and not ((project.root / 'model.yaml').is_file() or folder.is_dir()):
-            raise ProjectError(f'{project.root} has no model.yaml to solve, and {folder} is no folder of runs')
+        if args.command is not _guide and not ((project.root / 'spec.yaml').is_file() or folder.is_dir()):
+            raise ProjectError(f'{project.root} has no spec.yaml to solve, and {folder} is no folder of runs')
         found = args.command(project, folder, args)
     except (ProjectError, SpecsolveError) as error:
         sys.exit(str(error))
@@ -66,21 +67,23 @@ def _parser() -> argparse.ArgumentParser:
         added.set_defaults(command=does)
         return added
 
-    command('check', _check, 'hold every binding, view and dashboard to the spec, and solve nothing')
+    command('check', _check, 'hold every source, view and dashboard to the spec, and solve nothing')
     command('status', _status, 'say which cases have changed since they were solved')
-    run = command('run', _run, 'solve the model as one, or read back the run that already answers it')
-    run.add_argument(
+    solve = command('solve', _solve, 'solve the spec with its sources, or read back the run that already answers it')
+    solve.add_argument(
         '--each',
         metavar='dimension',
         action='append',
         default=[],
-        help='solve every label of a dimension, or those selected, on its own. More than once for several dimensions',
+        help='solve every label of a dimension, or those selected, in a call of its own. Again for a second dimension',
     )
-    inputs = command('inputs', _inputs, 'print what a binding returns')
-    inputs.add_argument('name', help='a parameter, a dimension or a relation of the spec')
+    sources = command('sources', _sources, 'print a source, as a solve gets it')
+    sources.add_argument('name', help='a parameter, a dimension or a mapping of the spec')
     text = 'only these labels of a dimension; all by default'
-    for added in (run, inputs):
+    for added in (solve, sources):
         added.add_argument('select', nargs='*', metavar='dimension=label,…', help=text)
+    evaluate = command('evaluate', _evaluate, 'print what an expression comes to at the solution of every case')
+    evaluate.add_argument('expression', help='any that the spec could have, such as "sum(p * cost, over=hour)"')
     query = command('query', _query, 'select from the cases')
     query.add_argument('sql', help='one SELECT, or the name of a view under views/')
     compare = command('compare', _compare, 'print what two cases are given otherwise, and what comes of it')
@@ -198,12 +201,12 @@ def _guide(project: Project, _: Path, args: argparse.Namespace) -> str:
     return text
 
 
-def _run(project: Project, folder: Path, args: argparse.Namespace) -> list[dict[str, Any]]:
+def _solve(project: Project, folder: Path, args: argparse.Namespace) -> list[dict[str, Any]]:
     select, done = runs.selected(args.select), []
     each = {dim: select.get(dim) or _labels(project, dim) for dim in args.each}
     for labels in product(*each.values()):
         asked = select | {dim: [label] for dim, label in zip(each, labels, strict=True)}
-        run, solved = runs.run(project, asked, runs=folder)
+        run, solved = runs.solve(project, asked, runs=folder)
         done.append({'select': asked, 'run': run.run, 'status': run.status, 'solved': solved})
         if not args.json:
             print(f'{runs.said(asked):<20} {run.run}  {run.status}{"" if solved else "  (already solved)"}')
@@ -214,18 +217,22 @@ def _run(project: Project, folder: Path, args: argparse.Namespace) -> list[dict[
 
 
 def _labels(project: Project, dim: str) -> list[str]:
-    """Every label of *dim*, which the bindings know."""
-    labels = bindings.order(project.spec, runs.sources_of(project), dim)
+    """Every label of *dim*, which the sources have."""
+    labels = source.order(project.spec, runs.sources_of(project), dim)
     if labels is None:
         raise ProjectError(f"There is no dimension '{dim}'. There are: {', '.join(project.spec.dimensions)}")
     return labels
 
 
-def _inputs(project: Project, _: Path, args: argparse.Namespace) -> pl.DataFrame:
+def _sources(project: Project, _: Path, args: argparse.Namespace) -> pl.DataFrame:
     sources = runs.ask(project, runs.selected(args.select)).sources
     if args.name not in sources:
-        raise ProjectError(f"model.yaml declares no '{args.name}'. It declares: {', '.join(sources)}")
+        raise ProjectError(f"spec.yaml declares no '{args.name}'. It declares: {', '.join(sources)}")
     return _shown(sources[args.name], args)
+
+
+def _evaluate(project: Project, folder: Path, args: argparse.Namespace) -> pl.DataFrame:
+    return _shown(warehouse.query(project, f'from {maths.MATHS}.{sql.name(args.expression)}', runs=folder), args)
 
 
 def _query(project: Project, folder: Path, args: argparse.Namespace) -> pl.DataFrame:
@@ -242,7 +249,7 @@ def _compare(project: Project, folder: Path, args: argparse.Namespace) -> dict[s
             print(f'source {name}: ' + ('only one of them has it' if rows is None else f'{rows.height} rows differ'))
             if rows is not None:
                 _shown(rows.head(5), args)
-        _shown(found['solves'], args)
+        _shown(found['records'], args)
         if found['figures'] is not None:
             _shown(found['figures'], args)
         for of in effects.OF:

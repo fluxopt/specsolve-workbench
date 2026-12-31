@@ -10,7 +10,7 @@ from workbench import Project
 from workbench.cli import main
 from workbench.project import Tile
 
-MODEL, UNITS = ((PATHWAY / name).read_text() for name in ('model.yaml', 'units.yaml'))
+MODEL, UNITS = ((PATHWAY / name).read_text() for name in ('spec.yaml', 'units.yaml'))
 
 
 def checked(project: Project, capsys: pytest.CaptureFixture) -> list[str]:
@@ -67,39 +67,39 @@ SHOWN = 'title: M\nfilters: {{scenario: one, year: one}}\ntiles: [{{title: T, ma
 @pytest.mark.parametrize(
     ('files', 'message'),
     [
-        pytest.param({'bindings/rate.sql': None}, "bindings/rate.sql does not exist, and model.yaml declares 'rate'", id='missing'),
-        pytest.param({'bindings/rate.sql': 'select generator as tech, 1.0 as value from raw.technology'}, 'bindings/rate.sql: returns the columns tech, value. It has to return generator, value', id='wrong column'),
-        pytest.param({'bindings/rate.sql': 'select generator, generator as value from raw.technology'}, "bindings/rate.sql: column 'value' is String, and model.yaml declares it as float", id='wrong type'),
-        pytest.param({'bindings/rate.sql': 'select generator, co2 as value from raw.technology'}, 'Referenced column "co2" not found', id='no such raw column'),
-        pytest.param({'bindings/rate.sql': 'select generator, 1.0 as value from raw.technologies'}, 'technologies does not exist', id='no such raw table'),
-        pytest.param({'bindings/rate.sql': 'selec 1'}, 'syntax error', id='not SQL'),
-        pytest.param({'bindings/rate.sql': "copy (select 1) to 'x.csv'"}, 'Write one SELECT', id='a write'),
-        pytest.param({'bindings/rate.sql': 'select 1; select 2'}, 'Write one SELECT', id='two statements'),
-        pytest.param({'bindings/rate.sql': "select content as generator, 1.0 as value from read_text('/etc/hostname')"}, 'Cannot access file', id='a file outside data'),
-        pytest.param({'bindings/generator.sql': 'select generator from raw.technology'}, "the query needs an 'order by'", id='labels in no order'),
-        pytest.param({'bindings/rate.py': 'def rate(raw): ...'}, 'bindings/rate is both .py and .sql. Keep one', id='bound twice'),
+        pytest.param({'sources/rate.sql': None}, "sources/ has no 'rate', and spec.yaml declares it", id='missing'),
+        pytest.param({'sources/rate.sql': 'select generator as tech, 1.0 as value from raw.technology'}, 'sources/rate.sql: has the columns tech, value. It has to have generator, value', id='wrong column'),
+        pytest.param({'sources/rate.sql': 'select generator, generator as value from raw.technology'}, "sources/rate.sql: column 'value' is String, and spec.yaml declares it as float", id='wrong type'),
+        pytest.param({'sources/rate.sql': 'select generator, co2 as value from raw.technology'}, 'Referenced column "co2" not found', id='no such raw column'),
+        pytest.param({'sources/rate.sql': 'select generator, 1.0 as value from raw.technologies'}, 'technologies does not exist', id='no such raw table'),
+        pytest.param({'sources/rate.sql': 'selec 1'}, 'syntax error', id='not SQL'),
+        pytest.param({'sources/rate.sql': "copy (select 1) to 'x.csv'"}, 'Write one SELECT', id='a write'),
+        pytest.param({'sources/rate.sql': 'select 1; select 2'}, 'Write one SELECT', id='two statements'),
+        pytest.param({'sources/rate.sql': "select content as generator, 1.0 as value from read_text('/etc/hostname')"}, 'Cannot access file', id='a file outside data'),
+        pytest.param({'sources/generator.sql': 'select generator from raw.technology'}, "the query needs an 'order by'", id='labels in no order'),
+        pytest.param({'sources/rate.py': 'def rate(raw): ...'}, 'sources/rate is both .py and .sql. Keep one', id='bound twice'),
         pytest.param({'data/technology.parquet': ''}, 'data/technology is both .csv and .parquet. Keep one', id='a raw table twice'),
         pytest.param({'data/weather.parquet': 'not parquet'}, 'data/weather.parquet: Invalid Input Error', id='a raw file that does not read'),
-        pytest.param({'bindings/avail.py': "def avail(raw): return raw['weather']"}, "bindings/avail.py: 'weather'", id='polars raises'),
-        pytest.param({'bindings/avail.py': "def avail(raw): return raw['capacity_factor']"}, 'bindings/avail.py: returns the columns day, hour, solar, wind', id='polars returns other columns'),
-        pytest.param({'bindings/rates.sql': 'select 1'}, "bindings/rates: model.yaml does not declare 'rates'", id='a binding of nothing'),
+        pytest.param({'sources/avail.py': "def avail(raw): return raw['weather']"}, "sources/avail.py: 'weather'", id='polars raises'),
+        pytest.param({'sources/avail.py': "def avail(raw): return raw['capacity_factor']"}, 'sources/avail.py: has the columns day, hour, solar, wind', id='polars returns other columns'),
+        pytest.param({'sources/rates.sql': 'select 1'}, "sources/rates: spec.yaml does not declare 'rates'", id='a source of nothing'),
         pytest.param({'units.yaml': UNITS.replace('hour: h', 'hours: h')}, "units.yaml: no spec has 'hours'", id='units: of nothing'),
         pytest.param({'units.yaml': UNITS.replace('hour: h', 'balance: EUR/MWh')}, "units.yaml: no spec has 'balance'. Its price is 'dual.balance'", id='units: a constraint without its schema'),
         pytest.param({'views/fleet.sql': 'select capacity from total'}, 'views/fleet.sql: Binder Error: Referenced column "capacity" not found', id='view: no such column'),
         pytest.param({'views/fleet.sql': 'select value from totals'}, 'totals does not exist', id='view: no such quantity'),
         pytest.param({'views/fleet.sql': 'from fleet'}, 'views/fleet.sql reads itself', id='view: reads itself'),
         pytest.param({'views/fleet.sql': 'delete from total'}, 'Write one SELECT', id='view: a write'),
-        pytest.param({'model.yaml': 'version: 0\nparameters: {load: {dims: [}\n'}, 'model.yaml: this is not YAML: while parsing', id='a spec that is no YAML'),
-        pytest.param({'model.yaml': MODEL.replace('expression: build <= 0', 'expression: built <= 0')}, 'model.yaml:', id='a spec that does not load'),
+        pytest.param({'spec.yaml': 'version: 0\nparameters: {load: {dims: [}\n'}, 'spec.yaml: this is not YAML: while parsing', id='a spec that is no YAML'),
+        pytest.param({'spec.yaml': MODEL.replace('expression: build <= 0', 'expression: built <= 0')}, 'spec.yaml:', id='a spec that does not load'),
         pytest.param({'solve.yaml': 'levers: {}'}, 'solve.yaml: levers: Extra inputs are not permitted', id='solving: no such key'),
         pytest.param({'solve.yaml': 'over: {each: year}'}, "solve.yaml: over: write each: label for specsolve's EachLabel, or each: window", id='solving: no such axis'),
         pytest.param({'solve.yaml': 'over: {each: label}'}, "solve.yaml: over: EachLabel missing 1 required positional argument: 'dim'", id='solving: an axis along nothing'),
         pytest.param({'solve.yaml': 'over: {each: label, dim: year, horizon: 2}'}, "solve.yaml: over: EachLabel got an unexpected keyword argument 'horizon'", id='solving: a key of the other axis'),
-        pytest.param({'solve.yaml': 'over: {each: label, dim: scenario}'}, "solve.yaml: over: each: label goes along a dimension that the model does not declare, and it declares 'scenario'. 'workbench run --each scenario' solves", id='solving: labels of a dimension that the model has'),
+        pytest.param({'solve.yaml': 'over: {each: label, dim: scenario}'}, "solve.yaml: over: each: label goes along a dimension that the model does not declare, and it declares 'scenario'. 'workbench solve --each scenario' solves", id='solving: labels of a dimension that the model has'),
         pytest.param({'solve.yaml': 'over: {each: window, dim: year, horizon: 1, lookahead: 0}'}, "solve.yaml: over: each: window goes along a dimension that the model declares, and it declares no 'year'", id='solving: windows of a dimension that it has not'),
         pytest.param({'solve.yaml': 'over: {each: label, dim: year, carry: {existing: totl}}'}, "solve.yaml: over: carry: the model declares no variable 'totl'", id='solving: carry of no variable'),
         pytest.param({'solve.yaml': 'over: {each: label, dim: year, carry: {existed: total}}'}, "solve.yaml: over: carry: the model declares no parameter 'existed'", id='solving: carry into no parameter'),
-        pytest.param({'dashboards/overview.yaml': 'compare: region'}, "dashboards/overview.yaml: compare: model.yaml has no dimension 'region'. It has: day, generator, hour, scenario, year", id='compare: no such dimension'),
+        pytest.param({'dashboards/overview.yaml': 'compare: region'}, "dashboards/overview.yaml: compare: spec.yaml has no dimension 'region'. It has: day, generator, hour, scenario, year", id='compare: no such dimension'),
         pytest.param({'dashboards/mine.yaml': 'title: Mine\ntiles: [{title: T, view: nope}]'}, 'dashboards/mine.yaml: tiles.0: views/nope.sql does not exist', id='tile: no such view'),
         pytest.param({'dashboards/mine.yaml': 'title: Mine\ntiles: [{title: T, view: capacity, mark: line, x: period, y: mw}]'}, "tiles.0: x: views/capacity.sql returns no column 'period'. It returns: scenario, year, generator, mw", id='tile: no such column'),
         pytest.param({'dashboards/mine.yaml': 'title: M\ntiles: [{title: T}]'}, "tiles.0: a tile names a view, an entry of the spec as 'show', a 'summary' or a 'text', and one of them alone", id='tile: of nothing'),
@@ -153,7 +153,7 @@ SHOWN = 'title: M\nfilters: {{scenario: one, year: one}}\ntiles: [{{title: T, ma
         pytest.param({'dashboards/mine.yaml': SHOWN.format('sum(weight * p')}, "tiles.0: show: Cannot parse 'sum(weight * p'", id='expression: no maths'),
         pytest.param({'dashboards/mine.yaml': SHOWN.format('sum(existing + build)')}, "tiles.0: show: 'sum(existing + build)' reads 'existing', which each year takes from the one before it", id='expression: what a sweep hands on'),
         pytest.param({'dashboards/mine.yaml': SHOWN.format('sum(weight * p, over=day)')}, "tiles.0: nothing says what to do with 'generator'", id='expression: a dimension left open'),
-        pytest.param({'views/mine.sql': 'select day from maths."sum(p, over=day)"'}, 'views/mine.sql: Binder Error: Referenced column "day" not found', id='view: a dimension that an expression has not'),
+        pytest.param({'views/mine.sql': 'select day from evaluate."sum(p, over=day)"'}, 'views/mine.sql: Binder Error: Referenced column "day" not found', id='view: a dimension that an expression has not'),
         pytest.param({'dashboards/mine.yaml': 'title: M\ntiles: [{title: T, show: load, mark: line, duration: [hour], every: {hour: 6}}]'}, "tiles.0: 'every' cuts 'hour' into steps to draw, so name it as x, y, color or facet", id='tile: a duration of steps'),
         pytest.param({'dashboards/mine.yaml': 'title: M\ntiles: [{title: T, show: p, mark: line, x: hour, y: value}]'}, "tiles.0: the value of 'p' is drawn as y, so leave y out", id='tile: an entry with its value named'),
         pytest.param({'dashboards/mine.yaml': 'title: M\ntiles: [{title: T, show: p, mark: line, x: hour, color: scenario, facet: generator, at: {year: 2030}, over: {day: sum}, every: {hour: day}}]'}, "tiles.0: every: 'hour' is a number and no time. Say how many go together, as {hour: 24}", id='tile: steps of time of a number'),
@@ -192,7 +192,7 @@ def test_a_check_writes_nothing(pathway, capsys):
 
 
 def test_a_folder_with_neither_a_model_nor_runs_is_refused(tmp_path: Path):
-    with pytest.raises(SystemExit, match=r'has no model\.yaml to solve, and .*runs is no folder of runs'):
+    with pytest.raises(SystemExit, match=r'has no spec\.yaml to solve, and .*runs is no folder of runs'):
         main(['check', '--project', str(tmp_path)])
 
 

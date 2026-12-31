@@ -5,7 +5,7 @@ from pathlib import Path
 import pytest
 from conftest import ask, git, only
 
-from workbench import Project, changes, run
+from workbench import Project, changes, solve
 
 
 @pytest.fixture
@@ -29,7 +29,7 @@ def test_a_folder_outside_git_has_no_changes_to_tell(pathway, tmp_path: Path):
 
 def test_a_number_that_one_scenario_has_reaches_it_alone(committed, tmp_path: Path):
     runs = tmp_path / 'runs'
-    before, _ = run(Project(committed), only('cheap_solar'), runs=runs)
+    before, _ = solve(Project(committed), only('cheap_solar'), runs=runs)
     ask(committed, cheap_solar={'solar_cost': 0.5}, new={'solar_cost': 0.9}, high_demand=None)
     found = changes.read(Project(committed), runs)
     assert [(file['path'], file['state']) for file in found['files']] == [('data/scenario.csv', 'changed')]
@@ -40,13 +40,13 @@ def test_a_number_that_one_scenario_has_reaches_it_alone(committed, tmp_path: Pa
     }  # fmt: skip
     assert states['cheap_solar']['before'] == {'run': f'{before.run}/cheap_solar'}
     assert states['cheap_solar']['now'] == {'run': None}, 'nobody has solved it yet'
-    now, _ = run(Project(committed), only('cheap_solar'), runs=runs)
+    now, _ = solve(Project(committed), only('cheap_solar'), runs=runs)
     found = changes.read(Project(committed), runs)
     assert found['cases'][0]['now'] == {'run': f'{now.run}/cheap_solar'}, 'the run that answers it is the one it names'
 
 
 def test_what_only_draws_reaches_no_case(committed, tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
-    """And no binding runs to find that out, which would take a second."""
+    """And no source is made to find that out, which would take a second."""
     monkeypatch.setattr(changes, 'named', None)
     (committed / 'views' / 'headline.sql').write_text('select scenario from cases')
     found = changes.read(Project(committed), tmp_path / 'runs')
@@ -54,12 +54,10 @@ def test_what_only_draws_reaches_no_case(committed, tmp_path: Path, monkeypatch:
 
 
 def test_a_model_that_no_longer_loads_says_why(committed, tmp_path: Path):
-    before, _ = run(Project(committed), only('base'), runs=tmp_path / 'runs')
-    (committed / 'bindings' / 'cap.sql').unlink()
+    before, _ = solve(Project(committed), only('base'), runs=tmp_path / 'runs')
+    (committed / 'sources' / 'cap.sql').unlink()
     found = changes.read(Project(committed), tmp_path / 'runs')['cases']
-    assert {one['now']['problems'][0] for one in found} == {
-        "bindings/cap.sql does not exist, and model.yaml declares 'cap'"
-    }
+    assert {one['now']['problems'][0] for one in found} == {"sources/ has no 'cap', and spec.yaml declares it"}
     assert next(one['before'] for one in found if one['case'] == 'base') == {'run': f'{before.run}/base'}
 
 

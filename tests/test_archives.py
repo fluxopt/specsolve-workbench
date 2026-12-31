@@ -9,10 +9,11 @@ from typing import Any
 import polars as pl
 import pytest
 import specsolve as sps
-from conftest import added, only, write
+from conftest import added, only, taken, write
 from fastapi.testclient import TestClient
+from polars.testing import assert_frame_equal
 
-from workbench import Project, ProjectError, aggregate, dashboards, drafts, effects, entries, maths, run, runs
+from workbench import Project, ProjectError, aggregate, dashboards, drafts, effects, entries, maths, runs, solve
 from workbench.check import check
 from workbench.project import Tile
 from workbench.serve import create_app
@@ -157,7 +158,7 @@ def test_what_one_of_several_models_lacks_is_no_problem(bags):
 
 def test_a_folder_with_no_run_says_how_to_have_one(tmp_path: Path):
     (tmp_path / 'runs').mkdir()
-    says = 'has no run yet. Solve one with workbench run, or put an archive of specsolve there'
+    says = 'has no run yet. Solve one with workbench solve, or put an archive of specsolve there'
     (problem,) = check(Project(tmp_path), tmp_path / 'runs')
     assert problem.endswith(says)
     with pytest.raises(ProjectError, match=says):
@@ -185,7 +186,7 @@ def test_an_archive_that_cannot_be_read_is_left_out_and_says_why(bags):
 
 def test_a_model_with_a_dimension_that_tells_runs_apart_cannot_be_asked(dispatch):
     project = dispatch(added('dimensions: {run: {dtype: int}}'))
-    with pytest.raises(ProjectError, match=r"model\.yaml: dimension 'run' has the name of the column"):
+    with pytest.raises(ProjectError, match=r"spec\.yaml: dimension 'run' has the name of the column"):
         runs.ask(project)
 
 
@@ -194,7 +195,7 @@ def test_an_archive_is_read_where_a_link_leads(sacks, tmp_path: Path):
     (tmp_path / 'runs' / 'linked').symlink_to(sacks / 'runs' / 'small')
     warehouse = Warehouse(Project(tmp_path), tmp_path / 'runs')
     assert warehouse.query('select sum(value) as n from take')['n'].to_list() == [2.0]
-    assert warehouse.query('from maths."sum(size * take)"')['run'].to_list() == ['linked']
+    assert warehouse.query('from evaluate."sum(size * take)"')['run'].to_list() == ['linked']
 
 
 def test_a_solve_that_was_stopped_with_a_solution_is_answered(bags):
@@ -237,7 +238,7 @@ def test_solves_that_are_cut_in_other_ways_are_drawn_together(bags):
         ('item', False, ITEMS),
     ]
     apart = runs.compare(project, folder, 'small', 'draws')
-    assert apart['solves'].height == 3, 'one solve and two, none of which is another'
+    assert apart['records'].height == 3, 'one solve and two, none of which is another'
     assert apart['sources']['room'].height == 3, 'and one room and two'
 
 
@@ -274,7 +275,7 @@ def test_inputs_with_other_columns_have_no_row_in_common(bags):
 
 def test_an_archive_beside_the_scenarios_is_more_cases(dispatch, tmp_path: Path):
     project, folder = dispatch({}), tmp_path / 'mine'
-    asked, _ = run(project, only('base'), runs=folder)
+    asked, _ = solve(project, only('base'), runs=folder)
     packed(folder / 'sack')
     shutil.copytree(folder / asked.run, folder / 'theirs')
     states = {one['case']: one['state'] for one in runs.status(project, folder)}
@@ -317,9 +318,11 @@ def test_an_archive_has_a_case_per_label_of_what_is_compared(draws, tmp_path: Pa
         'swept 1': ('swept/1', 1), 'swept 2': ('swept/2', 1), 'whole 1': ('whole/1', 2), 'whole 2': ('whole/2', 2),
     }  # fmt: skip
     warehouse = Warehouse(project, folder)
-    worth = warehouse.query('select draw, sum(value) as n from maths."worth * take" group by all order by all').rows()
+    worth = warehouse.query(
+        'select draw, sum(value) as n from evaluate."worth * take" group by all order by all'
+    ).rows()
     assert worth == [('swept 1', 12.0), ('swept 2', 18.0), ('whole 1', 12.0), ('whole 2', 18.0)]
-    solves = warehouse.query('select draw, objective from solves order by all').rows()
+    solves = warehouse.query('select draw, objective from records order by all').rows()
     assert solves == [('swept 1', 12.0), ('swept 2', 18.0), ('whole 1', None), ('whole 2', None)], (
         'two that are solved as one have no objective each'
     )
@@ -342,14 +345,27 @@ def test_an_archive_with_a_label_of_its_own_has_a_case_by_that(draws, tmp_path: 
 
 
 def test_a_run_that_specsolve_no_longer_reads_is_solved_again(dispatch, tmp_path: Path):
-    project = dispatch({})
-    first, _ = run(project, only('base'), runs=tmp_path)
-    (tmp_path / first.run / 'answer' / 'format.json').write_text('{"layout": 1}')
-    states = {one['case']: one['state'] for one in runs.status(project, tmp_path)}
+    project, folder = dispatch({}), tmp_path / 'runs'
+    first, _ = solve(project, only('base'), runs=folder)
+    (folder / first.run / 'answer' / 'format.json').write_text('{"layout": 1}')
+    states = {one['case']: one['state'] for one in runs.status(project, folder)}
     assert (states['base'], states[first.run]) == ('unsolved', 'refused')
-    again, solved = run(project, only('base'), runs=tmp_path)
+    again, solved = solve(project, only('base'), runs=folder)
     assert (again.run, solved) == (first.run, True), 'the question is the same'
-    assert runs.unread(tmp_path) == {}
+    assert runs.unread(folder) == {}
+
+
+@pytest.mark.parametrize(
+    ('make', 'variable'), [pytest.param(packed, 'take', id='one solve'), pytest.param(rolled, 'stock', id='windows')]
+)
+def test_the_spec_and_the_sources_of_an_archive_are_a_project(tmp_path: Path, make: Callable[[Path], Path], variable):
+    """So whoever gets an archive can change its model and solve that."""
+    project, folder = taken(make(tmp_path / 'theirs'), tmp_path / 'mine'), tmp_path / 'runs'
+    assert check(project, folder) == []
+    again, _ = solve(project, runs=folder)
+    theirs, mine = (sps.read_archive(one).primal(variable) for one in (tmp_path / 'theirs', folder / again.run))
+    assert_frame_equal(theirs, mine, check_row_order=False)
+    assert again.made == {}, 'no query made them'
 
 
 def test_a_draft_has_the_archives_too(home, sacks):
@@ -363,7 +379,7 @@ def test_a_draft_has_the_archives_too(home, sacks):
 
 def test_an_archive_that_is_put_in_the_place_of_another_is_worked_out_again(bags):
     folder = bags / 'runs'
-    sums = 'select sum(value) as n from maths."worth * take" where run = \'small\''
+    sums = 'select sum(value) as n from evaluate."worth * take" where run = \'small\''
     assert Warehouse(Project(bags), folder).query(sums)['n'].to_list() == [12.0]
     before = runs.state(folder)
     shutil.rmtree(folder / 'small')
@@ -373,6 +389,6 @@ def test_an_archive_that_is_put_in_the_place_of_another_is_worked_out_again(bags
 
 
 def test_what_is_worked_out_is_kept_beside_the_archives(bags):
-    Warehouse(Project(bags), bags / 'runs').query('from maths."worth * take"')
+    Warehouse(Project(bags), bags / 'runs').query('from evaluate."worth * take"')
     assert (bags / 'runs' / maths.KEPT / 'small').is_dir()
     assert {one.run for one in runs.every(bags / 'runs')} == {'large', 'small'}, 'and is no archive itself'

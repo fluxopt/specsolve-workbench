@@ -5,7 +5,7 @@ from pathlib import Path
 import pytest
 from conftest import only
 
-from workbench import ProjectError, dashboards, run
+from workbench import ProjectError, dashboards, solve
 from workbench.project import Tile
 from workbench.runs import asks
 from workbench.warehouse import Warehouse
@@ -22,7 +22,7 @@ def test_a_filter_keeps_the_rows_of_its_labels_and_every_label_its_place(solved)
     price = found['tiles'][1]['rows']
     assert price.select('scenario', 'year').unique().rows() == [('carbon_cap', 2040)]
     assert output.height == 3 * 24 * 3, 'one row per day, hour and generator'
-    assert found['labels']['day'] == ['winter', 'shoulder', 'summer'], 'days come in the order of their binding'
+    assert found['labels']['day'] == ['winter', 'shoulder', 'summer'], 'days come in the order of their source'
     assert found['filters'][0]['options'] == list(asks(project)), 'a filter offers every scenario that has run'
 
 
@@ -50,7 +50,7 @@ def test_a_filter_for_one_label_starts_at_the_first(solved):
 
 def test_a_scenario_that_never_ran_has_its_place_among_the_colours(pathway, tmp_path: Path):
     project = pathway({})
-    run(project, only('cheap_solar'), runs=tmp_path / 'runs')
+    solve(project, only('cheap_solar'), runs=tmp_path / 'runs')
     found = read(project, tmp_path / 'runs', 'pathway')
     assert found['labels']['scenario'] == list(asks(project)), 'cheap_solar keeps its colour as the others are solved'
     assert found['filters'][0]['options'] == ['cheap_solar']

@@ -7,7 +7,7 @@ from conftest import only, write
 from fastapi.testclient import TestClient
 from test_members import TRADE
 
-from workbench import Project, dashboards, entries, run
+from workbench import Project, dashboards, entries, solve
 from workbench.check import check
 from workbench.project import Tile
 from workbench.serve import create_app
@@ -31,7 +31,7 @@ def placed(tmp_path_factory: pytest.TempPathFactory) -> tuple[Project, Path]:
     root = tmp_path_factory.mktemp('placed')
     project = write(root, PLACED)
     for scenario in ('base', 'wide'):
-        run(project, only(scenario), runs=root / 'runs')
+        solve(project, only(scenario), runs=root / 'runs')
     return project, root / 'runs'
 
 
@@ -47,7 +47,7 @@ def test_a_map_of_flows_has_a_row_each_and_the_places_of_both_ends(placed):
     ]
     south = {'file': 'places/site.sql', 'at': {'south': (11.0, 47.5)}}
     assert found['places'] == {'site': south, 'to_site': south}, 'an alias is where its dimension is'
-    assert found['labels']['to_site'] == ['south', 'north'], 'and has all its labels, in the order of the binding'
+    assert found['labels']['to_site'] == ['south', 'north'], 'and has all its labels, in the order of the source'
     assert found['rate'] is False
 
 

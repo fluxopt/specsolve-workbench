@@ -46,7 +46,7 @@ import specsolve as sps
 from mathspec.spec import Spec
 from specsolve.errors import SpecsolveError
 
-from workbench import bindings, git
+from workbench import git, source
 from workbench.memory import ASKING, Memory
 from workbench.nature import loaded
 from workbench.project import RUN, Project, ProjectError, Solving, parsed, whole
@@ -74,7 +74,7 @@ def said(select: Select) -> str:
 
 
 def typed(select: Select) -> list[str]:
-    """*select* as the arguments of ``workbench run``, one per dimension. A label with a comma in it is quoted."""
+    """*select* as the arguments of ``workbench solve``, one per dimension. A label with a comma in it is quoted."""
     found = []
     for dim, labels in select.items():
         text = io.StringIO()
@@ -124,7 +124,7 @@ class Run:
         answered: Whether every solve has a solution, as one that was stopped early may have too.
         conflict: For an infeasible run, the constraints and bounds that exclude each other.
         sources: A digest of each source's rows, by name, and nothing for one that was not solved here.
-        bindings: The text of each binding that made them, by name.
+        made: The query or the function that made each, by name, where it was no table.
         asked: Who asked, by the selection as it is typed.
     """
 
@@ -133,7 +133,7 @@ class Run:
     answered: bool
     conflict: str | None = None
     sources: dict[str, str] = field(default_factory=dict)
-    bindings: dict[str, str] = field(default_factory=dict)
+    made: dict[str, str] = field(default_factory=dict)
     asked: dict[str, Asked] = field(default_factory=dict)
 
     @property
@@ -168,7 +168,7 @@ class Case:
         return self.run.run if self.label is None else f'{self.run.run}/{self.label}'
 
 
-def run(project: Project, select: Select | None = None, *, runs: Path) -> tuple[Run, bool]:
+def solve(project: Project, select: Select | None = None, *, runs: Path) -> tuple[Run, bool]:
     """Answer the model, or a selection of it: solve it into ``runs/``, or read back the run that answered it before, here or in a draft.
 
     Args:
@@ -181,16 +181,16 @@ def run(project: Project, select: Select | None = None, *, runs: Path) -> tuple[
         run too: its ``status`` says how it ended.
 
     Raises:
-        ProjectError: Every problem in the model, its bindings or the selection.
+        ProjectError: Every problem in the spec, its sources or the selection.
         SpecsolveError: Data the spec refuses, such as a missing row.
     """
     asking = ask(project, select or {})
     known = held(project, runs, asking.name)
     solved = known is None
     if known is None:
-        conflict = _solve(asking, project.solving, runs)
-        files = bindings.files(project)
-        texts = {source: files[source].read_text() for source in asking.sources}
+        conflict = _archived(asking, project.solving, runs)
+        files = source.files(project)
+        texts = {name: files[name].read_text() for name in asking.sources if files[name].suffix in source.MADE}
         ended = _opened(runs / asking.name)
         known = Run(asking.name, ended.status, ended.answered, conflict, asking.digests, texts)
     asked = Asked(asking.select, datetime.now(UTC).isoformat(timespec='milliseconds'), commit(project.root))
@@ -265,9 +265,9 @@ class Question:
 def ask(project: Project, select: Select | None = None) -> Question:
     """What the project asks now, from the files as they are, all of it or at the labels of *select*. Nothing is solved."""
     spec, tables = project.spec, sources_of(project)
-    sources = bindings.cut(spec, tables, select or {})
+    sources = source.cut(spec, tables, select or {})
     select = _in_order(spec, tables, select or {})
-    digests = {name: digest(table, bindings.columns(spec)[name]) for name, table in sources.items()}
+    digests = {name: digest(table, source.columns(spec)[name]) for name, table in sources.items()}
     name = question(spec, digests, project.solving)
     return Question(name, spec, select, sources, digests)
 
@@ -280,24 +280,24 @@ def checked(project: Project, select: Select) -> dict[str, list[str]]:
     """
     spec = project.spec
     declared = select.keys() <= spec.dimensions.keys()
-    sources = bindings.Bindings(project).resolve([*select]) if declared else sources_of(project)
-    bindings.cut(spec, sources, select)
+    sources = source.Sources(project).resolve([*select]) if declared else sources_of(project)
+    source.cut(spec, sources, select)
     return _in_order(spec, sources, select)
 
 
 def _in_order(spec: Spec, sources: Mapping[str, pl.DataFrame], select: Select) -> dict[str, list[str]]:
     """*select* with its dimensions as the spec lists them and its labels as they come, so that one selection has one name, however it was typed."""
     dims = sorted(select, key=lambda dim: [*spec.dimensions, dim].index(dim))
-    return {dim: [one for one in bindings.order(spec, sources, dim) or [] if one in select[dim]] for dim in dims}
+    return {dim: [one for one in source.order(spec, sources, dim) or [] if one in select[dim]] for dim in dims}
 
 
 def sources_of(project: Project) -> dict[str, pl.DataFrame]:
-    """Every table that the bindings make, remembered.
+    """Every source, remembered.
 
     Raises:
-        ProjectError: As :meth:`workbench.bindings.Bindings.resolve`.
+        ProjectError: As :meth:`workbench.source.Sources.resolve`.
     """
-    return _SOURCES.recall(project.root, ASKING, None, lambda: bindings.Bindings(project).resolve())
+    return _SOURCES.recall(project.root, ASKING, None, lambda: source.Sources(project).resolve())
 
 
 def named(project: Project, select: Select | None = None) -> str:
@@ -329,7 +329,7 @@ def labels(project: Project) -> dict[str, list[str]]:
         return {}
     spec, sources, over = project.spec, sources_of(project), project.solving.over
     named = [name for name, one in spec.dimensions.items() if not one.alias and not one.over]
-    found = {dim: bindings.order(spec, sources, dim) or [] for dim in [*named, *([over['dim']] if over else [])]}
+    found = {dim: source.order(spec, sources, dim) or [] for dim in [*named, *([over['dim']] if over else [])]}
     return {dim: some for dim, some in found.items() if 1 < len(some) <= FEW}
 
 
@@ -346,8 +346,8 @@ def compared(project: Project) -> list[str] | None:
     def work() -> list[str] | None:
         try:
             declared = dim in project.spec.dimensions
-            tables = bindings.Bindings(project).resolve([dim]) if declared else {}
-            return bindings.order(project.spec, tables or sources_of(project), dim)
+            tables = source.Sources(project).resolve([dim]) if declared else {}
+            return source.order(project.spec, tables or sources_of(project), dim)
         except ProjectError:
             return None
 
@@ -412,7 +412,7 @@ def ordered(project: Project, names: Iterable[str]) -> list[str]:
 def _along(archive: Path, dim: str) -> list[str] | None:
     """The labels of *dim* that *archive* was solved for, in order, or ``None`` where its model has no such dimension."""
     if key(archive) == dim:
-        return bindings.told(_opened(archive).solves[dim]).to_list()
+        return source.told(_opened(archive).records[dim]).to_list()
     return _labelled(archive, dim, stamp(archive)) if dim != RUN else None
 
 
@@ -423,7 +423,7 @@ def _labelled(archive: Path, dim: str, _: int) -> list[str] | None:
         return None
     own = archive / 'sources' / f'{spec.dimensions[dim].alias or dim}.parquet'
     files = [own] if own.is_file() else sorted((archive / 'sources').glob('*.parquet'))
-    return bindings.order(spec, {file.stem: pl.read_parquet(file).unnest(cs.struct()) for file in files}, dim)
+    return source.order(spec, {file.stem: pl.read_parquet(file).unnest(cs.struct()) for file in files}, dim)
 
 
 def _case(archive: Path, one: Run, dim: str, label: str | None, asked: Asked) -> Case:
@@ -432,7 +432,7 @@ def _case(archive: Path, one: Run, dim: str, label: str | None, asked: Asked) ->
         return Case(one, None, asked, one.status, one.answered)
     if key(archive) != dim:
         return Case(one, label, asked, one.status, one.answered, len(_along(archive, dim)))
-    own = _opened(archive).solves.row(_along(archive, dim).index(label), named=True)
+    own = _opened(archive).records.row(_along(archive, dim).index(label), named=True)
     return Case(one, label, asked, own['termination_condition'], own['has_primal'])
 
 
@@ -533,7 +533,7 @@ def unread(runs: Path) -> dict[str, str]:
 
 def nothing(runs: Path) -> ProjectError:
     """What to say where the folder has no run that can be read."""
-    first = f'{runs} has no run yet. Solve one with workbench run, or put an archive of specsolve there'
+    first = f'{runs} has no run yet. Solve one with workbench solve, or put an archive of specsolve there'
     return ProjectError(*(unread(runs).values() or [first]))
 
 
@@ -567,7 +567,7 @@ def _read(archive: Path) -> Run:
 class _Opened:
     """What an archive says of its solves: a row for each, what they come to as :class:`Run` has it, and when the last ended."""
 
-    solves: pl.DataFrame
+    records: pl.DataFrame
     status: str
     answered: bool
     at: datetime
@@ -592,10 +592,10 @@ def _open(archive: Path, where: str, _: int) -> _Opened:
     parsed(where, lambda: answer.spec)
     record = answer.records if hasattr(answer, 'records') else pl.DataFrame([answer.record], schema_overrides=AT)
     slices = [answer.key_name] if hasattr(answer, 'key_name') else []
-    solves = record.select(*slices, 'termination_condition', 'objective', 'has_primal')
+    records = record.select(*slices, 'termination_condition', 'objective', 'has_primal')
     ended = [one for one in record['termination_condition'] if one != 'optimal']
     at = record['solved_at'].max() or datetime.fromtimestamp(archive.stat().st_mtime, UTC)
-    return _Opened(solves, next(iter(ended), 'optimal'), record['has_primal'].all(), at)
+    return _Opened(records, next(iter(ended), 'optimal'), record['has_primal'].all(), at)
 
 
 def stamp(archive: Path) -> int:
@@ -676,7 +676,7 @@ def compare(project: Project, runs: Path, one: str, other: str) -> dict[str, Any
         ``runs``, both as :func:`find` takes them; ``answered``, whether each
         has a solution; ``spec`` as the lines of a diff; ``sources`` as one
         table of differing rows by name, ``None`` for one that only one of them
-        has; and ``solves``, how each ended, with the objective where it is
+        has; and ``records``, how each ended, with the objective where it is
         that of the case alone.
     """
     a, b = find(project, runs, one), find(project, runs, other)
@@ -688,16 +688,16 @@ def compare(project: Project, runs: Path, one: str, other: str) -> dict[str, Any
         'answered': (a.answered, b.answered),
         'spec': list(difflib.unified_diff(*texts, one, other, lineterm='', n=1)),
         'sources': {name: rows for name, rows in moved.items() if rows is None or rows.height},
-        'solves': _side_by_side(
-            *(_solves(runs, found, project.by) for found in (a, b)), ['objective', 'termination_condition']
+        'records': _side_by_side(
+            *(_records(runs, found, project.by) for found in (a, b)), ['objective', 'termination_condition']
         ),
     }
 
 
-def _solves(runs: Path, one: Case, dim: str) -> pl.DataFrame:
+def _records(runs: Path, one: Case, dim: str) -> pl.DataFrame:
     """How the solves of a case ended. The objective of several labels that were solved as one is none of theirs."""
-    solves = _at(_opened(runs / one.run.run).solves.drop('has_primal'), one, dim)
-    return solves if one.together == 1 else solves.with_columns(objective=pl.lit(None, pl.Float64))
+    records = _at(_opened(runs / one.run.run).records.drop('has_primal'), one, dim)
+    return records if one.together == 1 else records.with_columns(objective=pl.lit(None, pl.Float64))
 
 
 def _at(rows: pl.DataFrame, one: Case, dim: str) -> pl.DataFrame:
@@ -738,7 +738,7 @@ def _side_by_side(a: pl.DataFrame, b: pl.DataFrame, values: list[str]) -> pl.Dat
     return a.join(b, on=keys, how='full', coalesce=True, suffix='_other').sort(keys)
 
 
-def _solve(asking: Question, solving: Solving, runs: Path) -> str | None:
+def _archived(asking: Question, solving: Solving, runs: Path) -> str | None:
     """Solve into ``runs/<name>/`` and return what conflicts where it is infeasible.
 
     Solved in a folder beside it and renamed once whole, so a run that was

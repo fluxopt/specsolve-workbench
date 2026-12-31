@@ -5,7 +5,7 @@ build-backend = "hatchling.build"
 [project]
 name = "specsolve-workbench"
 version = "0.1.0"
-description = "Run a specsolve model from a project folder: SQL bindings, scenarios, stored runs, dashboards and a page."
+description = "Run a specsolve model from a project folder: sources as tables or SQL, stored runs, dashboards and a page."
 readme = "README.md"
 requires-python = ">=3.12"
 license = "MIT"

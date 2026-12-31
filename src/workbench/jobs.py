@@ -1,7 +1,7 @@
 """The queue behind the page: one solve at a time, of the project or a draft, each in a process of its own.
 
 A process, so that a solve that crashes or is cancelled takes nothing with it.
-It runs ``workbench run``, the command a person would type, and leaves the same
+It runs ``workbench solve``, the command a person would type, and leaves the same
 run behind. The queue remembers what it was asked since it started and nothing
 before: what was solved is in ``runs/``.
 """
@@ -131,7 +131,7 @@ class Queue:
     def _command(self, job: Job) -> list[str]:
         """The command line of *job*."""
         folders = ['--project', str(job.root), '--runs', str(job.runs)]
-        return [sys.executable, '-m', 'workbench.cli', 'run', *folders, '--json', '--', *typed(job.select)]
+        return [sys.executable, '-m', 'workbench.cli', 'solve', *folders, '--json', '--', *typed(job.select)]
 
     def _clear(self, runs: Path, pid: int) -> None:
         """Remove what a killed solve had written so far, which it could not remove itself."""

@@ -72,8 +72,8 @@ const MOST = 20_000
 /** Bars get too thin to read above this many. */
 const BARS = 12
 
-/** The schema of an expression over the entries, which is an entry by its text, as `maths.sum(p, over=day)`. */
-const MATHS = 'maths.'
+/** The schema of an expression over the entries, which is an entry by its text, as `evaluate.sum(p, over=day)`. */
+const MATHS = 'evaluate.'
 /** Whether *show* names an entry, as `p` and `dual.balance` do, and is no expression over them. */
 const isName = (show: string) => /^\w+(\.\w+)*$/.test(show)
 
@@ -306,7 +306,7 @@ function landed(view: View, next: View, scope: Scope, left: Left, just: string |
 const isMany = (scope: Scope, dim: string) => !isOrdered(scope, dim) && !scope.dims[dim]?.swept && !scope.dims[dim]?.counted
 
 /** Whether *entry* is a price, or a ratio of others such as a price by the hour, so that nothing of it is a part of a whole. */
-const isLevel = (entry: Entry) => kindOf(entry) === 'dual' || (kindOf(entry) === 'maths' && entry.dims.every((dim) => entry.usual[dim]?.how !== 'sum'))
+const isLevel = (entry: Entry) => kindOf(entry) === 'dual' || (kindOf(entry) === 'evaluate' && entry.dims.every((dim) => entry.usual[dim]?.how !== 'sum'))
 
 /**
  * *show* as it is drawn before anyone has said how: along its longest scale, a technology in colour, a panel a case.

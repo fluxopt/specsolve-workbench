@@ -37,23 +37,23 @@ def test_a_selection_is_asked_again_only_once_a_file_of_its_question_changes(pat
 
 
 def test_what_cannot_be_asked_says_so_every_time(pathway):
-    project = pathway({'bindings/cap.sql': None})
+    project = pathway({'sources/cap.sql': None})
     for _ in range(2):
-        with pytest.raises(runs.ProjectError, match=r'bindings/cap\.sql does not exist'):
+        with pytest.raises(runs.ProjectError, match="sources/ has no 'cap'"):
             runs.named(project, {})
 
 
 def test_a_file_edited_during_the_work_leaves_nothing_behind(tmp_path: Path):
-    file, memory = tmp_path / 'model.yaml', Memory(500)
+    file, memory = tmp_path / 'spec.yaml', Memory(500)
     file.write_text('old')
 
     def work() -> str:
         file.write_text('newer')
         return 'of the newer file'
 
-    memory.recall(tmp_path, ('model.yaml',), None, work)
+    memory.recall(tmp_path, ('spec.yaml',), None, work)
     file.write_text('old')
-    assert memory.recall(tmp_path, ('model.yaml',), None, lambda: 'of the old file') == 'of the old file'
+    assert memory.recall(tmp_path, ('spec.yaml',), None, lambda: 'of the old file') == 'of the old file'
 
 
 def test_what_many_ask_at_once_is_worked_out_once_and_others_do_not_wait(tmp_path: Path):

@@ -466,7 +466,7 @@ def _compared(project: Project, folder: Path, one: str, other: str) -> dict[str,
     figures = effect['figures']
     return found | effect | {
         'sources': sources,
-        'solves': table(found['solves']),
+        'records': table(found['records']),
         'figures': None if figures is None else table(figures),
     }  # fmt: skip
 

@@ -194,7 +194,7 @@ function Answer({ data, names }: { data: Comparison; names: [string, string] }) 
   const { project: { by } } = useWorkspace()
   const [picked, setPicked] = useState(data.quantities[0] ?? data.prices[0])
   const [all, setAll] = useState(false)
-  const ended = data.solves.rows.flatMap((row) => [row.termination_condition, row.termination_condition_other]).filter((how) => how !== undefined && how !== 'optimal')
+  const ended = data.records.rows.flatMap((row) => [row.termination_condition, row.termination_condition_other]).filter((how) => how !== undefined && how !== 'optimal')
   if (!data.answered.every(Boolean)) return <p>One of them has no answer: {String(ended[0])}. Its case on the left says why.</p>
   if (!picked) return <p>Every number of the answer is the same.</p>
   const some = (moves: Move[]) => (all ? moves : moves.slice(0, MOST))

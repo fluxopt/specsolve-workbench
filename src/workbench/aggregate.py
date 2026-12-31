@@ -116,7 +116,7 @@ class _Entry:
         self.slices = {key: None for case, key in warehouse.slices.items() if case in self.cases}
         self.natures = [warehouse.nature(case, self.table) for case in self.cases]
         self.among = f'{sql.name(self.by)} in ({", ".join(map(sql.quoted, self.cases)) or "null"})'
-        if self.table.startswith(('terms.', 'maths.')) and self.cases:
+        if self.table.startswith(('terms.', 'evaluate.')) and self.cases:
             warehouse.work_out(self.table, self.cases)
 
     @property
@@ -326,7 +326,7 @@ class _Entry:
         if not self.tile.lasts:
             return None
         table = self.warehouse.named(self.tile.lasts)
-        if table.startswith('maths.'):
+        if table.startswith('evaluate.'):
             self.warehouse.work_out(table, self.cases)
         return table
 
@@ -464,7 +464,7 @@ class _Entry:
         for dim in dims:
             own = [] if dim in self.slices else self.warehouse.dims(case, f'source.{dim}')
             on = [one for one in held if one in (self.by, *own)]
-            of = 'solves' if dim in self.slices else sql.table(f'source.{dim}')
+            of = 'records' if dim in self.slices else sql.table(f'source.{dim}')
             grid += (
                 f' join (select distinct {_list([*on, dim])} from {of} where {by} = {sql.quoted(case)}) '
                 f'using ({_list(on)})'

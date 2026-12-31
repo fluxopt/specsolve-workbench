@@ -147,11 +147,11 @@ def _board(project: Project, name: str, sketch: Board) -> str:
 
 def files(project: Project) -> list[str]:
     """The files that a person may type into, by their path in the project folder: the model, how it is solved, and each table that is a text."""
-    tables = sorted((project.root / 'data').glob('*.csv'))
+    tables = [file for folder in ('sources', 'data') for file in sorted((project.root / folder).glob('*.csv'))]
     return [
-        'model.yaml',
+        'spec.yaml',
         *(['solve.yaml'] if (project.root / 'solve.yaml').is_file() else []),
-        *(f'data/{one.name}' for one in tables),
+        *(f'{one.parent.name}/{one.name}' for one in tables),
     ]
 
 
@@ -168,7 +168,7 @@ def text(project: Project, name: str) -> dict[str, str | None]:
 def write(project: Project, name: str, typed: Text) -> None:
     """Write the file *name* as it was typed, once it can be read: by mathspec where it is the model, and as a table where it is one.
 
-    A binding or a dashboard that no longer fits does not keep it from being
+    A source or a dashboard that no longer fits does not keep it from being
     written, because a change may take more than one file. ``check`` names them.
 
     Raises:
@@ -178,7 +178,7 @@ def write(project: Project, name: str, typed: Text) -> None:
     if typed.digest != digest(project, name):
         raise ProjectError(f'{name} has changed since this page read it. Read it again, and repeat your change')
     text = typed.text.removesuffix('\n') + '\n'
-    if name == 'model.yaml':
+    if name == 'spec.yaml':
         parsed(name, lambda: mathspec.to_spec(text))
     elif file.suffix == '.csv':
         _table(name, text)

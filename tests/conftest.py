@@ -9,7 +9,7 @@ import polars as pl
 import pytest
 import yaml
 
-from workbench import Project, run
+from workbench import Project, solve
 from workbench.runs import asks
 
 PATHWAY = Path(__file__).parents[1] / 'projects' / 'pathway'
@@ -18,7 +18,7 @@ PATHWAY = Path(__file__).parents[1] / 'projects' / 'pathway'
 DISPATCH = {
     'dashboards/overview.yaml': 'compare: scenario\n',
     'data/scenario.csv': 'scenario,demand\nbase,1.0\nimpossible,2.0\npeak,1.4\n',
-    'model.yaml': """
+    'spec.yaml': """
         dimensions:
           scenario: {dtype: str}
           time: {dtype: datetime, ordered: true}
@@ -38,23 +38,23 @@ DISPATCH = {
         """,
     'data/units.csv': 'unit,site,cost,size\ncoal,north,20,50\ngas,south,45.5,80\n',
     'data/demand.csv': 'time,mw\n2030-01-01 01:00:00,90\n2030-01-01 00:00:00,40\n',
-    'bindings/scenario.sql': 'select scenario from raw.scenario order by scenario',
-    'bindings/time.sql': 'select time from raw.demand order by time',
-    'bindings/unit.sql': 'select unit from raw.units order by unit',
-    'bindings/site.sql': 'select distinct site from raw.units order by site',
-    'bindings/unit.located.sql': 'select unit, site as located from raw.units',
-    'bindings/cost.sql': 'select unit, cost as value from raw.units',
-    'bindings/size.sql': 'select unit, size as value from raw.units',
-    'bindings/load.sql': 'select scenario, time, mw * demand as value from raw.demand cross join raw.scenario',
+    'sources/scenario.sql': 'select scenario from raw.scenario order by scenario',
+    'sources/time.sql': 'select time from raw.demand order by time',
+    'sources/unit.sql': 'select unit from raw.units order by unit',
+    'sources/site.sql': 'select distinct site from raw.units order by site',
+    'sources/unit.located.sql': 'select unit, site as located from raw.units',
+    'sources/cost.sql': 'select unit, cost as value from raw.units',
+    'sources/size.sql': 'select unit, size as value from raw.units',
+    'sources/load.sql': 'select scenario, time, mw * demand as value from raw.demand cross join raw.scenario',
 }
 
 
 def added(sections: str) -> dict[str, str]:
     """The model of ``DISPATCH`` with what *sections* have more, as a file to write over it."""
-    model = yaml.safe_load(DISPATCH['model.yaml'])
+    model = yaml.safe_load(DISPATCH['spec.yaml'])
     for section, entries in yaml.safe_load(sections).items():
         model.setdefault(section, {}).update(entries)
-    return {'model.yaml': yaml.safe_dump(model, sort_keys=False)}
+    return {'spec.yaml': yaml.safe_dump(model, sort_keys=False)}
 
 
 def write(root: Path, files: dict[str, str | None]) -> Project:
@@ -82,6 +82,14 @@ def ask(root: Path, **scenarios: dict[str, Any] | None) -> Project:
             rows[name] = rows.get(name, first | {'scenario': name} | last) | given
     pl.DataFrame([*rows.values()], infer_schema_length=None, strict=False).write_csv(file)
     return Project(root)
+
+
+def taken(archive: Path, root: Path) -> Project:
+    """The project at *root* that has the spec and the sources of *archive*, as somebody copies them, and its axis."""
+    shutil.copytree(archive / 'sources', root / 'sources')
+    shutil.copy(archive / 'spec.yaml', root)
+    axis = archive / 'axis.json'
+    return write(root, {'solve.yaml': f'over: {axis.read_text()}'} if axis.is_file() else {})
 
 
 def only(*scenarios: str) -> dict[str, list[str]]:
@@ -157,5 +165,5 @@ def solved(tmp_path_factory: pytest.TempPathFactory) -> tuple[Project, Path]:
     """The pathway project as committed, with every scenario solved once for the whole session."""
     project, runs = Project(PATHWAY), tmp_path_factory.mktemp('runs')
     for select in asks(project).values():
-        run(project, select, runs=runs)
+        solve(project, select, runs=runs)
     return project, runs

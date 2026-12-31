@@ -13,7 +13,7 @@ import pytest
 from conftest import git, only
 from fastapi.testclient import TestClient
 
-from workbench import Project, run
+from workbench import Project, solve
 from workbench.cli import main
 from workbench.runs import asks
 from workbench.serve import create_app
@@ -75,7 +75,7 @@ def rested(client: TestClient, name: str = 'one') -> dict:
 
 
 def test_a_draft_is_served_like_the_project(server, home):
-    run(home, only('base'), runs=home.root / 'runs')
+    solve(home, only('base'), runs=home.root / 'runs')
     client = server()
     assert client.get('/api/project').json()['name'] == home.root.name
     made = client.post('/api/drafts', json={'name': 'one', 'about': 'a try'})
@@ -99,7 +99,7 @@ def test_a_draft_has_the_name_of_its_project(server, home, tmp_path: Path):
     git(
         whole,
         'mv',
-        *(f'dispatch/{one}' for one in ('model.yaml', 'data', 'bindings', 'dashboards')),
+        *(f'dispatch/{one}' for one in ('spec.yaml', 'data', 'sources', 'dashboards')),
         '.',
     )
     git(whole, '-c', 'user.name=a', '-c', 'user.email=a@b', 'commit', '-qm', 'the project alone')
@@ -109,17 +109,17 @@ def test_a_draft_has_the_name_of_its_project(server, home, tmp_path: Path):
 
 
 def test_every_save_in_a_draft_is_a_commit_that_says_what_it_is_of(server, home):
-    run(home, only('base'), runs=home.root / 'runs')
+    solve(home, only('base'), runs=home.root / 'runs')
     client = server()
     root = Path(client.post('/api/drafts', json={'name': 'one'}).json()['path'])
     draft = '/drafts/one/api'
     board = {'digest': None, 'title': 'Mine', 'tiles': [{'tile': {'text': 'Hello'}}]}
     saved = client.put(f'{draft}/dashboards/mine', json=board).json()
     client.put(f'{draft}/dashboards/mine', json=board | saved | {'title': 'Ours'})
-    model = client.get(f'{draft}/files/model.yaml').json()
-    client.put(f'{draft}/files/model.yaml', json=model | {'text': model['text'] + '\n# mine\n'})
+    model = client.get(f'{draft}/files/spec.yaml').json()
+    client.put(f'{draft}/files/spec.yaml', json=model | {'text': model['text'] + '\n# mine\n'})
     assert git(root, 'log', '--format=%s', 'main..').splitlines() == [
-        'Change model.yaml',
+        'Change spec.yaml',
         'Change dashboards/mine.yaml',
         'Add dashboards/mine.yaml',
     ], 'the last one first'
@@ -218,7 +218,7 @@ def test_the_page_of_a_draft_is_the_one_of_the_project(server):
 @pytest.mark.parametrize('site', ['cross-site', 'same-site'])
 def test_a_page_of_another_site_changes_nothing(server, site: str):
     client = server()
-    for method, path in (('POST', '/api/drafts'), ('PUT', '/api/files/model.yaml'), ('DELETE', '/api/jobs/1')):
+    for method, path in (('POST', '/api/drafts'), ('PUT', '/api/files/spec.yaml'), ('DELETE', '/api/jobs/1')):
         sent = client.request(method, path, json={'name': 'one'}, headers={'sec-fetch-site': site})
         assert sent.status_code == 403
     assert client.get('/api/drafts', headers={'sec-fetch-site': site}).json()['drafts'] == [], 'to read is no change'

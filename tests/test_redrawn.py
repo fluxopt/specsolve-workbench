@@ -6,7 +6,7 @@ from typing import Any
 import pytest
 from conftest import ask, git, only, write
 
-from workbench import Project, ProjectError, changes, dashboards, redrawn, run
+from workbench import Project, ProjectError, changes, dashboards, redrawn, solve
 
 BOARD = """
 title: Units
@@ -20,7 +20,7 @@ tiles:
 FILES = {
     '../.gitignore': 'runs/\n',
     'dashboards/units.yaml': BOARD,
-    'views/bill.sql': 'select scenario, sum(objective) as cost from solves group by all',
+    'views/bill.sql': 'select scenario, sum(objective) as cost from records group by all',
     'views/dear.sql': 'select scenario, cost from bill where cost > 0',
 }
 PEAK = {'scenario': ['peak']}
@@ -34,7 +34,7 @@ def boards(dispatch, tmp_path: Path) -> Project:
     git(tmp_path, 'add', 'dispatch', '.gitignore')
     git(tmp_path, 'commit', '-m', 'start')
     for scenario in ('base', 'peak'):
-        run(project, only(scenario), runs=project.root / 'runs')
+        solve(project, only(scenario), runs=project.root / 'runs')
     return project
 
 
@@ -95,7 +95,7 @@ def test_a_tile_in_another_place_draws_what_it_did(boards):
 
 
 def test_a_tile_changes_with_its_query_and_with_one_that_it_reads(boards):
-    twice = 'select scenario, 2 * sum(objective) as cost from solves group by all'
+    twice = 'select scenario, 2 * sum(objective) as cost from records group by all'
     found = change(boards, {'views/bill.sql': twice})
     assert told(found) == [('Bill', 'Bill', ['views/bill.sql'])]
     was, now = (found['tiles'][0][side]['rows'].sort('scenario')['cost'] for side in ('was', 'now'))
@@ -112,7 +112,7 @@ def test_a_tile_changes_with_its_query_and_with_one_that_it_reads(boards):
 def test_each_side_is_over_the_results_of_its_time(boards):
     """And one that names what the model has no longer is still drawn as it was."""
     renamed = {
-        'model.yaml': (boards.root / 'model.yaml').read_text().replace('p: {dims', 'output: {dims').replace('sum(p', 'sum(output'),
+        'spec.yaml': (boards.root / 'spec.yaml').read_text().replace('p: {dims', 'output: {dims').replace('sum(p', 'sum(output'),
         'dashboards/units.yaml': BOARD.replace('show: p,', 'show: output,'),
     }  # fmt: skip
     write(boards.root, renamed)
@@ -122,7 +122,7 @@ def test_each_side_is_over_the_results_of_its_time(boards):
     assert was['rows']['value'].sum() == pytest.approx(1.4 * 130)
     assert 'output' in now['problem'], 'it is not solved yet'
     assert found['tiles'][0]['by'] == ['show'], 'and its filter is what it was'
-    run(project, only('peak'), runs=project.root / 'runs')
+    solve(project, only('peak'), runs=project.root / 'runs')
     found = change(project, {}, chosen=PEAK)
     was, now = found['tiles'][0]['was'], found['tiles'][0]['now']
     assert [side['rows']['value'].sum() for side in (was, now)] == pytest.approx([1.4 * 130, 1.2 * 130])

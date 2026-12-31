@@ -129,9 +129,9 @@ test('a quantity is first drawn over its longest scale, stacked by technology, a
 test('a price is first drawn with a line a case', () => {
   const view = arranged({ ...P, entry: entryOf('dual.balance', ['year', 'hour'], 'mean') })
   expect([view.mark, view.x, view.color, view.facet]).toEqual(['line', 'hour', 'scenario', null])
-  const by = arranged({ ...P, entry: entryOf('maths.dual(balance) / weight', ['year', 'hour', 'generator'], 'mean') })
+  const by = arranged({ ...P, entry: entryOf('evaluate.dual(balance) / weight', ['year', 'hour', 'generator'], 'mean') })
   expect([by.color, by.facet], 'and so is what is made of one').toEqual(['scenario', 'generator'])
-  expect(arranged({ ...P, entry: entryOf('maths.2 * p', ['year', 'hour', 'generator']) }).color, 'an amount is not').toBe('generator')
+  expect(arranged({ ...P, entry: entryOf('evaluate.2 * p', ['year', 'hour', 'generator']) }).color, 'an amount is not').toBe('generator')
 })
 
 test('what was on a channel takes the place that is left', () => {

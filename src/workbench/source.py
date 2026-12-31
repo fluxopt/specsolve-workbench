@@ -1,14 +1,15 @@
-"""From raw tables to the sources a spec asks for, one binding per name.
+"""The ``sources`` of a solve, one per name that the spec declares, as specsolve takes them.
 
-A binding is ``bindings/<name>.sql``, a query over ``raw.<table>``, or
-``bindings/<name>.py``, a function ``<name>(raw)`` that returns a polars frame.
-The spec is the contract for both: a
-parameter's binding returns its dimensions and ``value``, a dimension's returns
-its labels in order. :meth:`Bindings.check` holds every binding to that and
-computes no rows; :meth:`Bindings.resolve` computes them.
+Each is a file under ``sources/`` with that name. A table, ``.csv`` or
+``.parquet``, is the source as it is. ``<name>.sql`` is a query that makes it
+from ``raw.<table>``, and ``<name>.py`` a function ``<name>(raw)`` that returns
+a polars table. The spec is the contract for all of them: a parameter's source
+has its dimensions and ``value``, a dimension's its labels in order.
+:meth:`Sources.check` holds every source to that and computes no rows;
+:meth:`Sources.resolve` computes them.
 
 SQL runs in a DuckDB that reads ``data/`` and nothing else. Python can do
-anything, so it is for the few bindings SQL cannot write, and for committed
+anything, so it is for the few sources SQL cannot write, and for committed
 files only.
 """
 
@@ -23,12 +24,15 @@ from typing import Any
 
 import duckdb
 import polars as pl
+import polars.selectors as cs
 from mathspec.spec import Spec
 
 from workbench import sql
 from workbench.project import Project, ProjectError
 
-#: How SQL and polars each read a raw table. Polars takes a CSV column's type from
+#: How a source is made, where it is no table as it stands.
+MADE = ('.sql', '.py')
+#: How SQL and polars each read a table. Polars takes a CSV column's type from
 #: the first 10,000 rows, which is a year of hours.
 READERS = {
     '.csv': ('read_csv', functools.partial(pl.scan_csv, infer_schema_length=10_000, try_parse_dates=True)),
@@ -69,11 +73,11 @@ def sliced(sweep: Mapping[str, Any] | None) -> str | None:
     return sweep['dim'] if sweep and sweep.get('each') == 'label' else None
 
 
-class Bindings:
-    """The bindings of a project, over the raw tables.
+class Sources:
+    """The sources of a project, over the raw tables.
 
     Attributes:
-        schemas: The columns of each binding :meth:`check` found nothing wrong with.
+        schemas: The columns of each source :meth:`check` found nothing wrong with.
     """
 
     def __init__(self, project: Project) -> None:
@@ -83,16 +87,16 @@ class Bindings:
         self._con = raw(project)
 
     def check(self, some: Collection[str] | None = None) -> list[str]:
-        """Every problem in the bindings that the spec needs, or in *some* of them."""
+        """Every problem in the sources that the spec needs, or in *some* of them."""
         problems = []
         for name, needed in self._needed(some).items():
             if name not in self.files:
-                problems.append(f"bindings/{name}.sql does not exist, and model.yaml declares '{name}'")
+                problems.append(f"sources/ has no '{name}', and spec.yaml declares it")
                 continue
-            where = f'bindings/{self.files[name].name}'
+            where = f'sources/{self.files[name].name}'
             try:
                 found = self._frame(name, 'limit 0').collect_schema()
-            except Exception as error:  # a binding is the user's code, and may raise anything
+            except Exception as error:  # a source is the user's code, and may raise anything
                 problems.append(f'{where}: {str(error).splitlines()[0]}')
                 continue
             if mismatch := _mismatch(found, needed, self.slices):
@@ -105,7 +109,7 @@ class Bindings:
         return {name: one for name, one in columns(self.spec).items() if some is None or name in some}
 
     def resolve(self, some: Collection[str] | None = None) -> dict[str, pl.DataFrame]:
-        """The sources of the spec, or *some* of them: every binding computed, in its columns and types.
+        """The sources of the spec, or *some* of them: every one computed, in its columns and types.
 
         A parameter's rows are sorted by their labels, so the same rows give
         the same table whatever order a query returned them in. A dimension's
@@ -113,7 +117,7 @@ class Bindings:
 
         Raises:
             ProjectError: Every problem :meth:`check` finds, or the first
-                binding that fails on its rows, such as a text cast to a number.
+                source that fails on its rows, such as a text cast to a number.
         """
         if problems := self.check(some):
             raise ProjectError(*problems)
@@ -125,13 +129,26 @@ class Bindings:
             try:
                 table = self._frame(name).select(kept).with_columns(pl.col(c).cast(TYPES[t]) for c, t in needed.items())
                 sources[name] = (table if ordered else table.sort(labels)).collect()
-            except Exception as error:  # a binding is the user's code, and may raise anything
-                raise ProjectError(f'bindings/{self.files[name].name}: {str(error).splitlines()[0]}') from error
+            except Exception as error:  # a source is the user's code, and may raise anything
+                raise ProjectError(f'sources/{self.files[name].name}: {str(error).splitlines()[0]}') from error
         return sources
 
     def _frame(self, name: str, limit: str = '') -> pl.LazyFrame:
-        """What the binding of *name* returns. SQL is computed here, up to *limit*, and polars when it is collected."""
-        return self._sql(name, limit) if self.files[name].suffix == '.sql' else self._python(name)
+        """The source of *name*. SQL is computed here, up to *limit*, and polars when it is collected."""
+        match self.files[name].suffix:
+            case '.sql':
+                return self._sql(name, limit)
+            case '.py':
+                return self._python(name)
+            case _:
+                return self._table(name)
+
+    def _table(self, name: str) -> pl.LazyFrame:
+        """The table of *name*. A label that the spec has as a text is one, though a CSV file may have it look like a number."""
+        file, needed = self.files[name], columns(self.spec)[name]
+        texts = {column: pl.String for column, dtype in needed.items() if dtype == 'str'}
+        typed = {'schema_overrides': texts} if file.suffix == '.csv' else {}
+        return READERS[file.suffix][1](file, **typed).unnest(cs.struct())
 
     def _sql(self, name: str, limit: str) -> pl.LazyFrame:
         query = sql.statement(self._con, self.files[name].read_text())
@@ -214,12 +231,12 @@ def raw(project: Project) -> duckdb.DuckDBPyConnection:
 
 
 def files(project: Project) -> dict[str, Path]:
-    """The file that binds each name.
+    """The file of each source, by its name.
 
     Raises:
-        ProjectError: A name with both a ``.sql`` and a ``.py``.
+        ProjectError: A name with two of them, such as a ``.sql`` and a ``.py``.
     """
-    return by_name(project.root / 'bindings', ['.sql', '.py'])
+    return by_name(project.root / 'sources', [*MADE, *READERS])
 
 
 def by_name(folder: Path, suffixes: Iterable[str]) -> dict[str, Path]:
@@ -237,11 +254,11 @@ def by_name(folder: Path, suffixes: Iterable[str]) -> dict[str, Path]:
 def _mismatch(found: pl.Schema, needed: dict[str, str], slices: str | None) -> str | None:
     """How *found* differs from the columns the spec needs, a sweep's own column being allowed."""
     if found.keys() - {slices} != needed.keys():
-        also = f", and may return '{slices}'" if slices else ''
-        return f'returns the columns {", ".join(found)}. It has to return {", ".join(needed)}{also}'
+        also = f", and may have '{slices}'" if slices else ''
+        return f'has the columns {", ".join(found)}. It has to have {", ".join(needed)}{also}'
     wrong = [column for column, dtype in needed.items() if not _fits(found[column], dtype)]
     if wrong:
-        return f"column '{wrong[0]}' is {found[wrong[0]]}, and model.yaml declares it as {needed[wrong[0]]}"
+        return f"column '{wrong[0]}' is {found[wrong[0]]}, and spec.yaml declares it as {needed[wrong[0]]}"
     return None
 
 

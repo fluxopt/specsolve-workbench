@@ -7,7 +7,7 @@ import pytest
 import yaml
 from conftest import added, only
 
-from workbench import ProjectError, entries, run
+from workbench import ProjectError, entries, solve
 from workbench.runs import find
 
 
@@ -23,9 +23,9 @@ def test_an_entry_has_its_maths_and_what_it_is_made_from(solved):
     assert opex.tex.startswith(r'\mathit{opex}_{g,s} = ')
     assert opex.dims == ['year', 'generator'], 'the sweep cuts it by year, which the spec does not declare'
     assert found['source.weight'].dims == ['day'], 'and an input that every year shares has none'
-    assert (found['source.load'].file, 'raw.load_shape' in found['source.load'].text) == ('bindings/load.sql', True)
+    assert (found['source.load'].file, 'raw.load_shape' in found['source.load'].text) == ('sources/load.sql', True)
     assert dims['year']['labels'] == [2030, 2035, 2040, 2045]
-    assert dims['day']['labels'] == ['winter', 'shoulder', 'summer'], 'labels come in the order of their binding'
+    assert dims['day']['labels'] == ['winter', 'shoulder', 'summer'], 'labels come in the order of their source'
     assert (dims['hour']['kind'], dims['day']['kind']) == ('number', 'text')
 
 
@@ -39,10 +39,10 @@ def test_an_entry_of_one_archive_says_whose_it_is(solved, tmp_path: Path):
     (old / 'spec.yaml').write_text(yaml.safe_dump(spec))
     shutil.rmtree(old / 'answer' / 'dual' / 'no_new_gas')
     found, _ = tree(project, tmp_path / 'runs')
-    assert found['dual.no_new_gas'].only == ['model.yaml']
+    assert found['dual.no_new_gas'].only == ['spec.yaml']
     assert found['dual.balance'].only == [], 'every model has it'
     one = entries.expression(project, tmp_path / 'runs', 'dual(no_new_gas)')
-    assert one.only == ['model.yaml'], 'and an expression over it too'
+    assert one.only == ['spec.yaml'], 'and an expression over it too'
 
 
 def test_what_a_condition_a_bound_and_a_price_name_counts_as_used(dispatch, tmp_path: Path):
@@ -71,9 +71,9 @@ def test_what_a_condition_a_bound_and_a_price_name_counts_as_used(dispatch, tmp_
 
 
 def test_a_model_that_does_not_load_leaves_the_archives(dispatch, tmp_path: Path):
-    found, _ = run(dispatch({}), only('base'), runs=tmp_path / 'runs')
+    found, _ = solve(dispatch({}), only('base'), runs=tmp_path / 'runs')
     (tmp_path / 'runs' / f'{found.run}.json').unlink()
-    found, _ = tree(dispatch({'model.yaml': 'variables: {'}), tmp_path / 'runs')
+    found, _ = tree(dispatch({'spec.yaml': 'variables: {'}), tmp_path / 'runs')
     assert 'primal.p' in found
 
 
@@ -117,7 +117,7 @@ def test_what_the_model_only_divides_by_is_a_rate(dispatch, tmp_path: Path):
 
 def test_an_expression_over_the_entries_is_an_entry_too(solved):
     one = entries.expression(*solved, 'sum(weight * p, over=day)')
-    assert (one.table, one.dims) == ('maths.sum(weight * p, over=day)', ['year', 'generator', 'hour'])
+    assert (one.table, one.dims) == ('evaluate.sum(weight * p, over=day)', ['year', 'generator', 'hour'])
     assert one.uses == ['source.weight', 'primal.p']
     assert one.tex.startswith(r'\sum_{d \in \mathcal{D}}'), 'it has no name, so nothing stands before it'
     assert {dim: usual.how for dim, usual in one.usual.items()} == dict.fromkeys(one.dims, 'sum')

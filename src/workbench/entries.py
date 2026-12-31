@@ -18,7 +18,7 @@ from mathspec import program
 from mathspec.errors import MathSpecError
 from mathspec.spec import Spec
 
-from workbench import bindings, maths, nature, places, sql, terms
+from workbench import maths, nature, places, source, sql, terms
 from workbench.dashboards import labelled
 from workbench.project import Project, ProjectError
 from workbench.runs import Model, every, nothing
@@ -46,8 +46,8 @@ class Entry:
         whole: Whether it does not tell one label from another of what is compared, and its spec has that.
         tex: Its maths, as LaTeX. A parameter has none.
         uses: The table of each entry its maths or its bounds name.
-        file: The binding that makes a parameter's rows.
-        text: The text of that binding.
+        file: The file that a parameter's rows are from.
+        text: The query or the function in it, where it is no table.
         only: The models that have it, by name, where that is not all of them.
         usual: How it is put together over each dimension, and why, where its maths says so.
         unit: What it is in, where units.yaml says so.
@@ -111,7 +111,7 @@ def read(project: Project, runs: Path) -> dict[str, Any]:
 
 
 def expression(project: Project, runs: Path, text: str) -> Entry:
-    """An expression over the entries, as an entry itself: ``maths.<text>``.
+    """An expression over the entries, as an entry itself: ``evaluate.<text>``.
 
     Raises:
         ProjectError: No model that has all that it names, and why the first has not.
@@ -129,7 +129,7 @@ def expression(project: Project, runs: Path, text: str) -> Entry:
     body = one.program.expressions[maths.CALLED]
     entry = Entry(
         f'{maths.MATHS}.{text}',
-        [*bindings.labels(one, body.dims)],
+        [*source.labels(one, body.dims)],
         '',
         (_tex(one, maths.CALLED) or '').partition(' = ')[2] or None,
         [f'{schema}.{used}' for schema, used in dict.fromkeys(_uses(body))],
@@ -140,7 +140,7 @@ def expression(project: Project, runs: Path, text: str) -> Entry:
 
 
 def models(project: Project, runs: Path) -> dict[str, Model]:
-    """The model of the project, as ``model.yaml``, and that of every archive that was put into *runs*, by the name of its folder.
+    """The model of the project, as ``spec.yaml``, and that of every archive that was put into *runs*, by the name of its folder.
 
     Raises:
         ProjectError: There is none, and this is why.
@@ -148,7 +148,7 @@ def models(project: Project, runs: Path) -> dict[str, Model]:
     found, refused = {}, []
     if project.solves:
         try:
-            found['model.yaml'] = Model(project.spec.to_yaml(), project.solving.over)
+            found['spec.yaml'] = Model(project.spec.to_yaml(), project.solving.over)
         except ProjectError as error:
             refused += error.problems
     for one in every(runs):
@@ -161,7 +161,7 @@ def models(project: Project, runs: Path) -> dict[str, Model]:
 
 def _sliced(cases: Mapping[str, Model]) -> list[str]:
     """What the sweeps cut the sources of the *cases* by, each once."""
-    return list(dict.fromkeys(filter(None, (bindings.sliced(model.sweep) for model in cases.values()))))
+    return list(dict.fromkeys(filter(None, (source.sliced(model.sweep) for model in cases.values()))))
 
 
 def _warehouse(project: Project, runs: Path) -> Warehouse | None:
@@ -203,7 +203,7 @@ def _labels(warehouse: Warehouse, name: str) -> list[Any]:
     """The labels of a dimension, in order, a sweep's own being those that were solved."""
     try:
         solved = warehouse.query(
-            f'select distinct {sql.name(name)} as label from solves where label is not null order by all'
+            f'select distinct {sql.name(name)} as label from records where label is not null order by all'
         )
         return solved['label'].to_list()
     except ProjectError:
@@ -227,16 +227,16 @@ def _parts(warehouse: Warehouse, name: str) -> dict[str, dict[str, Any]]:
 
 
 def _entries(project: Project, model: Model) -> Iterator[Entry]:
-    files, spec = bindings.files(project), model.spec
+    files, spec = source.files(project), model.spec
     built = spec.program
     for name, one in spec.parameters.items():
         file = files.get(name)
-        text = file.read_text() if file else None
+        text = file.read_text() if file and file.suffix in source.MADE else None
         yield Entry(
             f'source.{name}',
-            [*bindings.labels(spec, one.dims)],
+            [*source.labels(spec, one.dims)],
             one.description or '',
-            file=file and f'bindings/{file.name}',
+            file=file and f'sources/{file.name}',
             text=text,
         )
     for schema, group in (('primal', built.variables), ('expression', built.expressions), ('dual', built.constraints)):
@@ -245,7 +245,7 @@ def _entries(project: Project, model: Model) -> Iterator[Entry]:
             table = f'{schema}.{name}'
             yield Entry(
                 table,
-                [*bindings.labels(spec, one.dims)],
+                [*source.labels(spec, one.dims)],
                 one.description or '',
                 _tex(spec, name),
                 [use for use in uses if use != table],
@@ -254,7 +254,7 @@ def _entries(project: Project, model: Model) -> Iterator[Entry]:
     for name, one in built.constraints.items():
         if name not in limits:
             uses = [f'{found}.{used}' for found, used in dict.fromkeys(_uses(one))]
-            dims = [*bindings.labels(spec, one.dims), terms.TERM]
+            dims = [*source.labels(spec, one.dims), terms.TERM]
             yield Entry(f'terms.{name}', dims, one.description or '', _tex(spec, name), uses)
 
 

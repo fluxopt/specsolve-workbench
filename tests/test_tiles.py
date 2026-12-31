@@ -32,7 +32,7 @@ def test_an_entry_held_at_labels_is_the_rows_of_the_archive(solved):
     kept = every.filter(pl.col('year') == 2045, pl.col('day') == 'winter')
     keys = ('scenario', 'hour', 'generator')
     assert rows(found, *keys) == {tuple(row[key] for key in keys): row['value'] for row in kept.to_dicts()}
-    assert found['labels']['generator'] == ['solar', 'wind', 'gas'], 'technologies come in the order of their binding'
+    assert found['labels']['generator'] == ['solar', 'wind', 'gas'], 'technologies come in the order of their source'
 
 
 def test_what_is_put_together_is_added_up_before_a_mean_is_taken(solved):

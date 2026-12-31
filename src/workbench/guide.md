@@ -9,11 +9,12 @@ touches, and say what came of it.
 ```bash
 workbench check                    # every problem in every file, without a solve; run it after each change
 workbench status                   # which cases a change has touched: current, changed or unsolved
-workbench run                      # solve the model, all of it as one; what is solved is read back
-workbench run scenario=cheap_solar # only this label of a dimension, or several as scenario=base,cheap_solar
-workbench run --each scenario      # every label of a dimension on its own; --each again for a second one
+workbench solve                    # solve the spec with its sources in one call; what is solved is read back
+workbench solve scenario=cheap_solar # only this label of a dimension, or several as scenario=base,cheap_solar
+workbench solve --each scenario      # every label of a dimension in a call of its own; --each again for a second one
 workbench review --branch          # what your change does to each case it touches, before and now
 workbench compare base cheap_solar # what two cases were given otherwise, and what comes of it
+workbench evaluate "sum(p * cost)"  # an expression at the solution of every case
 workbench query headline           # a view, or one SELECT in quotes
 ```
 
@@ -29,18 +30,21 @@ it was solved with the others or alone. Without `compare`, each run is a case of
 
 A scenario is therefore nothing but a label of a dimension that the model declares and the data
 fills. To add one, add its rows to the tables under `data/` that have a column for it. To have it
-differ in one more number, give that parameter the dimension in `model.yaml` and in its binding. To
+differ in one more number, give that parameter the dimension in `spec.yaml` and in its source. To
 have it differ by a rule, write the rule with a `where`, as `where: scenario == 'no_new_gas'`. Any
 other dimension can be compared the same way.
 
 ## The files
 
+A solve is one call, `specsolve.solve_over(spec, sources, over, …)`, and the first four rows are its
+arguments. The others say what is drawn.
+
 | File | What it is | When to change it |
 |---|---|---|
-| `model.yaml` | the spec, in the language of mathspec | the maths changes |
-| `solve.yaml` | the arguments of `specsolve.solve_over`, where the model is not one solve by highs: `over`, `solver_name`, `solver_options` | another axis, another carry, a solver option |
-| `data/` | raw tables, csv or parquet | other numbers, or one more scenario; say where they are from |
-| `bindings/<name>.sql` | the query that makes one input of the spec from `raw.<file>` | an input is new, or is made in another way |
+| `spec.yaml` | the spec, in the language of mathspec | the maths changes |
+| `sources/<name>` | one for each name that the spec declares: a table, `.csv` or `.parquet`, or `.sql` or `.py`, which makes it from `raw.<file>` | an input is new, has other numbers, or is made in another way |
+| `data/` | raw tables, csv or parquet, for `sources/` to read | other numbers, or one more scenario; say where they are from |
+| `solve.yaml` | the other arguments, by their own names, where the model is not one solve by highs: `over`, `solver_name`, `solver_options`, `start` | another axis, another carry, a solver option |
 | `places/<dimension>.sql` | where its labels are: the label, `lon`, `lat` | a map |
 | `units.yaml` | what each entry is in, and what a label of a scale counts: `{p: MW, hour: h}` | a new quantity |
 | `views/<name>.sql` | a query over the runs | a table that no entry and no expression gives |
@@ -51,10 +55,10 @@ other dimension can be compared the same way.
 archive that somebody else solved and put there. It is a case by the name of its folder, or has one
 for each label of what is compared.
 
-- A parameter's binding returns its dimensions and `value`, and a dimension's its labels in order.
-  `workbench inputs <name> scenario=base` prints what a binding returns.
+- A parameter's source has its dimensions and `value`, and a dimension's its labels in order.
+  `workbench sources <name> scenario=base` prints one as a solve gets it.
 - A number that the entries give, such as `sum(weight * p, over=day)`, is the `show` of a tile. One
-  that several charts need belongs in a named expression of `model.yaml`, and not in a view.
+  that several charts need belongs in a named expression of `spec.yaml`, and not in a view.
 - Look at a file of the same kind before you write a new one. Keep its style, and its comments.
 - Change as little as does it. The change is read by a person, next to its effect on the results.
 
@@ -62,11 +66,11 @@ for each label of what is compared.
 
 Every table has the case it is of in its first column, which is called as what is compared:
 `scenario` with `compare: scenario`, and `run` without. `cases` has a row for each with its
-`archive`, whether it has a solution, as `answered`, and how many were solved `together`. `solves`
+`archive`, whether it has a solution, as `answered`, and how many were solved `together`. `records`
 has one for each solve with its `objective`, which is null where several cases were solved as one.
 An entry of the spec is
 `primal.<variable>`, `dual.<constraint>`, `expression.<name>`, `source.<input>`,
-`terms.<constraint>` for the terms of an equation, or `maths."<expression>"` for any expression over
+`terms.<constraint>` for the terms of an equation, or `evaluate."<expression>"` for any expression over
 them. Each has its dimensions and `value`, so two are joined by the case and what else they share, as
 `using (scenario, year)`. A query that names a table there is none of is answered with those there are.
 

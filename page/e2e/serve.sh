@@ -10,7 +10,7 @@ printf 'below_zero,%s,-1\n' 2030 2035 2040 2045 >> "$work/pathway/data/co2_cap.c
 git -C "$work/pathway" init -q -b main
 git -C "$work/pathway" add .
 git -C "$work/pathway" -c user.name=test -c user.email=test@example.com commit -q -m "the project"
-uv run workbench run --project "$work/pathway" --runs "$work/runs" --each scenario scenario=base,carbon_cap,cheap_solar
+uv run workbench solve --project "$work/pathway" --runs "$work/runs" --each scenario scenario=base,carbon_cap,cheap_solar
 sed -i.before 's/cheap_solar,reference,0.6/cheap_solar,reference,0.5/' "$work/pathway/data/scenario.csv"
 rm "$work/pathway/data/scenario.csv.before"
 exec uv run workbench serve --project "$work/pathway" --runs "$work/runs" --port 8765

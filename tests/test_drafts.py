@@ -9,7 +9,7 @@ import pytest
 from conftest import ask, git, only
 
 import workbench.git
-from workbench import Project, ProjectError, changes, drafts, run, runs
+from workbench import Project, ProjectError, changes, drafts, runs, solve
 from workbench.cli import main
 
 
@@ -22,13 +22,13 @@ def states(root: Path) -> dict[str, str]:
 
 
 def test_a_draft_has_the_answers_of_the_project_and_changes_none_of_it(home):
-    run(home, only('base'), runs=folder(home))
+    solve(home, only('base'), runs=folder(home))
     before = git(home.root, 'rev-parse', 'HEAD')
     draft = drafts.start(home, folder(home), 'dearer', 'coal at twice its cost')
     assert states(draft.root) == {'base': 'current', 'peak': 'unsolved'}, 'what is solved comes along'
     (draft.root / 'data' / 'units.csv').write_text('unit,site,cost,size\ncoal,north,40,50\ngas,south,45.5,80\n')
     assert states(draft.root)['base'] == 'changed'
-    now, solved = run(Project(draft.root), only('base'), runs=draft.runs)
+    now, solved = solve(Project(draft.root), only('base'), runs=draft.runs)
     assert solved
     assert states(home.root) == {'base': 'current', 'peak': 'unsolved'}
     assert not (folder(home) / now.run).exists()
@@ -42,24 +42,24 @@ def test_a_draft_has_the_answers_of_the_project_and_changes_none_of_it(home):
 
 def test_what_a_draft_has_solved_the_project_does_not_solve_again(home, monkeypatch: pytest.MonkeyPatch):
     draft = drafts.start(home, folder(home), 'one')
-    first, _ = run(Project(draft.root), only('peak'), runs=draft.runs)
+    first, _ = solve(Project(draft.root), only('peak'), runs=draft.runs)
     other = drafts.start(home, folder(home), 'other')
-    monkeypatch.setattr(runs, '_solve', None)
+    monkeypatch.setattr(runs, '_archived', None)
     for project, into in ((home, folder(home)), (Project(other.root), other.runs)):
-        found, solved = run(project, only('peak'), runs=into)
+        found, solved = solve(project, only('peak'), runs=into)
         assert (found.run, solved, list(found.asked)) == (first.run, False, ['scenario=peak'])
         for file in (one for one in (draft.runs / first.run).rglob('*') if one.is_file()):
             assert file.samefile(into / first.run / file.relative_to(draft.runs / first.run)), 'no room taken twice'
     drafts.drop(home, draft, lost=True)
-    assert runs.compare(home, folder(home), 'peak', first.run)['solves'].height == 1, 'the archive outlives the draft'
+    assert runs.compare(home, folder(home), 'peak', first.run)['records'].height == 1, 'the archive outlives the draft'
 
 
 def test_a_draft_is_reviewed_beside_what_the_project_solves_later(home):
     """A run that the project solved after the draft was started was not there to compare with."""
     draft = drafts.start(home, folder(home), 'one')
     ask(draft.root, peak={'demand': 1.2})
-    now, _ = run(Project(draft.root), only('peak'), runs=draft.runs)
-    before, _ = run(home, only('peak'), runs=folder(home))
+    now, _ = solve(Project(draft.root), only('peak'), runs=draft.runs)
+    before, _ = solve(home, only('peak'), runs=folder(home))
     project = Project(draft.root)
     (one,) = changes.read(project, draft.runs, 'main')['cases']
     assert (one['before'], one['now']) == ({'run': f'{before.run}/peak'}, {'run': f'{now.run}/peak'})
@@ -94,23 +94,23 @@ def test_what_no_commit_has_comes_along(home):
     (home.root / 'data' / 'big.secret').write_text('1')
     ask(home.root, new={'demand': 0.8}, peak=None)
     (home.root / 'units.yaml').write_text('{p: MW}')
-    (home.root / 'bindings' / 'size.sql').rename(home.root / 'bindings' / 'sized.sql')
+    (home.root / 'sources' / 'size.sql').rename(home.root / 'sources' / 'sized.sql')
     without, along = (drafts.start(home, folder(home), name, along=name == 'b') for name in 'ab')
     for draft, scenarios in ((without, {'base', 'peak'}), (along, {'base', 'new'})):
         assert (draft.root / 'data' / 'big.secret').read_text() == '1'
         assert set(runs.asks(Project(draft.root))) == scenarios
         assert (draft.root / 'units.yaml').is_file() is (draft is along)
-        assert (draft.root / 'bindings' / 'size.sql').is_file() is (draft is without), 'what is gone is gone there too'
+        assert (draft.root / 'sources' / 'size.sql').is_file() is (draft is without), 'what is gone is gone there too'
     assert [len(drafts.state(draft)['commits']) for draft in (without, along)] == [0, 1]
-    changed = ['bindings/size.sql', 'bindings/sized.sql', 'data/scenario.csv', 'units.yaml']
+    changed = ['data/scenario.csv', 'sources/size.sql', 'sources/sized.sql', 'units.yaml']
     assert changes.paths(home.root, 'HEAD') == changed, 'the project keeps them'
 
 
 def test_a_draft_is_proposed_with_what_it_does(home, gh: Path):
-    run(home, only('base'), runs=folder(home))
+    solve(home, only('base'), runs=folder(home))
     draft = drafts.start(home, folder(home), 'less')
     ask(draft.root, base={'demand': 0.5}, new={'demand': 0.6})
-    run(Project(draft.root), only('base'), runs=draft.runs)
+    solve(Project(draft.root), only('base'), runs=draft.runs)
     (draft.root / 'README.md').write_text('mine')
     found = drafts.propose(draft, 'Half the demand', 'Because it fell.')
     assert found == {'pull': 'https://github.com/o/r/pull/7', 'link': None, 'problem': None}
@@ -152,7 +152,7 @@ def test_a_branch_is_pushed_where_nobody_can_open_a_pull_request(home, gh: Path)
     [
         pytest.param(None, 'Nothing', "'one' changes nothing yet", id='nothing changed'),
         pytest.param({'demand': 1}, ' ', 'needs a title', id='no title'),
-        pytest.param({'demand': 'high'}, 'New', r'bindings/load\.sql: ', id='a problem'),
+        pytest.param({'demand': 'high'}, 'New', r'sources/load\.sql: ', id='a problem'),
     ],
 )
 def test_what_is_not_worth_a_pull_request_is_not_pushed(home, gh: Path, new, title: str, message: str):
@@ -245,7 +245,7 @@ def test_runs_are_no_change_where_git_does_not_ignore_them(home):
     (home.root.parent / '.gitignore').write_text('')
     git(home.root, 'commit', '-am', 'ignore nothing')
     draft = drafts.start(home, folder(home), 'one')
-    run(Project(draft.root), only('base'), runs=draft.runs)
+    solve(Project(draft.root), only('base'), runs=draft.runs)
     ask(draft.root, new={'demand': 0.6})
     drafts.commit(draft, 'new')
     assert git(draft.root, 'show', '--format=', '--name-only') == 'dispatch/data/scenario.csv'

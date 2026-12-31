@@ -301,7 +301,7 @@ export function Details() {
       {entry.whole && <p className="note">The model has one for every {scope.by}, so all that were solved as one show the same.</p>}
       {entry.tex && (
         <>
-          <h3>{kind === 'dual' || kind === 'terms' ? 'The rule' : kind === 'expression' || kind === 'maths' ? 'How it is worked out' : 'Its bounds'}</h3>
+          <h3>{kind === 'dual' || kind === 'terms' ? 'The rule' : kind === 'expression' || kind === 'evaluate' ? 'How it is worked out' : 'Its bounds'}</h3>
           <Suspense fallback={<p className="note">Typesetting…</p>}>
             <Tex source={entry.tex} />
           </Suspense>

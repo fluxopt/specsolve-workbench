@@ -225,7 +225,7 @@ export interface Comparison {
   answered: [boolean, boolean]
   spec: string[]
   sources: Record<string, (Table & { height: number }) | null>
-  solves: Table
+  records: Table
   figures: Table | null
   quantities: Move[]
   prices: Move[]

@@ -5,20 +5,20 @@ from pathlib import Path
 import pytest
 from conftest import DISPATCH, only, write
 
-from workbench import Project, dashboards, run
+from workbench import Project, dashboards, solve
 from workbench.project import Tile
 from workbench.warehouse import Warehouse
 
 #: Gas may run only where the demand is high, and has a rule of its own there.
 SOMETIMES = {
-    'model.yaml': DISPATCH['model.yaml']
+    'spec.yaml': DISPATCH['spec.yaml']
     .replace('size: {', 'open: {dims: [scenario, unit], dtype: bool}\n          size: {')
     .replace('p: {dims: [scenario, time, unit],', 'p: {dims: [scenario, time, unit], where: open,')
     .replace(
         'constraints:',
         'constraints:\n          least: {dims: [scenario, time, unit], where: open, expression: p >= 0.1 * size}',
     ),
-    'bindings/open.sql': "select scenario, unit, unit = 'coal' or demand > 0.4 as value from raw.units cross join raw.scenario",
+    'sources/open.sql': "select scenario, unit, unit = 'coal' or demand > 0.4 as value from raw.units cross join raw.scenario",
     'data/scenario.csv': 'scenario,demand\nbase,0.4\nclose,0.4000000000000001\nimpossible,2\npeak,1.4\nsame,0.4\n',
     'units.yaml': '{p: MW, time: h}',
 }
@@ -29,7 +29,7 @@ def sometimes(tmp_path_factory: pytest.TempPathFactory) -> tuple[Project, Path]:
     root = tmp_path_factory.mktemp('sometimes')
     project = write(root / 'project', DISPATCH | SOMETIMES)
     for scenario in ('base', 'peak', 'same', 'close'):
-        assert run(project, only(scenario), runs=root / 'runs')[0].status == 'optimal'
+        assert solve(project, only(scenario), runs=root / 'runs')[0].status == 'optimal'
     return project, root / 'runs'
 
 
@@ -108,7 +108,7 @@ def test_a_reference_without_a_number_or_a_run_is_a_problem(sometimes, dispatch,
     tile = {'show': 'p', 'mark': 'line', 'x': 'time', 'at': {'scenario': 'peak', 'unit': 'gas'}}
     assert drawn(sometimes, **tile)['problem'].startswith("'base' has no such number")
     project = dispatch({})
-    run(project, only('peak'), runs=tmp_path)
+    solve(project, only('peak'), runs=tmp_path)
     assert drawn((project, tmp_path), **tile)['problem'].startswith("'base' has no run yet")
 
 

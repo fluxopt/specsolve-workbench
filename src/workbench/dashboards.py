@@ -570,7 +570,7 @@ def _labelled(tile: Tile, schema: Mapping[str, pl.DataType]) -> list[str]:
 
 
 def labelled(warehouse: Warehouse, column: str, present: list[Any]) -> list[Any]:
-    """*present* in the column's own order: the cases' as every page has them, a dimension's binding, or as they are.
+    """*present* in the column's own order: the cases' as every page has them, a dimension's source, or as they are.
 
     A label no row has is in it too, so that a chart gives the others the same
     colours once it is there.

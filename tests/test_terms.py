@@ -11,7 +11,7 @@ import yaml
 from conftest import PATHWAY, added, only, write
 from mathspec.spec import Spec
 
-from workbench import Project, dashboards, entries, run, terms
+from workbench import Project, dashboards, entries, solve, terms
 from workbench.project import ProjectError, Tile
 from workbench.runs import find
 from workbench.warehouse import Warehouse
@@ -101,7 +101,7 @@ SITES = {
     'dashboards/overview.yaml': 'compare: scenario',
     'data/scenario.csv': 'scenario,demand\nbase,1.0\nmore,1.2\n',
     'units.yaml': '{q: MW}',
-    'model.yaml': """
+    'spec.yaml': """
         dimensions:
           scenario: {dtype: str}
           time: {dtype: int, ordered: true}
@@ -125,14 +125,14 @@ SITES = {
           all: {dims: [scenario, unit], expression: "made == sum(p, over=time)"}
         objective: {sense: minimize, expression: "sum(p * cost) + sum(100 * q) + sum(s)"}
         """,
-    'bindings/scenario.sql': 'select scenario from raw.scenario order by scenario',
-    'bindings/time.sql': 'select unnest([1, 2, 3]) as time order by time',
-    'bindings/unit.sql': "select unnest(['a', 'b', 'c']) as unit order by unit",
-    'bindings/site.sql': "select unnest(['x', 'y']) as site order by site",
-    'bindings/unit.located.sql': "select * from (values ('a', 'x'), ('b', 'x'), ('c', 'y')) as t(unit, located)",
-    'bindings/load.sql': "select scenario, time, site, value * demand as value from (values (1, 'x', 5.0), (2, 'x', 19.0), (3, 'x', 3.0), (1, 'y', 2.0)) as t(time, site, value) cross join raw.scenario",
-    'bindings/cost.sql': "select * from (values ('a', 1.0), ('b', 2.0), ('c', 3.0)) as t(unit, value)",
-    'bindings/can.sql': "select time, unit, unit <> 'a' or time < 3 as value from (select unnest([1, 2, 3]) as time) cross join (select unnest(['a', 'b', 'c']) as unit)",
+    'sources/scenario.sql': 'select scenario from raw.scenario order by scenario',
+    'sources/time.sql': 'select unnest([1, 2, 3]) as time order by time',
+    'sources/unit.sql': "select unnest(['a', 'b', 'c']) as unit order by unit",
+    'sources/site.sql': "select unnest(['x', 'y']) as site order by site",
+    'sources/unit.located.sql': "select * from (values ('a', 'x'), ('b', 'x'), ('c', 'y')) as t(unit, located)",
+    'sources/load.sql': "select scenario, time, site, value * demand as value from (values (1, 'x', 5.0), (2, 'x', 19.0), (3, 'x', 3.0), (1, 'y', 2.0)) as t(time, site, value) cross join raw.scenario",
+    'sources/cost.sql': "select * from (values ('a', 1.0), ('b', 2.0), ('c', 3.0)) as t(unit, value)",
+    'sources/can.sql': "select time, unit, unit <> 'a' or time < 3 as value from (select unnest([1, 2, 3]) as time) cross join (select unnest(['a', 'b', 'c']) as unit)",
 }  # fmt: skip
 
 
@@ -141,7 +141,7 @@ def sites(tmp_path_factory: pytest.TempPathFactory) -> tuple[Project, Path]:
     root = tmp_path_factory.mktemp('sites')
     project, runs = write(root / 'project', SITES), root / 'runs'
     for scenario in ('base', 'more'):
-        assert run(project, only(scenario), runs=runs)[0].status == 'optimal'
+        assert solve(project, only(scenario), runs=runs)[0].status == 'optimal'
     return project, runs
 
 
@@ -151,7 +151,7 @@ def regional(tmp_path_factory: pytest.TempPathFactory) -> tuple[Project, Path]:
     root = tmp_path_factory.mktemp('regional')
     shutil.copytree(PATHWAY.parent / 'regions', root / 'regions', ignore=shutil.ignore_patterns('runs'))
     project = write(root / 'regions', {'data/step.csv': 'hours\n6\n'})
-    run(project, only('base'), runs=root / 'runs')
+    solve(project, only('base'), runs=root / 'runs')
     return project, root / 'runs'
 
 
@@ -199,7 +199,7 @@ def test_a_sum_over_time_is_one_term(sites):
 def test_a_sum_is_as_many_terms_as_a_chart_can_tell_apart(dispatch, tmp_path: Path, units: int, names: list[str]):
     rows = '\n'.join(f'{one},north,{20 + at},50' for at, one in enumerate('abcdefghi'[:units]))
     project = dispatch({'data/units.csv': f'unit,site,cost,size\n{rows}\n'})
-    run(project, only('base'), runs=tmp_path)
+    solve(project, only('base'), runs=tmp_path)
     found = Warehouse(project, tmp_path).parts('balance')
     assert [one.name for one in found] == names
     assert {one.of for one in found if one.label} <= {'unit'}
@@ -208,7 +208,7 @@ def test_a_sum_is_as_many_terms_as_a_chart_can_tell_apart(dispatch, tmp_path: Pa
 def test_terms_are_worked_out_once_and_for_the_scenarios_that_are_drawn(dispatch, tmp_path: Path, monkeypatch):
     project = dispatch({})
     for scenario in ('base', 'peak'):
-        run(project, only(scenario), runs=tmp_path)
+        solve(project, only(scenario), runs=tmp_path)
     tile = Tile(title='t', show='terms.balance', mark='bar', x='time', color='term', at={'scenario': 'peak'})
     before = dashboards.draw(Warehouse(project, tmp_path), tile)['rows']
     assert [file.parent.name for file in tmp_path.glob('.terms-*/*/*')] == [find(project, tmp_path, 'peak').run.run]
@@ -226,7 +226,7 @@ def test_a_board_widens_what_is_worked_out_tile_by_tile(dispatch, tmp_path: Path
             """
     })  # fmt: skip
     for scenario in ('base', 'peak'):
-        run(project, only(scenario), runs=tmp_path)
+        solve(project, only(scenario), runs=tmp_path)
     one, other = dashboards.read(project, 'both', {}, runs=tmp_path)['tiles']
     loads = [found['rows'].filter(pl.col('term') == 'load')['value'].to_list() for found in (one, other)]
     assert loads == [[-40, -90], pytest.approx([-56, -126])]
@@ -235,18 +235,18 @@ def test_a_board_widens_what_is_worked_out_tile_by_tile(dispatch, tmp_path: Path
 def test_a_run_without_a_solution_has_no_terms(dispatch, tmp_path: Path):
     project = dispatch({})
     tile = Tile(title='t', show='terms.balance', mark='bar', x='time', color='term', facet='scenario')
-    run(project, only('impossible'), runs=tmp_path)
+    solve(project, only('impossible'), runs=tmp_path)
     found = dashboards.draw(Warehouse(project, tmp_path), tile)
     assert found['problem'] == "No run has a solution to take 'balance' apart at"
-    run(project, only('base'), runs=tmp_path)
+    solve(project, only('base'), runs=tmp_path)
     found = dashboards.draw(Warehouse(project, tmp_path), tile)
     assert found['rows']['scenario'].unique().to_list() == ['base'], 'and it does not keep the others from theirs'
 
 
 def test_a_sweep_without_a_solution_has_no_terms_either(pathway, tmp_path: Path):
-    never = (PATHWAY / 'model.yaml').read_text().replace('expression: build <= 0', 'expression: build <= -1')
-    project = pathway({'model.yaml': never})
-    run(project, only('no_new_gas'), runs=tmp_path)
+    never = (PATHWAY / 'spec.yaml').read_text().replace('expression: build <= 0', 'expression: build <= -1')
+    project = pathway({'spec.yaml': never})
+    solve(project, only('no_new_gas'), runs=tmp_path)
     at = {'year': 2030, 'day': 'winter', 'scenario': 'no_new_gas'}
     tile = Tile(title='t', show='terms.balance', mark='bar', x='hour', color='term', at=at)
     found = dashboards.draw(Warehouse(project, tmp_path), tile)
@@ -315,7 +315,7 @@ def test_terms_are_told_apart_in_the_order_of_what_they_are(regional):
     )
     labels = dashboards.draw(Warehouse(*regional), tile)['labels']['term']
     assert labels == ['solar', 'wind', 'hydro', 'gas', 'discharge', 'charge', 'shed', 'load'], (
-        'technologies as in their binding, and what is given last'
+        'technologies as in their source, and what is given last'
     )
 
 
@@ -334,11 +334,11 @@ def test_the_terms_of_a_sweep_are_cut_by_what_it_sweeps(solved, monkeypatch):
 def test_a_rule_that_holds_by_a_switch_alone_is_taken_apart(dispatch, tmp_path: Path):
     """The condition is of no dimension, and that of a rule of two was asked for along both."""
     files = added('parameters: {switch: {dims: [], dtype: bool}}')
-    files['model.yaml'] = files['model.yaml'].replace(
+    files['spec.yaml'] = files['spec.yaml'].replace(
         'expression: sum(p, over=unit) == load', 'where: switch\n    expression: sum(p, over=unit) == load'
     )
-    project = dispatch(files | {'bindings/switch.sql': 'select true as value'})
-    run(project, only('base'), runs=tmp_path)
+    project = dispatch(files | {'sources/switch.sql': 'select true as value'})
+    solve(project, only('base'), runs=tmp_path)
     found = Warehouse(project, tmp_path).query(
         'select term, sum(value) as n from terms.balance group by all order by n'
     )

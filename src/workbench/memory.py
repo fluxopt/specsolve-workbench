@@ -1,6 +1,6 @@
 """What follows from the project's files alone, remembered by what is in them.
 
-Resolving the bindings takes a second and drawing a board half of one, and the
+Resolving the sources takes a second and drawing a board half of one, and the
 page asks for both on every visit. The files say all there is to it, so the
 same files have the same answer, those of an earlier commit in another folder
 included.
@@ -16,7 +16,7 @@ from pathlib import Path
 from typing import Any
 
 #: The files and folders that make a question. Any other one changes what is drawn, and no answer.
-ASKING = ('model.yaml', 'data', 'bindings', 'solve.yaml')
+ASKING = ('spec.yaml', 'data', 'sources', 'solve.yaml')
 #: And with those that say what is drawn.
 DRAWING = (*ASKING, 'units.yaml', 'places', 'views', 'dashboards')
 

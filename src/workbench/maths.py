@@ -28,7 +28,7 @@ from workbench.project import ProjectError, whole
 from workbench.runs import stamp
 
 #: The schema of the expressions, each a table by its text.
-MATHS = 'maths'
+MATHS = 'evaluate'
 #: Where the numbers are kept, below the runs. The number changes with what is in the files.
 KEPT = '.maths-1'
 #: What an expression is called among the named ones of a spec while it is read.
@@ -89,7 +89,7 @@ def within(written: str, text: str) -> Spec:
 
 @lru_cache(maxsize=512)
 def written(spec: str, text: str) -> nature.Nature:
-    """What the maths of a *spec* says of its entries, and of the expression *text* as ``maths.<text>``.
+    """What the maths of a *spec* says of its entries, and of the expression *text* as ``evaluate.<text>``.
 
     Raises:
         ProjectError: As :func:`within`.

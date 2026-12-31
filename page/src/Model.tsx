@@ -9,7 +9,7 @@ import { useWorkspace } from './workspace'
 const Math = lazy(() => import('./Math'))
 const Editor = lazy(() => import('./Editor'))
 const AS = [['math', 'Maths'], ['yaml', 'YAML'], ['files', 'Files']] as const
-const SPEC = 'model.yaml'
+const SPEC = 'spec.yaml'
 
 /** The model as maths and as YAML, or that of an archive, and the files that it is made of, to be changed. */
 export function Model() {
