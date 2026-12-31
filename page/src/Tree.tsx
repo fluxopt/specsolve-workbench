@@ -8,10 +8,9 @@ import { huesOf, Named, painted } from './chart'
 import { label, short } from './format'
 import { Mark } from './parts'
 import { SolveDialog } from './Solve'
-import { kindOf, nameOf, type Drawn } from './view'
+import { KINDS, kindOf, nameOf, type Drawn } from './view'
 import { asking, figuresIn, isAnswered, unsolved, useWorkspace, type Case } from './workspace'
 
-const KINDS = { source: 'Inputs', primal: 'Decisions', expression: 'Results', terms: 'Balances', dual: 'What each constraint costs' }
 /** A dimension with more labels than this is a scale, and is cut on the chart. */
 const LISTED = 12
 

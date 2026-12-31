@@ -1,8 +1,9 @@
 # Working in a project folder
 
-A project folder is an optimisation model with its data and its charts, all of it files. Each of them is there only where it is needed: a folder with nothing but `runs/` is a project
-too, whose results can be queried and drawn. You change the files, check them, solve what a change
-touches, and say what came of it.
+A project folder is an optimisation model with its data and its charts, all of it files. Each of
+them is there only where it is needed: a folder with nothing but `runs/` is a project too, whose
+results can be queried and drawn. You change the files, check them, solve what a change touches,
+and say what came of it.
 
 ## The loop
 
@@ -10,11 +11,11 @@ touches, and say what came of it.
 workbench check                    # every problem in every file, without a solve; run it after each change
 workbench status                   # which cases a change has touched: current, changed or unsolved
 workbench solve                    # solve the spec with its sources in one call; what is solved is read back
-workbench solve scenario=cheap_solar # only this label of a dimension, or several as scenario=base,cheap_solar
-workbench solve --each scenario      # every label of a dimension in a call of its own; --each again for a second one
+workbench solve scenario=base      # only this label of a dimension, or several as scenario=base,cheap_solar
+workbench solve --each scenario    # every label of a dimension in a call of its own; --each again for a second one
 workbench review --branch          # what your change does to each case it touches, before and now
 workbench compare base cheap_solar # what two cases were given otherwise, and what comes of it
-workbench evaluate "sum(p * cost)"  # an expression at the solution of every case
+workbench evaluate "sum(p, over=hour)" # an expression at the solution of every case; without over= it adds up the cases too
 workbench query headline           # a view, or one SELECT in quotes
 ```
 
@@ -68,11 +69,10 @@ Every table has the case it is of in its first column, which is called as what i
 `scenario` with `compare: scenario`, and `run` without. `cases` has a row for each with its
 `archive`, whether it has a solution, as `answered`, and how many were solved `together`. `records`
 has one for each solve with its `objective`, which is null where several cases were solved as one.
-An entry of the spec is
-`primal.<variable>`, `dual.<constraint>`, `expression.<name>`, `source.<input>`,
-`terms.<constraint>` for the terms of an equation, or `evaluate."<expression>"` for any expression over
-them. Each has its dimensions and `value`, so two are joined by the case and what else they share, as
-`using (scenario, year)`. A query that names a table there is none of is answered with those there are.
+An entry of the spec is `primal.<variable>`, `dual.<constraint>`, `expression.<name>`,
+`source.<name>`, `terms.<constraint>` for the terms of an equation, or `evaluate."<expression>"`
+for any expression over them. Each has its dimensions and `value`, so two are joined by the case
+and what else they share, as `using (scenario, year)`. A query that names a table there is none of is answered with those there are.
 
 ## A change beside the project
 

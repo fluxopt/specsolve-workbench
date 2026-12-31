@@ -17,7 +17,7 @@ test('archives are cases, and the page draws and compares them as any other', as
   await expect(cases(page).locator('.item')).toHaveText([/^large/, /^small/, /^stopped/, /^unread/])
   await expect(cases(page).getByRole('button', { name: 'Solve…' }), 'there is no model to solve').toHaveCount(0)
   await expect(page.locator('main')).toContainText('The objective of each run.')
-  await page.getByRole('region', { name: 'Decisions' }).getByRole('link', { name: /^take/ }).click()
+  await page.getByRole('region', { name: 'Variables' }).getByRole('link', { name: /^take/ }).click()
   await expect(page.locator('main figure').first()).toBeVisible()
   await page.goto('/#/review?since=cases&one=small&other=large')
   await expect(page.locator('main')).toContainText('room')

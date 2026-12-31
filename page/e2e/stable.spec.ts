@@ -31,7 +31,7 @@ test('while the server is away the page says so, keeps what it has, and reads on
   await page.goto('/#/explore?show=p&case=base')
   await expect(page.locator('main figure').first()).toBeVisible()
   await page.route('**/api/**', (route) => route.abort())
-  await page.getByRole('region', { name: 'Results' }).getByRole('link', { name: /^emissions/ }).click()
+  await page.getByRole('region', { name: 'Expressions' }).getByRole('link', { name: /^emissions/ }).click()
   await expect(away(page)).toBeVisible()
   await expect(page.getByRole('alert'), 'nothing is broken, it only waits').toHaveCount(0)
   await expect(page.getByRole('heading', { name: 'emissions', level: 1 })).toBeVisible()
@@ -59,7 +59,7 @@ test('what changed while the server was away is read once it is back', async ({ 
   await page.goto('/#/explore?show=p&case=base')
   await expect(page.locator('main figure').first()).toBeVisible()
   await page.route('**/api/**', (route) => route.abort())
-  await page.getByRole('region', { name: 'Results' }).getByRole('link', { name: /^emissions/ }).click()
+  await page.getByRole('region', { name: 'Expressions' }).getByRole('link', { name: /^emissions/ }).click()
   await expect(away(page)).toBeVisible()
   await page.unroute('**/api/**')
   await page.route('**/api/project', async (route) => {

@@ -181,7 +181,7 @@ function Difference({ one, other, names, wide }: Compared) {
         <Answer data={data} names={names} />
         {!wide && Object.keys(data.sources).length > 0 && (
           <>
-            <h3>The input it moves</h3>
+            <h3>The sources it moves</h3>
             <Inputs data={data} names={names} />
           </>
         )}
@@ -264,7 +264,7 @@ function Asked({ data, names }: { data: Comparison; names: [string, string] }) {
           <Diff lines={data.spec.slice(2)} />
         </>
       )}
-      {Object.keys(data.sources).length > 0 && <h3>The input</h3>}
+      {Object.keys(data.sources).length > 0 && <h3>The sources</h3>}
       <Inputs data={data} names={names} />
     </>
   )

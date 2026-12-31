@@ -29,7 +29,7 @@ const zero = async (page: Page) => {
 test('a balance is supply above zero and use below it, in the colours that both have elsewhere', async ({ page }) => {
   await page.goto('/#/explore?show=p&case=base')
   const gas = await colourOf(page.getByRole('list', { name: 'tech' }).getByRole('listitem').filter({ hasText: 'gas' }))
-  await page.getByRole('region', { name: 'Balances' }).getByRole('link', { name: /^balance/ }).click()
+  await page.getByRole('region', { name: 'Equations' }).getByRole('link', { name: /^balance/ }).click()
   await expect(page.locator('main')).toContainText('What goes in is above zero, and what goes out is below it.')
   await expect(legend(page)).toHaveText(['solar', 'wind', 'hydro', 'gas', 'discharge', 'charge', 'shed', 'load'])
   expect(await colourOf(legend(page).filter({ hasText: 'gas' })), 'gas has one colour').toBe(gas)
@@ -90,7 +90,7 @@ test('one case alone is held against the first of the others, and against none t
   await change(page).click()
   await expect(page.locator('main')).toContainText('Shown is the change from base.')
   await expect(page.locator('main figure')).toHaveCount(1)
-  await page.getByRole('region', { name: 'Decisions' }).getByRole('link', { name: /^p/ }).first().click()
+  await page.getByRole('region', { name: 'Variables' }).getByRole('link', { name: /^p/ }).first().click()
   await expect(page.locator('main'), 'the next quantity is held against it too').toContainText('Nothing here differs from base.')
   await page.goto('/#/explore?show=p&case=dear_gas&against=nope')
   await expect(change(page)).toHaveAttribute('aria-pressed', 'false')

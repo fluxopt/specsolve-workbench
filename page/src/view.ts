@@ -77,6 +77,8 @@ const MATHS = 'evaluate.'
 /** Whether *show* names an entry, as `p` and `dual.balance` do, and is no expression over them. */
 const isName = (show: string) => /^\w+(\.\w+)*$/.test(show)
 
+/** What the entries of each schema are called, as the spec calls them. */
+export const KINDS = { source: 'Parameters', primal: 'Variables', expression: 'Expressions', terms: 'Equations', dual: 'Duals' }
 export const kindOf = (entry: Entry) => entry.table.split('.')[0]!
 export const nameOf = (table: string) => (table.startsWith(MATHS) || isName(table) ? table.slice(table.indexOf('.') + 1) : table)
 
