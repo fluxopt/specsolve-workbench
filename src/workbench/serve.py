@@ -423,7 +423,7 @@ def _project(app: FastAPI, name: str, root: Path, folder: Path, queue: Queue, dr
             'solves': found.solves,
             'views': list(found.views),
             'dashboards': {name: one.title for name, one in found.dashboards.items()},
-            'colors': found.overview.colors,
+            'colors': found.colors.root,
             'reference': found.overview.reference,
         }
 

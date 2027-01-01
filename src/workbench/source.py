@@ -167,6 +167,11 @@ def labels(spec: Spec, sources: Mapping[str, pl.DataFrame], dim: str) -> list[st
     return as_text(sources[dim][dim]).to_list() if dim in sources and dim in sources[dim].columns else None
 
 
+def listed(known: Sequence[str]) -> str:
+    """The labels that a message says there are, the first of them where there are many."""
+    return ', '.join(known[:SHOWN]) + (f' and {len(known) - SHOWN} more' if len(known) > SHOWN else '')
+
+
 def as_text(labels: pl.Series) -> pl.Series:
     """*labels* as a person types them, so a time without the microseconds that it does not have."""
     text = labels.cast(pl.String)
@@ -212,8 +217,7 @@ def selected(spec: Spec, sources: Mapping[str, pl.DataFrame], dim: str, some: It
             return [at[text]]
         if DAY.fullmatch(text) and (day := [n for label, n in at.items() if label.startswith(f'{text} ')]):
             return day
-        listed = ', '.join(known[:SHOWN]) + (f' and {len(known) - SHOWN} more' if len(known) > SHOWN else '')
-        raise ProjectError(f"There is no {dim} '{text}'. There are: {listed}")
+        raise ProjectError(f"There is no {dim} '{text}'. There are: {listed(known)}")
 
     for one in some:
         ends = [named(text) for text in ([one] if one in at else one.split('..', 1))]

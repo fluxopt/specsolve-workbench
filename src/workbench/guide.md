@@ -48,9 +48,10 @@ arguments. The others say what is drawn.
 | `solve.yaml` | the other arguments, by their own names, where the model is not one solve by highs: `over`, `solver_name`, `solver_options`, `start` | another axis, another carry, a solver option |
 | `places/<dimension>.sql` | where its labels are: the label, `lon`, `lat` | a map |
 | `units.yaml` | what each entry is in, and what a label of a scale counts: `{p: MW, hour: h}` | a new quantity |
+| `colors.yaml` | what the labels of a dimension, or of a column of a view, are drawn in: `{generator: {wind: blue}}`. The colours are blue, orange, teal, yellow, pink, green, purple and red | a label that should have a colour of its own |
 | `views/<name>.sql` | a query over the runs | a table that no entry and no expression gives |
 | `dashboards/<name>.yaml` | a dashboard: `title`, `description`, `filters`, `tiles` | a chart somebody should see |
-| `dashboards/overview.yaml` | the dashboard to start on, and for all of them `compare`, the dimension whose labels are the cases, `figures`, the view with the key figures, `colors` and `reference`, the case that the others are compared with | another key figure or colour |
+| `dashboards/overview.yaml` | the dashboard to start on, and for all of them `compare`, the dimension whose labels are the cases, `figures`, the view with the key figures, and `reference`, the case that the others are compared with | another key figure |
 
 `runs/` is what was solved. Never write there. A folder in it that has no `.json` beside it is an
 archive that somebody else solved and put there. It is a case by the name of its folder, or has one

@@ -1,0 +1,2 @@
+# What each label is drawn in, on every chart. A label that is not here has the next colour that is free.
+fuel: {sun: yellow, wind: blue, water: teal, nuclear: red, coal: purple, gas: orange}

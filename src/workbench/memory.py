@@ -16,7 +16,7 @@ from typing import Any
 #: The files and folders that make a question. Any other one changes what is drawn, and no answer.
 QUESTION = ('spec.yaml', 'data', 'sources', 'solve.yaml')
 #: And with those that say what is drawn.
-DRAWING = (*QUESTION, 'units.yaml', 'places', 'views', 'dashboards')
+DRAWING = (*QUESTION, 'units.yaml', 'colors.yaml', 'places', 'views', 'dashboards')
 
 
 class _Slot:

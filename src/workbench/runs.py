@@ -311,18 +311,24 @@ def name_of(project: Project, select: Select | None = None) -> str:
 
 
 def compared_labels(project: Project) -> list[str] | None:
-    """The labels of the dimension that is compared, as the data has them now.
+    """The labels of the dimension that is compared, as :func:`labels_of` has them, or ``None`` where runs are compared."""
+    return None if project.compared == RUN else labels_of(project, project.compared)
 
-    ``None`` where runs are compared, and where the files do not say, as those
-    of a folder of runs alone or of a model that does not load.
+
+def labels_of(project: Project, dim: str) -> list[str] | None:
+    """The labels of *dim*, as the data has them now.
+
+    ``None`` where the files do not say, as those of a folder of runs alone or
+    of a model that does not load, and where *dim* is no dimension of it.
     """
-    dim = project.compared
-    if dim == RUN or not project.solves:
+    if not project.solves:
         return None
 
     def work() -> list[str] | None:
         try:
-            return source.labels(project.spec, source.Sources(project).resolve([dim]), dim)
+            one = project.spec.dimensions.get(dim)
+            own = (one and one.alias) or dim
+            return source.labels(project.spec, source.Sources(project).resolve([own]), dim)
         except ProjectError:
             return None
 
@@ -357,7 +363,7 @@ def cases(project: Project, runs: Path, known: Sequence[Run] | None = None) -> d
     for run in (run for run in known if not run.is_imported):
         for text, asked in run.asked.items():
             rest = as_text({name: labels for name, labels in asked.select.items() if name != dim})
-            for label in _labels(runs / run.run, dim) or [None]:
+            for label in solved_labels(runs / run.run, dim) or [None]:
                 if current is not None and label not in current:
                     continue
                 name = text if label is None else label if rest == ALL else f'{label} {rest}'
@@ -365,7 +371,7 @@ def cases(project: Project, runs: Path, known: Sequence[Run] | None = None) -> d
                     found[name] = _case(runs / run.run, run, dim, label, asked)
     found = dict(sorted(found.items()))
     imported = {run.run: run for run in sorted(known, key=lambda run: run.run) if run.is_imported}
-    labels = {folder: _labels(runs / folder, dim) or [None] for folder in imported}
+    labels = {folder: solved_labels(runs / folder, dim) or [None] for folder in imported}
     taken = Counter([*found, *(current or []), *(label for some in labels.values() for label in some)])
     for folder, run in imported.items():
         for label in labels[folder]:
@@ -380,7 +386,7 @@ def ordered(project: Project, names: Iterable[str]) -> list[str]:
     return sorted(dict.fromkeys([*(compared_labels(project) or []), *names]), key=lambda name: name != reference)
 
 
-def _labels(archive: Path, dim: str) -> list[str] | None:
+def solved_labels(archive: Path, dim: str) -> list[str] | None:
     """The labels of *dim* that *archive* was solved for, in order, or ``None`` where its model has no such dimension."""
     if key(archive) == dim:
         return source.as_text(_solves(archive).records[dim]).to_list()
@@ -401,7 +407,7 @@ def _case(archive: Path, run: Run, dim: str, label: str | None, asked: Asked) ->
     """What *run*, whose archive this is, has at *label* of *dim*: a solve of its own in a sweep along that, and else a part of the one there is."""
     if label is None:
         return Case(run, None, asked, run.status, run.answered)
-    labels = _labels(archive, dim)
+    labels = solved_labels(archive, dim)
     if key(archive) != dim:
         return Case(run, label, asked, run.status, run.answered, len(labels))
     own = _solves(archive).records.row(labels.index(label), named=True)
@@ -592,7 +598,7 @@ def find(project: Project, runs: Path, name: str) -> Case:
     if len(known) != 1:
         raise ProjectError(f"{len(known)} runs are named '{name}'. Name a case that has run, or a run")
     run, archive = known[0], runs / known[0].run
-    labels = _labels(archive, project.compared) or []
+    labels = solved_labels(archive, project.compared) or []
     if label not in labels and (label or len(labels) > 1):
         raise ProjectError(
             f"Run '{run.run}' has several cases, and '{label}' is none. Name one of: "

@@ -31,6 +31,7 @@ solve.yaml         the other arguments of the solve, if it is not one by HiGHS
 
 dashboards/        entries of the spec, expressions and views, as tables and charts
 units.yaml         what each entry is in
+colors.yaml        what labels are drawn in
 places/            where the labels of a dimension are, for a map
 views/             queries over the runs
 ```

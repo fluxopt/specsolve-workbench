@@ -139,7 +139,7 @@ def _split(text: str) -> list[dict[str, Any]]:
 def _text_of(project: Project, name: str, edited: SavedDashboard) -> str:
     """The text of ``dashboards/<name>.yaml`` that says what *edited* does, and what else the file says already.
 
-    An overview that has no tiles in its file, such as one with colours alone,
+    An overview that has no tiles in its file, such as one with ``compare`` alone,
     is cut as the page has cut it so far, and says so from then on.
     """
     file = _file(project, name)

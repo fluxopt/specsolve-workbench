@@ -1,0 +1,3 @@
+# What each label is drawn in, on every chart. A label that is not here has the next colour that is free.
+generator: {solar: yellow, wind: blue, gas: teal}
+part: {solar built: yellow, wind built: blue, gas built: teal, gas run: orange}

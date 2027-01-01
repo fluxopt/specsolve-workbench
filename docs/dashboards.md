@@ -46,7 +46,7 @@ tiles:
   up as far as those before it in the file let it. So moving a tile moves its lines in the file.
 - **A filter** narrows every tile that has its column, to `one` label or to `many`.
 - **A label keeps its colour** whatever a filter hides. The labels are in the order of their
-  source, and `colors: {generator: {wind: blue}}` in `dashboards/overview.yaml` sets a colour.
+  source, and each has the next colour that is free. [`colors.yaml`](#colours) sets one.
 
 A project has a dashboard `overview` before anybody writes one, with both summaries on
 it. Change it in the page, or write `dashboards/overview.yaml`, and it is yours.
@@ -60,6 +60,23 @@ everywhere, and without it the first label does.
 `check` finds a dashboard that names an entry, a view or a column there is none of. What a
 chart looks like is the page's affair, so another front end can draw the same
 files from the same server. Its endpoints are listed at `/docs`, and ask for the key.
+
+## Colours
+
+`colors.yaml` says what labels are drawn in, on every chart of the project:
+
+```yaml
+generator: {solar: yellow, wind: blue, gas: teal}
+scenario: {base: pink}
+```
+
+- **A key** is a dimension of the spec, or a column of a view.
+- **A colour** is `blue`, `orange`, `teal`, `yellow`, `pink`, `green`, `purple` or `red`. Each has
+  a shade for a light page and one for a dark page.
+- **A label that is not in the file** has the next colour that is free, and is grey once all
+  eight are taken.
+- **`check` refuses** a column that no chart has, a label that is not in the data, and one colour
+  for two labels of a column. What only a view makes is not in the data, so its labels are not checked.
 
 ## How numbers are aggregated
 
