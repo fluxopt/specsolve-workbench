@@ -70,6 +70,10 @@ generator: {solar: yellow, wind: blue, gas: teal}
 scenario: {base: purple}
 ```
 
+Nobody has to write it: a click on a colour in the legend of a chart gives the label another
+one. If another label has that colour, the two change places. The file then has every label of
+the dimension as it is on the page. *Automatic* takes the dimension out of it again.
+
 - **A key** is a dimension of the spec, or a column of a view.
 - **A colour** is `blue`, `orange`, `teal`, `yellow`, `pink`, `green`, `purple` or `red`. Each has
   a shade for a light page and one for a dark page.
@@ -77,9 +81,11 @@ scenario: {base: purple}
   blue, the second orange. Where the file gives that colour to another label, it has the next
   that is free. Once all eight are taken, a label is grey.
 - **A case** has a colour that the file uses for nothing else, as long as there is one. The first
-  is pink, so that it does not look like the first label of a dimension.
+  is pink, so that it does not look like the first label of a dimension. A case whose colour the
+  file gives to something else has the next that is free, and the others keep theirs.
 - **A label in a column of a view** has the colour that it has in its dimension, unless another
-  label of that column has it. So `wind` under `source` is as blue as `wind` under `generator`.
+  label of that column has it. So `wind` under `source` is as blue as `wind` under `generator`,
+  and a click that changes one changes both.
 - **`check` refuses** a column that no chart has, a label that is not in the data, and one colour
   for two labels of a column. What only a view makes is not in the data, so its labels are not checked.
 

@@ -25,6 +25,8 @@ export interface Project {
   dashboards: Record<string, string>
   /** The case that the others are compared with, if the project names one. */
   reference: string | null
+  /** The columns whose labels have colours in `colors.yaml`. */
+  colored: string[]
 }
 
 /** The labels to solve of each dimension that is not solved whole. */
@@ -122,6 +124,8 @@ export interface Entry {
 }
 /** The colour of each label. One that is `null` or not in it is grey. */
 export type Colours = Record<string, string | null>
+/** The colours that a label can have, as `Color` of `project.py` has them, in the order in which they are given out. */
+export const HUES = ['blue', 'orange', 'teal', 'yellow', 'pink', 'green', 'purple', 'red']
 export interface Dimension {
   name: string
   kind: Kind
@@ -198,6 +202,8 @@ export interface DrawnRows {
   places?: Record<string, { file: string; at: Record<string, [number, number]> }>
   /** The colour of each label that tells its parts apart, and of each name that a Sankey starts from. One that is not in it is grey. */
   colors: [Cell, string][]
+  /** The column of `colors.yaml` in which a label gets another colour, for each that can have one. */
+  colored_by?: Record<string, string>
   drawn_lines?: DrawnLine[]
 }
 export type DrawnTile = Tile & ({ problem: string } | (Table & DrawnRows))
@@ -423,9 +429,9 @@ const useGet = <T>(key: QueryKey, path = key[0] as string, options: Partial<UseQ
 export const refresh = () => client.invalidateQueries({ predicate: ({ queryKey }) => queryKey[0] !== 'jobs' })
 const reread = (...names: string[]) => Promise.all(names.map((name) => client.invalidateQueries({ queryKey: [name] })))
 /** The same as `refresh`, done once what is *first* on screen is there. The rest asks every case again, which takes longer. */
-const refreshAfter = (first: string) => {
-  void client.invalidateQueries({ predicate: ({ queryKey }) => queryKey[0] !== 'jobs' && queryKey[0] !== first })
-  return reread(first)
+const refreshAfter = (...first: string[]) => {
+  void client.invalidateQueries({ predicate: ({ queryKey }) => !['jobs', ...first].includes(queryKey[0] as string) })
+  return reread(...first)
 }
 /** A change, and what is read *then*, unless nothing came back: everything is read again once the server answers. */
 const useSend = <T, R>(send: (what: T) => Promise<R>, then: () => Promise<unknown>) =>
@@ -608,6 +614,9 @@ export const useSql = () => useMutation({ mutationFn: (query: { sql: string; til
 
 export const useSaveSolving = () =>
   useSend((solving: Pick<Solving, 'digest' | 'arguments'>) => call<{ digest: string }>('solving', post(solving, 'PUT')), () => refreshAfter('solving'))
+/** Give a label another colour, or `null` for an automatic one for all of its column, in the file as it is now. */
+export const useRecolor = () =>
+  useSend((edited: { column: string; label: string; color: string | null; chart: string; shown: Record<string, string> }) => call<{ digest: string | null }>('colors', post(edited, 'PUT')), () => refreshAfter('project', 'dashboard', 'tile'))
 /** Solve each of *selects* on its own, one after another. */
 export const useSolve = () => useSend((selects: Select[]) => Promise.all(selects.map((select) => call<Job>('jobs', post({ select })))), () => reread('jobs'))
 export const useCancel = () => useSend((job: number) => call<void>(`jobs/${job}`, { method: 'DELETE' }), () => reread('jobs'))

@@ -260,8 +260,15 @@ button.feature:hover { background: color-mix(in srgb, var(--fill) 86%, #000); }
 
 /* Charts and tables */
 .legend { display: flex; flex-wrap: wrap; gap: 2px 6px; margin: 0 0 6px -7px; padding: 0; list-style: none; }
-.legend button, .legend li > span { display: flex; align-items: center; gap: 6px; padding: 3px 7px; border-radius: 6px; }
-.legend button:hover { background: var(--side); }
+.legend li { display: flex; }
+.legend li > :is(button, span) { display: flex; align-items: center; gap: 6px; padding: 3px 7px; border-radius: 6px; }
+.legend li > .hue { padding-right: 6px; }
+.legend li > .hue ~ :is(button, span) { padding-left: 0; }
+.legend li > button:is(:hover, [aria-expanded='true']) { background: var(--side); }
+.hues { display: grid; grid-template-columns: repeat(4, 1fr); gap: 7px; padding: 5px 10px 8px; }
+.hues button { height: 28px; border-radius: 7px; }
+.hues button[aria-pressed='true'] { box-shadow: 0 0 0 2px var(--bg), 0 0 0 4px var(--ink); }
+.hues button:hover { filter: brightness(1.08); }
 .scale { display: flex; align-items: center; gap: 8px; color: var(--dim); font-size: 13px; margin: 0 0 6px; }
 .scale i { width: 120px; height: 10px; border-radius: 3px; background: linear-gradient(90deg in oklab, var(--ramp-low), var(--ramp-high), var(--ramp-top)); }
 .scale i.around { background: linear-gradient(90deg in oklab, var(--below-top), var(--below-high), var(--ramp-zero), var(--ramp-high), var(--ramp-top)); }

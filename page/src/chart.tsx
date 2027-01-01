@@ -28,11 +28,12 @@ import { scaleUtc } from '@tanstack/charts/scales/time'
 import { tooltip } from '@tanstack/charts/tooltip'
 import { createContext, lazy, Suspense, use, useMemo, useRef, useState, type PointerEvent } from 'react'
 
-import type { Cell, DrawnRows, Labels, Row, Table, Tile } from './api'
+import type { Cell, DrawnRows, Labels, Project, Row, Table, Tile } from './api'
 import { flowing, thick, type Flow } from './flows'
 import { label, plural, quantity, tick } from './format'
 import { isIn, linesOver, withSteps, type Line } from './lines'
 import { useSize } from './parts'
+import { Recolor } from './Recolor'
 import { moment, stepOf } from './steps'
 import { nameOf } from './view'
 
@@ -42,8 +43,8 @@ const Sankey = lazy(() => import('./sankey'))
 /** A colour by its name, which the stylesheet has for light and for dark. A label without one is grey. */
 export const paint = (hue: string | null | undefined) => (hue ? `var(--${hue})` : 'var(--dim)')
 
-/** The compared dimension of the project, for every chart. */
-export const ProjectContext = createContext<{ compared: string }>({ compared: 'run' })
+/** The compared dimension of the project and the columns that `colors.yaml` has, for every chart. */
+export const ProjectContext = createContext<Pick<Project, 'compared' | 'colored'>>({ compared: 'run', colored: [] })
 
 /** A colour between three, *t* from 0 to 1. The stylesheet picks them for light and dark. */
 const between = (t: number, low: string, high: string, top: string) =>
@@ -425,7 +426,7 @@ interface Plot {
 
 interface Charted {
   tile: Tile
-  table: Table & Pick<DrawnRows, 'duration_unit' | 'is_rate' | 'places' | 'colors' | 'drawn_lines'>
+  table: Table & Pick<DrawnRows, 'duration_unit' | 'is_rate' | 'places' | 'colors' | 'colored_by' | 'drawn_lines'>
   labels: Labels
   height?: number
   /** Whether it takes the height that its box has, and how low the box may be: as it *wants* to be, or the *least* that can be read. */
@@ -467,7 +468,7 @@ export function TileChart({ tile: asked, table, labels, height: tall, fills, pic
   const titled = (panel: Cell) => (panel === null ? tile.title : `${tile.title}, ${label(panel, stepOf(tile, tile.facet!))}`)
   return (
     <>
-      {tile.mark === 'cells' || frame.isRate ? <Ramp frame={frame} /> : tile.color !== null || frame.lines.length > 0 ? <Legend frame={frame} pick={pick} /> : null}
+      {tile.mark === 'cells' || frame.isRate ? <Ramp frame={frame} /> : tile.color !== null || frame.lines.length > 0 ? <Legend frame={frame} table={table} pick={pick} /> : null}
       {map && !frame.isRate && <Sizes frame={frame} />}
       {sankey && tile.unit && <p className="scale">in {tile.unit}</p>}
       <Panels frame={frame} count={panels.length} tall={tall} fills={fills}>
@@ -630,8 +631,8 @@ function leastOf({ tile, sideways, steps, down, kinds }: Frame): number {
   return tile.mark === 'cells' ? 48 + down.length * rowOf(tile)[1] : tile.mark === 'map' ? 180 : tile.mark === 'sankey' ? 40 + steps.length * 18 : 110
 }
 
-/** Which colour is which. The labels that no colour is left for come last, after one grey mark for them all. */
-function Legend({ frame: { tile, value, kinds: colours, colour, lines }, pick }: { frame: Frame; pick?: (label: string) => void }) {
+/** Which colour is which. The labels that no colour is left for come last, after one grey mark for them all, or one each where a click on it gives them another. */
+function Legend({ frame: { tile, value, kinds: colours, colour, lines }, table: { colors, colored_by: columns = {} }, pick }: { frame: Frame } & Pick<Charted, 'table' | 'pick'>) {
   const kinds = tile.color === null ? [tile.show === null ? value : nameOf(tile.show)] : colours
   const words = (kind: Cell) => label(kind, tile.color === null ? undefined : stepOf(tile, tile.color))
   const isGrey = (kind: Cell) => colour(String(kind)) === paint(undefined)
@@ -639,19 +640,25 @@ function Legend({ frame: { tile, value, kinds: colours, colour, lines }, pick }:
   return (
     <ul className="legend" aria-label={tile.color ?? 'What is drawn'}>
       {[...kinds.filter((kind) => !isGrey(kind)), ...greys].map((kind) => {
-        const swatch = (!isGrey(kind) || kind === greys[0]) && (
+        const column = tile.color === null ? undefined : columns[String(kind)]
+        const mark = (column || !isGrey(kind) || kind === greys[0]) && (
           <span className={tile.mark === 'line' ? 'dot line' : 'dot'} style={{ background: colour(String(kind)) }} />
         )
         return (
           <li key={String(kind)}>
+            {column && (
+              <Recolor label={String(kind)} words={words(kind)} column={column} chart={tile.color!} colors={colors}>
+                {mark}
+              </Recolor>
+            )}
             {pick && tile.color !== null ? (
               <button title={`Show ${words(kind)} alone, or all again`} onClick={() => pick(String(kind))}>
-                {swatch}
+                {!column && mark}
                 {words(kind)}
               </button>
             ) : (
               <span>
-                {swatch}
+                {!column && mark}
                 {words(kind)}
               </span>
             )}

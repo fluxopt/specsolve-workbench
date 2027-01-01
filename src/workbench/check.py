@@ -155,10 +155,7 @@ def _colors(
             for color, labels in by_color.items()
             if len(labels) > 1
         ]
-        found = [runs.labels_of(project, column), *(runs.solved_labels(archive, column) for archive in archives)]
-        there = list(dict.fromkeys(label for labels in found for label in labels or []))
-        if column == project.compared:
-            there = [*cases]
+        there = [*cases] if column == project.compared else runs.known_labels(project, column, archives)
         problems += [
             f"{where}: there is no '{label}'. There are: {source.listed(there)}"
             for label in named
