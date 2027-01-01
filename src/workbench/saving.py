@@ -149,8 +149,7 @@ def _text_of(project: Project, name: str, edited: SavedDashboard) -> str:
             if file.is_file() and edited.digest else f'dashboards/{name}.yaml exists already. Choose another name'
             if file.is_file() else f'dashboards/{name}.yaml is not there any more'
         )  # fmt: skip
-    yaml = _yaml()
-    written = (yaml.load(file.read_text(encoding='utf-8')) if file.is_file() else None) or CommentedMap()
+    written = _loaded(file)
     before, filters = written.get('tiles', CommentedSeq()), edited.filters
     if 'tiles' not in written and file.is_file():
         filters = written.get('filters', project.overview.filters)
@@ -165,7 +164,7 @@ def _text_of(project: Project, name: str, edited: SavedDashboard) -> str:
         if was_there and one.was in before.ca.items:
             tiles.ca.items[at] = before.ca.items[one.was]
     written['tiles'] = tiles
-    return _dumped(file, yaml, written, dashboard_type(name))
+    return _dumped(file, written, dashboard_type(name))
 
 
 def arguments(project: Project, edited: Arguments) -> None:
@@ -178,10 +177,9 @@ def arguments(project: Project, edited: Arguments) -> None:
     now = load(file.name, json.dumps(edited.arguments), Solving)
     if problems := solving.check(project.spec, now.over):
         raise ProjectError(*problems)
-    yaml = _yaml()
-    written = (yaml.load(file.read_text(encoding='utf-8')) if file.is_file() else None) or CommentedMap()
+    written = _loaded(file)
     _merge(written, now.model_dump(exclude_defaults=True))
-    _put(file, _dumped(file, yaml, written, Solving))
+    _put(file, _dumped(file, written, Solving))
 
 
 def _merge(node: CommentedMap, now: dict[str, Any]) -> None:
@@ -268,10 +266,15 @@ def _yaml() -> YAML:
     return yaml
 
 
-def _dumped(file: Path, yaml: YAML, written: CommentedMap, kind: type[BaseModel]) -> str:
+def _loaded(file: Path) -> CommentedMap:
+    """What *file* says, with its comments, and nothing where there is none."""
+    return (_yaml().load(file.read_text(encoding='utf-8')) if file.is_file() else None) or CommentedMap()
+
+
+def _dumped(file: Path, written: CommentedMap, kind: type[BaseModel]) -> str:
     """*written* as the text of *file*, once *kind* accepts what that says."""
     text = io.StringIO()
-    yaml.dump(written, text)
+    _yaml().dump(written, text)
     try:
         kind.model_validate(YAML(typ='safe').load(text.getvalue()) or {})
     except ValidationError as error:

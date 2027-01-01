@@ -194,7 +194,6 @@ def _refusals(app: FastAPI) -> None:
 
 def _projects(app: FastAPI, first: Path | None, queue: Queue, agents: Agents) -> None:
     """The projects of this machine, each at an address of its own, but for the *first*, which has that of the server."""
-    apps: dict[Path, FastAPI] = {}
 
     def at(root: Path) -> str:
         """The way to the page of *root* from where the server starts."""
@@ -237,7 +236,7 @@ def _projects(app: FastAPI, first: Path | None, queue: Queue, agents: Agents) ->
         app.mount('/projects/assets', StaticFiles(directory=PAGE / 'assets'))
         app.add_api_route('/projects/', lambda: FileResponse(PAGE / 'index.html'), include_in_schema=False)
 
-    def allowed(key: str, *, visited: bool) -> Path:
+    def allowed(key: str, visited: bool) -> Path:
         """The folder of the project *key*, which somebody else may have put another in the place of since it was opened.
 
         Whoever comes to its page has *visited* it, and it is then the last one that was opened.
@@ -249,33 +248,53 @@ def _projects(app: FastAPI, first: Path | None, queue: Queue, agents: Agents) ->
                 projects.remember(root)
         return root
 
-    async def over(scope: Scope, receive: Receive, send: Send) -> None:
-        """The app over one project, made when it is first asked for."""
+    def serve(made: FastAPI, root: Path) -> None:
+        _serve_project(made, root, root / 'runs', queue, agents, others=True)
+
+    _mount(app, '/projects/{name}', allowed, serve, '<a href="../">To the projects</a>')
+
+
+def _mount[T](
+    app: FastAPI, path: str, find: Callable[[str, bool], T], serve: Callable[[FastAPI, T], None], back: str
+) -> dict[T, FastAPI]:
+    """Serve, at the *path* of its name, each one that *find* has, by an app that is made when it is first asked for.
+
+    Nothing is at the name of any other, which is a problem to a script, and to
+    a reader a page with a link *back*.
+
+    Args:
+        app: The app to serve them below.
+        path: Where, with ``{name}`` in it.
+        find: The one of a name, also told whether its page is asked for. It raises a ProjectError where there is none.
+        serve: What adds the endpoints of one to its app.
+        back: A link, as HTML.
+
+    Returns:
+        The apps made so far.
+    """
+    apps: dict[T, FastAPI] = {}
+
+    async def answer(scope: Scope, receive: Receive, send: Send) -> None:
+        name, start = scope['path_params']['name'], scope['root_path']
         try:
-            visited = scope['path'] == f'{scope["root_path"]}/'
-            root = await run_in_threadpool(allowed, scope['path_params']['key'], visited=visited)
+            one = await run_in_threadpool(find, name, scope['path'] == f'{start}/')
         except ProjectError as error:
-            return await _missing(error, scope, receive, send, '<a href="../">To the projects</a>')
-        if root not in apps:
-            made = FastAPI(title=f'workbench, {root.name}')
+            if scope['path'].startswith(f'{start}/api/'):
+                raise
+            return await HTMLResponse(f'<p>{escape(str(error))}. {back}', status_code=404)(scope, receive, send)
+        if one not in apps:
+            made = FastAPI(title=f'workbench, {name}')
             _refusals(made)
-            _serve_project(made, root, root / 'runs', queue, agents, others=True)
-            apps[root] = made
-        return await apps[root](scope, receive, send)
+            serve(made, one)
+            apps[one] = made
+        return await apps[one](scope, receive, send)
 
-    app.mount('/projects/{key}', over)
-
-
-async def _missing(error: ProjectError, scope: Scope, receive: Receive, send: Send, back: str) -> None:
-    """Say that nothing is at an address below a mount: as a problem to a script, and to a reader with a link *back*."""
-    if scope['path'].startswith(f'{scope["root_path"]}/api/'):
-        raise error
-    await HTMLResponse(f'<p>{escape(str(error))}. {back}', status_code=404)(scope, receive, send)
+    app.mount(path, answer)
+    return apps
 
 
 def _drafts(app: FastAPI, project: Project, folder: Path, queue: Queue, agents: Agents, *, others: bool) -> None:
     """The drafts of *project*: the endpoints that are about them, and each as a project of its own."""
-    apps: dict[Path, FastAPI] = {}
     settled = threading.RLock()
 
     def find(name: str) -> Draft:
@@ -323,7 +342,7 @@ def _drafts(app: FastAPI, project: Project, folder: Path, queue: Queue, agents: 
         agents.forget(draft.root)
         for job in queue.of(draft.root):
             queue.cancel(job.id)
-        apps.pop(draft.root, None)
+        apps.pop(draft, None)
         with settled:
             drafts.drop(project, draft, lost=lost)
 
@@ -352,22 +371,11 @@ def _drafts(app: FastAPI, project: Project, folder: Path, queue: Queue, agents: 
     def page_of(name: str) -> RedirectResponse:
         return RedirectResponse(f'{name}/')
 
-    async def over(scope: Scope, receive: Receive, send: Send) -> None:
-        """The app over one draft, made when it is first asked for."""
-        name = scope['path_params']['name']
-        try:
-            draft = await run_in_threadpool(find, name)
-        except ProjectError as error:
-            return await _missing(error, scope, receive, send, '<a href="../../">To the project</a>')
-        if draft.root not in apps:
-            made = FastAPI(title=f'workbench, draft {name}')
-            _refusals(made)
-            _project(made, project.root.name, draft.root, draft.runs, queue, draft)
-            _page(made)
-            apps[draft.root] = made
-        return await apps[draft.root](scope, receive, send)
+    def serve(made: FastAPI, draft: Draft) -> None:
+        _project(made, project.root.name, draft.root, draft.runs, queue, draft)
+        _page(made)
 
-    app.mount('/drafts/{name}', over)
+    apps = _mount(app, '/drafts/{name}', lambda name, _: find(name), serve, '<a href="../../">To the project</a>')
 
 
 def _project(app: FastAPI, name: str, root: Path, folder: Path, queue: Queue, draft: Draft | None = None) -> None:
