@@ -34,6 +34,7 @@ from workbench.project import (
     load,
     parsed,
     problems_of,
+    read,
     whole,
 )
 
@@ -105,9 +106,9 @@ def tile_texts(project: Project, name: str, edited: SavedDashboard) -> dict[str,
         ProjectError: As :func:`dashboard`.
     """
     file, text = _file(project, name), _text_of(project, name, edited)
-    before = YAML(typ='safe').load(file.read_text(encoding='utf-8')) or {} if file.is_file() else {}
+    before = read(file.read_text(encoding='utf-8')) or {} if file.is_file() else {}
     kind = dashboard_type(name)
-    saved = 'tiles' in before and kind.model_validate(YAML(typ='safe').load(text)) == kind.model_validate(before)
+    saved = 'tiles' in before and kind.model_validate(read(text)) == kind.model_validate(before)
     return {
         'tiles': _split(file.read_text(encoding='utf-8') if saved else text),
         'there': file.is_file(),
@@ -276,7 +277,7 @@ def _dumped(file: Path, written: CommentedMap, kind: type[BaseModel]) -> str:
     text = io.StringIO()
     _yaml().dump(written, text)
     try:
-        kind.model_validate(YAML(typ='safe').load(text.getvalue()) or {})
+        kind.model_validate(read(text.getvalue()) or {})
     except ValidationError as error:
         raise ProjectError(*(f'{file.name}: {problem}' for problem in problems_of(error))) from error
     return text.getvalue()
