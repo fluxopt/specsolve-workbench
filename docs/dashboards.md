@@ -1,0 +1,116 @@
+# Dashboards
+
+A tile shows an entry of the spec, an expression over the entries, or a view:
+
+```yaml
+# dashboards/pathway.yaml, in part
+title: Pathway
+filters: {scenario: many}
+tiles:
+  - {title: Emissions, show: emissions, mark: line, x: year, color: scenario, unit: tonnes a year}
+  - {title: Energy, show: "sum(weight * p, over=[day, hour])", mark: area, x: year, color: generator, facet: scenario}
+  - {title: Cost over the pathway, view: headline, mark: bar, x: cost, y: scenario}
+```
+
+`workbench guide` prints every key of a tile. These are the choices behind them:
+
+- **`show`** takes an entry as a query does, such as `p` or `dual.balance`, or any expression
+  that mathspec would take in the model, such as `sum(p) / sum(avail * total)`. specsolve works an
+  expression out from the answer of each run, so nothing is solved again. A quotient has no value
+  where its divisor is zero.
+- **Every dimension has its place**: on a channel, held by `at`, or aggregated by `over`, as a
+  `sum`, `mean`, `max` or `min`. One that is nowhere is refused, by name. So are the rows of a view
+  that no column tells apart, because five scenarios stacked into one bar look like one that costs
+  five times as much.
+- **`show: terms.balance`** takes the constraint `balance` by its terms. All of them come to
+  nothing together, so adding them up is refused, and so are the terms of a limit.
+- **`against: base`** draws the change of what the tile makes of the numbers. With
+  `over: {hour: max}` it is how far the peak moves. An amount that only one case has counts as zero
+  in the other, and a price that only one has is left out.
+- **Time** has two forms. `every: {snapshot: day}` draws a scale in steps, each the average of
+  what is in it unless `over` says otherwise. `x: snapshot.hour` is the average day. With
+  `mark: cells`, `every: {snapshot: day}` and `y: snapshot.hour`, each hour of each day is a cell.
+- **`duration: [hour, day]`** with `lasts: weight` sorts the hours of typical days into a year.
+- **What does not add up has no total.** A pie of cases, prices or peaks is refused, and so is a
+  ribbon of them. Give each a map of its own with `facet`.
+- **An arrow** of a flow below zero runs the other way. A change keeps its direction, and has a
+  colour for more and one for less.
+- **A `sankey`** of a view can chain steps, from fuel to region to use, with a row per ribbon. Rows
+  that run in a circle are refused. Of more than 40 names the page draws the largest and says so.
+- **A line in another unit** is refused, because two axes can be made to say anything. The page
+  has nothing to make a line with. It draws those of the file, and keeps them when the tile changes.
+- **`axis: [null, 40000]`** sets one end alone, and the page says how many numbers are beyond it.
+  Bars and areas start at 0, so an axis that cuts them off there is refused.
+- **`place: {left: 6, width: 4, height: 12}`** is on 12 columns, in rows of 20 pixels. Without it,
+  a tile stands beside the one before it where there is room, as high as its content. Each goes
+  up as far as those before it in the file let it. So moving a tile moves its lines in the file.
+- **A filter** narrows every tile that has its column, to `one` label or to `many`.
+- **A label keeps its colour** whatever a filter hides. The labels are in the order of their
+  source, and `colors: {generator: {wind: blue}}` in `dashboards/overview.yaml` sets a colour.
+
+A project has a dashboard `overview` before anybody writes one, with both summaries on
+it. Change it in the page, or write `dashboards/overview.yaml`, and it is yours.
+
+`dashboards/overview.yaml` also says what holds on every page. `compare: scenario` names the
+dimension whose labels are the cases. `figures: headline` names the view with the key figures,
+one row per case. The page puts them beside each case. Without it, the figure is the
+objective. `reference: base` names the case that the others are compared with. It comes first
+everywhere, and without it the first label does.
+
+`check` finds a dashboard that names an entry, a view or a column there is none of. What a
+chart looks like is the page's affair, so another front end can draw the same
+files from the same server. Its endpoints are listed at `/docs`, and ask for the key.
+
+## How numbers are aggregated
+
+A total is only as good as what it counts. A chart aggregates the numbers of what it
+shows and nothing else, so what a number counts for is part of the expression. `units.yaml`
+says what mathspec has no place for yet:
+
+```yaml
+p: MW
+weight: 1
+hour: h      # what one label of a scale counts
+```
+
+- **What the model counts.** A typical day that stands for 120 real ones counts once in the
+  sum of `p`, and 120 times in that of `weight * p`. The model says which it is: where its
+  objective or an expression multiplies `p` by `weight`, *Explore* says so beside a sum that
+  leaves it out, and one click draws the other. The price of an hour is
+  `dual(balance) / weight`.
+- **Order.** What is added up comes first, then averages, then the highest and the
+  lowest. So the peak of a region's output is the peak of its plants together, and not
+  the sum of peaks at different hours.
+- **Duration.** A curve is sorted after everything else is aggregated. With
+  `lasts: weight`, 24 hours of three typical days come to 8,760. The page gets
+  the points that a chart can tell apart, at most 800 a curve, and each of them is exact.
+- **Units.** Added up over hours, MW become MWh, and EUR/h become EUR. Regions beside
+  each other add up to more MW. Where `units.yaml` says too little, the number has no unit,
+  and a line says what is missing. Nothing is converted.
+- **Gaps.** A row that a parameter's data leaves to `missing:` counts as the model
+  counts it. A decision that does not exist somewhere is no zero: an average leaves it
+  out, and says so.
+- **What is usual.** The page reads from the math what makes sense to add up. It
+  averages a price, a rate or a ratio, and the content of a battery over time. Another
+  choice is drawn as well, with a line that says why it is doubtful. Where the math
+  says nothing, nothing is aggregated until you choose.
+- **Whole numbers.** A solver may leave a `binary` or `integer` variable at 0.9999999. A
+  value that is within a millionth of a whole number is drawn as that number.
+- **Never.** The labels of the dimension under `compare` are alternatives, and are not added up.
+
+## What makes the difference
+
+The overview, the review and `workbench compare` name what differs between two cases,
+and rank it.
+
+- Each entry is aggregated as its math says, each label counted by what the model
+  multiplies it by, and the labels of an axis are averaged. So the number is the one its own
+  chart has.
+- An entry is named at one label, such as `opex` of gas, where that label has nine tenths
+  of the change, or where changes cancel out. Otherwise it is named whole. An entry is
+  never named at a label that the model multiplies by a weight, such as a typical day.
+- What differs most comes first. How far something differs is measured against the largest
+  entry in the same unit, so a trifle that doubles does not come before a large one that
+  gains a tenth. An entry without a unit in `units.yaml` is measured against itself.
+- A price of zero that becomes one is named too, and so is a constraint that only one of
+  the two has.
