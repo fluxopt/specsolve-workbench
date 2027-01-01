@@ -597,7 +597,7 @@ test('an entry says what it is made from, down to the file of an input', async (
 
 test('the model is read as maths and as YAML', async ({ page }) => {
   await page.goto('/#/model')
-  await expect(page.getByText('Typesetting…')).toHaveCount(0)
+  await expect(page.locator('main .katex').first()).toBeVisible()
   await expect(page.locator('main').getByText('no_new_gas').first()).toBeVisible()
   await page.getByRole('button', { name: 'YAML' }).click()
   const yaml = page.getByRole('textbox', { name: 'The model, in YAML' })
