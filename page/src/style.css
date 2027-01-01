@@ -71,6 +71,7 @@ textarea.lede { display: block; width: 100%; min-height: 0; border: 0; backgroun
 
 /* Controls */
 .btn { display: inline-block; border: 1px solid var(--line); border-radius: 7px; padding: 5px 11px; min-height: 32px; background: var(--bg); white-space: nowrap; }
+a.btn { display: inline-flex; align-items: center; }
 .btn:hover { border-color: var(--field); }
 .btn:disabled { color: var(--dim); border-color: var(--line); }
 .btn.go { background: var(--fill); border-color: var(--fill); color: #fff; font-weight: 600; }
