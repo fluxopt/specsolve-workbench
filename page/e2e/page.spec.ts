@@ -234,6 +234,8 @@ test('cases are ticked in the menu too, and are never put together', async ({ pa
 
 test.describe('by finger', () => {
   test.use({ hasTouch: true, isMobile: true, viewport: { width: 390, height: 844 } })
+  const files = Array.from({ length: 35 }, (_, at) => ({ path: `dashboards/${at}.yaml`, state: 'added', diff: [], left: 0 }))
+  const CHANGED = { commit: 'abc', branch: false, files, cases: [], boards: [] }
   test('a feature is pulled, and the page is no wider than the phone', async ({ page }) => {
     await page.goto(COLOURED)
     await expect(page.locator('main figure')).toHaveCount(2)
@@ -252,8 +254,7 @@ test.describe('by finger', () => {
     const asked = new Promise<void>((resolve) => (answer = resolve))
     await page.route('**/api/changes?*', async (route) => {
       await asked
-      const files = Array.from({ length: 35 }, (_, at) => ({ path: `dashboards/${at}.yaml`, state: 'added', diff: [], left: 0 }))
-      await route.fulfill({ json: { commit: 'abc', branch: false, files, cases: [], boards: [] } })
+      await route.fulfill({ json: CHANGED })
     })
     await page.goto(COLOURED)
     await expect(page.locator('main figure')).toHaveCount(2)
@@ -262,6 +263,17 @@ test.describe('by finger', () => {
     answer()
     await expect(page.getByRole('link', { name: '35 files changed' })).toBeInViewport({ ratio: 1 })
     expect(await feature(page, 'generator').boundingBox(), 'the header is as high as before').toEqual(before)
+  })
+  test('a link that looks like a button has its text in the middle', async ({ page }) => {
+    await page.route('**/api/changes?*', (route) => route.fulfill({ json: CHANGED }))
+    await page.goto('/')
+    const [above, below] = await page.getByRole('link', { name: '35 files changed' }).evaluate((link) => {
+      const text = document.createRange()
+      text.selectNodeContents(link)
+      const [inner, outer] = [text.getBoundingClientRect(), link.getBoundingClientRect()]
+      return [inner.top - outer.top, outer.bottom - inner.bottom]
+    })
+    expect(Math.abs(above - below), 'as much is above the text as below').toBeLessThanOrEqual(1)
   })
 })
 
