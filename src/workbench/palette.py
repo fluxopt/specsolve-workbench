@@ -42,8 +42,10 @@ class Palette:
         imported = [folder / one.run.run for one in cases.values() if one.run.is_imported]
         self._aliases = _dimensions(project, archives)
         self._there = {
-            dim: runs.known_labels(project, dim, imported) for dim in self._aliases if dim != project.compared
-        } | {project.compared: [*dict.fromkeys([*runs.own_cases(project), *cases])]}
+            dim: dict.fromkeys(runs.known_labels(project, dim, imported))
+            for dim in self._aliases
+            if dim != project.compared
+        } | {project.compared: dict.fromkeys([*runs.own_cases(project), *cases])}
         self._views = [*project.views.values()]
         self.given = {
             dim: _filled(_labels(project, archives, dim), _known(self.named.get(dim, {}), [self.named.get(alias, {})]))
@@ -174,7 +176,7 @@ class Palette:
         if color is None:
             return {column: {}}
         if not self._can_name(column, label):
-            raise ProjectError(f"{column}: there is no '{label}'. There are: {source.listed(self._there[column])}")
+            raise ProjectError(f"{column}: there is no '{label}'. There are: {source.listed([*self._there[column]])}")
         seen = {one: had for one, had in shown.items() if had == color or self.column_of(chart, one) == column}
         given = _known(self.named.get(column, {}), [seen if chart == column else {}, self.given.get(column, {})])
         before = {one: had for one, had in given.items() if self._can_name(column, one)}
