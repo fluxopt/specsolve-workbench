@@ -2,9 +2,7 @@
 
 It holds nothing of its own but the queue, the agents at work, and what it has
 drawn for as long as the files behind it are the same. So an edited file shows
-at once, and a run that was solved on the command line is there too. It writes
-dashboards, the model and its raw tables into the project, as `saving` does, and
-nothing else.
+at once, and a run that was solved on the command line is there too.
 
     /api/...                 the project
     /api/drafts/...          its drafts: start, commit, propose and drop one, and ask an agent to work in it
@@ -43,12 +41,26 @@ from specsolve.errors import SpecsolveError
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 from starlette.types import Receive, Scope, Send
 
-from workbench import changes, dashboards, drafts, effects, entries, git, places, projects, redrawn, runs, saving, sql
+from workbench import (
+    changes,
+    dashboards,
+    differences,
+    drafts,
+    entries,
+    git,
+    places,
+    projects,
+    redrawn,
+    runs,
+    saving,
+    sql,
+)
 from workbench.agents import Agents
 from workbench.check import check
 from workbench.drafts import Draft
 from workbench.jobs import Job, Queue
 from workbench.memory import DRAWING, Memory
+from workbench.model import Model
 from workbench.project import Project, ProjectError, Tile
 from workbench.solving import choices
 from workbench.warehouse import SECONDS, Warehouse
@@ -59,7 +71,7 @@ PAGE = Path(__file__).parent / 'page'
 ROWS = 1_000
 
 
-class Start(BaseModel):
+class StartDraft(BaseModel):
     """A draft to start, as :func:`workbench.drafts.start` takes it, and what an agent should do in it, if anything."""
 
     name: str
@@ -82,13 +94,13 @@ class Folder(BaseModel):
     example: str | None = None
 
 
-class Words(BaseModel):
+class Message(BaseModel):
     """What to do, or what was done, in words."""
 
     text: str
 
 
-class Ask(BaseModel):
+class Solve(BaseModel):
     """What to solve: the labels to keep of a dimension, and all of any other."""
 
     model_config = ConfigDict(extra='forbid')
@@ -96,7 +108,7 @@ class Ask(BaseModel):
     select: dict[str, list[str]] = {}
 
 
-class Draw(BaseModel):
+class DrawTile(BaseModel):
     """A tile on its own.
 
     Attributes:
@@ -108,7 +120,7 @@ class Draw(BaseModel):
     cases: dict[str, str] | None = None
 
 
-class Select(BaseModel):
+class RunQuery(BaseModel):
     """One SELECT, or the name of a view, and the tile it is drawn as, if any."""
 
     sql: str
@@ -147,7 +159,7 @@ def create_app(
     app.add_middleware(TrustedHostMiddleware, allowed_hosts=hosts or ['*'])
 
     @app.middleware('http')
-    async def ours(request: Request, answer: Callable[[Request], Awaitable[Response]]) -> Response:
+    async def same_site(request: Request, answer: Callable[[Request], Awaitable[Response]]) -> Response:
         """Refuse a change that a page of another site asks for, which a browser would send it along to."""
         if request.method != 'GET' and request.headers.get('sec-fetch-site', 'none') not in ('same-origin', 'none'):
             return JSONResponse({'problems': ['A page of another site cannot change anything here']}, status_code=403)
@@ -157,13 +169,13 @@ def create_app(
     if others:
         _projects(app, root, queue, agents)
     if root:
-        _whole(app, root, folder, queue, agents, others=others)
+        _serve_project(app, root, folder, queue, agents, others=others)
     else:
         app.add_api_route('/', lambda: RedirectResponse('projects/'), include_in_schema=False)
     return app
 
 
-def _whole(app: FastAPI, root: Path, folder: Path, queue: Queue, agents: Agents, *, others: bool) -> None:
+def _serve_project(app: FastAPI, root: Path, folder: Path, queue: Queue, agents: Agents, *, others: bool) -> None:
     """All of one project: itself, its drafts and the page."""
     _project(app, root.name, root, folder, queue)
     _drafts(app, Project(root), folder, queue, agents, others=others)
@@ -188,17 +200,17 @@ def _projects(app: FastAPI, first: Path | None, queue: Queue, agents: Agents) ->
         """The way to the page of *root* from where the server starts."""
         return './' if root == first else f'projects/{projects.key(root)}/'
 
-    def shown(root: Path) -> dict[str, str]:
+    def as_json(root: Path) -> dict[str, str]:
         return {'name': root.name, 'path': str(root), 'at': at(root), 'key': projects.key(root)}
 
     if first:
         with suppress(ProjectError):  # a home that cannot be written to is no reason not to serve
-            projects.opened(first)
+            projects.remember(first)
 
     @app.get('/api/projects')
     def every_project() -> dict[str, Any]:
         return {
-            'projects': [shown(root) for root in projects.known()],
+            'projects': [as_json(root) for root in projects.known()],
             'examples': projects.examples(),
             'folder': str(Path.home() / 'workbench'),
         }
@@ -210,12 +222,12 @@ def _projects(app: FastAPI, first: Path | None, queue: Queue, agents: Agents) ->
             raise ProjectError(f"'{asked.path}' is no whole path. Write one that starts at the top, or at ~")
         if asked.example is None:
             root = Project(folder).root
-            projects.held(root, root / 'runs')
-            projects.ours(root)
+            projects.require(root, root / 'runs')
+            projects.require_ours(root)
         else:
             root = projects.new(folder, asked.example).root
-        projects.opened(root)
-        return shown(root)
+        projects.remember(root)
+        return as_json(root)
 
     @app.delete('/api/projects/{key}', status_code=204)
     def forget(key: str) -> None:
@@ -231,10 +243,10 @@ def _projects(app: FastAPI, first: Path | None, queue: Queue, agents: Agents) ->
         Whoever comes to its page has *visited* it, and it is then the last one that was opened.
         """
         root = projects.find(key)
-        projects.ours(root)
+        projects.require_ours(root)
         if visited:
             with suppress(ProjectError):
-                projects.opened(root)
+                projects.remember(root)
         return root
 
     async def over(scope: Scope, receive: Receive, send: Send) -> None:
@@ -247,7 +259,7 @@ def _projects(app: FastAPI, first: Path | None, queue: Queue, agents: Agents) ->
         if root not in apps:
             made = FastAPI(title=f'workbench, {root.name}')
             _refusals(made)
-            _whole(made, root, root / 'runs', queue, agents, others=True)
+            _serve_project(made, root, root / 'runs', queue, agents, others=True)
             apps[root] = made
         return await apps[root](scope, receive, send)
 
@@ -264,61 +276,61 @@ async def _missing(error: ProjectError, scope: Scope, receive: Receive, send: Se
 def _drafts(app: FastAPI, project: Project, folder: Path, queue: Queue, agents: Agents, *, others: bool) -> None:
     """The drafts of *project*: the endpoints that are about them, and each as a project of its own."""
     apps: dict[Path, FastAPI] = {}
-    whole = threading.RLock()
+    settled = threading.RLock()
 
     def find(name: str) -> Draft:
         return drafts.find(project, folder, name)
 
-    def told(name: str) -> dict[str, Any]:
+    def state(name: str) -> dict[str, Any]:
         """How the draft *name* stands, which nobody can say while git makes or removes its folder file by file.
 
         The agent is asked first, so that one that is done has its commit in what follows.
         """
-        with whole:
+        with settled:
             draft = find(name)
             at_work = {'busy': agents.busy(draft), 'tasks': [asdict(one) for one in agents.tasks(draft)]}
             return at_work | drafts.state(draft)
 
     @app.get('/api/drafts')
     def every_draft() -> dict[str, Any]:
-        with whole:
+        with settled:
             return {
                 'agent': bool(agents.command),
-                'git': git.here(),
+                'git': git.is_installed(),
                 'others': others,
-                'base': git.asked(project.root, 'symbolic-ref', '--short', 'HEAD'),
+                'base': git.output(project.root, 'symbolic-ref', '--short', 'HEAD'),
                 'files': changes.paths(project.root, 'HEAD'),
-                'drafts': [told(draft.name) for draft in drafts.every(project, folder)],
+                'drafts': [state(draft.name) for draft in drafts.every(project, folder)],
             }
 
     @app.post('/api/drafts', status_code=201)
-    def start(asked: Start) -> dict[str, Any]:
-        with whole:
+    def start(asked: StartDraft) -> dict[str, Any]:
+        with settled:
             draft = drafts.start(project, folder, asked.name, asked.about, along=asked.along)
         if asked.task:
-            agents.ask(draft, asked.task)
-        return told(asked.name)
+            agents.start(draft, asked.task)
+        return state(asked.name)
 
     @app.get('/api/drafts/{name}')
     def one_draft(name: str) -> dict[str, Any]:
-        return told(name)
+        return state(name)
 
     @app.delete('/api/drafts/{name}', status_code=204)
     def drop(name: str, lost: bool = False) -> None:
         draft = find(name)
         if not lost:
-            drafts.spare(draft)
+            drafts.require_proposed(draft)
         agents.forget(draft.root)
         for job in queue.of(draft.root):
             queue.cancel(job.id)
         apps.pop(draft.root, None)
-        with whole:
+        with settled:
             drafts.drop(project, draft, lost=lost)
 
     @app.post('/api/drafts/{name}/commit')
-    def commit(name: str, message: Words) -> dict[str, Any]:
+    def commit(name: str, message: Message) -> dict[str, Any]:
         drafts.commit(find(name), message.text)
-        return told(name)
+        return state(name)
 
     @app.post('/api/drafts/{name}/propose')
     def propose(name: str, asked: Proposal) -> dict[str, Any]:
@@ -328,12 +340,12 @@ def _drafts(app: FastAPI, project: Project, folder: Path, queue: Queue, agents: 
         return drafts.propose(draft, asked.title, asked.text)
 
     @app.post('/api/drafts/{name}/agent', status_code=202)
-    def ask(name: str, task: Words) -> dict[str, Any]:
-        agents.ask(find(name), task.text)
-        return told(name)
+    def start_agent(name: str, task: Message) -> dict[str, Any]:
+        agents.start(find(name), task.text)
+        return state(name)
 
     @app.delete('/api/drafts/{name}/agent', status_code=204)
-    def stop(name: str) -> None:
+    def stop_agent(name: str) -> None:
         agents.stop(find(name).root)
 
     @app.get('/drafts/{name}', include_in_schema=False)
@@ -364,13 +376,13 @@ def _project(app: FastAPI, name: str, root: Path, folder: Path, queue: Queue, dr
 
     def remembered(about: Any, work: Callable[[], Any]) -> Any:
         """What *work* draws of the project and its runs, drawn again only once one of them has changed."""
-        return drawings.recall(root, DRAWING, (runs.state(folder), about), work)
+        return drawings.recall(root, DRAWING, (runs.fingerprint(folder), about), work)
 
     def saved(file: str) -> dict[str, Any]:
         """What tells *file* from what it was before it was written, which is a commit in a draft."""
         found = {'digest': saving.digest(Project(root), file)}
         if draft:
-            drafts.saved(draft, file)
+            drafts.commit_saved(draft, file)
         return found
 
     @app.get('/api/project')
@@ -378,7 +390,7 @@ def _project(app: FastAPI, name: str, root: Path, folder: Path, queue: Queue, dr
         found = Project(root)
         return {
             'name': name,
-            'by': found.by,
+            'compared': found.compared,
             'solves': found.solves,
             'views': list(found.views),
             'dashboards': {name: one.title for name, one in found.dashboards.items()},
@@ -388,7 +400,7 @@ def _project(app: FastAPI, name: str, root: Path, folder: Path, queue: Queue, dr
 
     @app.get('/api/check')
     def checked() -> list[str]:
-        return checks.recall(root, DRAWING, runs.state(folder), lambda: check(Project(root), folder))
+        return checks.recall(root, DRAWING, runs.fingerprint(folder), lambda: check(Project(root), folder))
 
     @app.get('/api/solving')
     def solving() -> dict[str, Any]:
@@ -397,14 +409,14 @@ def _project(app: FastAPI, name: str, root: Path, folder: Path, queue: Queue, dr
         return {'digest': digest, 'arguments': project.solving.model_dump(), 'dimensions': choices(project)}
 
     @app.put('/api/solving')
-    def save_solving(asked: saving.Arguments) -> dict[str, Any]:
+    def save_solving(edited: saving.Arguments) -> dict[str, Any]:
         with saving.SAVING:
-            saving.solving(Project(root), asked)
+            saving.arguments(Project(root), edited)
             return saved('solve.yaml')
 
     @app.get('/api/status')
     def status() -> list[dict[str, Any]]:
-        return runs.status(Project(root), folder)
+        return runs.states(Project(root), folder)
 
     @app.get('/api/cases')
     def cases() -> list[dict[str, Any]]:
@@ -413,11 +425,11 @@ def _project(app: FastAPI, name: str, root: Path, folder: Path, queue: Queue, dr
 
     @app.get('/api/jobs')
     def jobs() -> list[dict[str, Any]]:
-        return [_job(one) for one in reversed(queue.of(root))]
+        return [_job_json(one) for one in reversed(queue.of(root))]
 
     @app.post('/api/jobs', status_code=202)
-    def submit(asked: Ask) -> dict[str, Any]:
-        return _job(queue.submit(root, folder, asked.select))
+    def submit(asked: Solve) -> dict[str, Any]:
+        return _job_json(queue.submit(root, folder, asked.select))
 
     @app.delete('/api/jobs/{job}', status_code=204)
     def cancel(job: int) -> None:
@@ -430,30 +442,29 @@ def _project(app: FastAPI, name: str, root: Path, folder: Path, queue: Queue, dr
         def work() -> dict[str, Any]:
             found = dashboards.read(Project(root), name, _chosen(asked), runs=folder)
             return found | {
-                'tiles': [_drawn(tile) for tile in found['tiles']],
+                'tiles': [_tile_json(tile) for tile in found['tiles']],
                 'digest': saving.digest(Project(root), f'dashboards/{name}.yaml'),
             }
 
         return remembered(('dashboard', name, *asked), work)
 
     @app.put('/api/dashboards/{name}')
-    def save_dashboard(name: str, board: saving.Board) -> dict[str, Any]:
+    def save_dashboard(name: str, edited: saving.SavedDashboard) -> dict[str, Any]:
         project = Project(root)
         with saving.SAVING:
-            saving.dashboard(project, name, board)
+            saving.dashboard(project, name, edited)
             return saved(f'dashboards/{name}.yaml')
 
     @app.post('/api/dashboards/{name}/text')
-    def text_of_dashboard(name: str, board: saving.Board) -> dict[str, Any]:
-        """The text of each tile of *board*, which nothing writes."""
-        return saving.shown(Project(root), name, board)
+    def tile_texts(name: str, edited: saving.SavedDashboard) -> dict[str, Any]:
+        return saving.tile_texts(Project(root), name, edited)
 
     @app.post('/api/tile')
-    def tile(asked: Draw) -> dict[str, Any]:
+    def tile(asked: DrawTile) -> dict[str, Any]:
         def work() -> dict[str, Any]:
             project = Project(root)
             cases = asked.cases and {name: runs.find(project, folder, one) for name, one in asked.cases.items()}
-            return _drawn(dashboards.draw(Warehouse(project, folder, cases), asked.tile))
+            return _tile_json(dashboards.draw(Warehouse(project, folder, cases), asked.tile))
 
         return remembered(('tile', asked.model_dump_json()), work)
 
@@ -470,41 +481,41 @@ def _project(app: FastAPI, name: str, root: Path, folder: Path, queue: Queue, dr
     def figures() -> dict[str, Any] | None:
         def work() -> dict[str, Any] | None:
             found = Project(root)
-            rows = effects.figures(Warehouse(found, folder))
+            rows = differences.figures(Warehouse(found, folder))
             view = found.overview.figures
-            note = sql.note(found.views[view]) if view else f'The objective of each {found.by}.'
+            note = sql.note(found.views[view]) if view else f'The objective of each {found.compared}.'
             return None if rows is None else table(rows) | {'note': note}
 
         return remembered('figures', work)
 
     @app.post('/api/query')
-    def query(asked: Select) -> dict[str, Any]:
+    def query(asked: RunQuery) -> dict[str, Any]:
         warehouse, tile = Warehouse(Project(root), folder), asked.tile
         most = dashboards.ROWS if tile else ROWS
         found = warehouse.query(asked.sql, limit=most + 1, seconds=SECONDS)
-        problem, placed = dashboards.problem(tile, found) if tile else None, {}
+        problem, place = dashboards.problem(tile, found) if tile else None, {}
         if tile and not problem:
             try:
-                placed = places.drawn(warehouse.project, tile, warehouse.aliases)
+                place = places.of_tile(warehouse.project, tile, warehouse.aliases)
             except ProjectError as error:
                 problem = str(error)
         labels = dashboards.labels(warehouse, tile, found) if tile and not problem else {}
         shown = found.head(ROWS if problem else most)
-        return table(shown) | {'more': found.height > shown.height, 'problem': problem, 'labels': labels} | placed
+        return table(shown) | {'more': found.height > shown.height, 'problem': problem, 'labels': labels} | place
 
     @app.get('/api/compare')
     def compare(one: str, other: str) -> dict[str, Any]:
-        return remembered(('compare', one, other), lambda: _compared(Project(root), folder, one, other))
+        return remembered(('compare', one, other), lambda: _comparison_json(Project(root), folder, one, other))
 
     @app.get('/api/differences')
-    def differences(case: Annotated[list[str] | None, Query()] = None) -> dict[str, Any]:
+    def differences_of(case: Annotated[list[str] | None, Query()] = None) -> dict[str, Any]:
         def work() -> dict[str, Any]:
             warehouse = Warehouse(Project(root), folder)
-            cases = effects.answered(warehouse, case)
-            found = {of: effects.moved(warehouse, cases, of) for of in effects.OF}
-            found['inputs'] = effects.given(warehouse, cases)
-            others = {name: {of: moves[name] for of, moves in found.items()} for name in cases[1:]}
-            return {'first': cases[0] if cases else None, 'others': others}
+            cases = differences.answered(warehouse, case)
+            found = {kind: differences.entries(warehouse, cases, kind) for kind in differences.KINDS}
+            found['inputs'] = differences.inputs(warehouse, cases)
+            others = {name: {kind: some[name] for kind, some in found.items()} for name in cases[1:]}
+            return {'reference': cases[0] if cases else None, 'others': others}
 
         return remembered(('differences', *(case or [])), work)
 
@@ -513,17 +524,18 @@ def _project(app: FastAPI, name: str, root: Path, folder: Path, queue: Queue, dr
         return changes.read(Project(root), folder, since)
 
     @app.get('/api/changes/{since}/{name}')
-    def changed_board(since: Literal['HEAD', 'main'], name: str, request: Request) -> dict[str, Any]:
+    def changed_dashboard(since: Literal['HEAD', 'main'], name: str, request: Request) -> dict[str, Any]:
         """The dashboard *name* as it was beside what it is, cut by the query as the dashboard itself is."""
-        commit = changes.compared(root, since)
+        commit = changes.commit_of(root, since)
         if commit is None:
             raise ProjectError('The project folder is not in a git repository, so there is nothing to compare it with')
         asked = request.query_params.multi_items()
 
         def work() -> dict[str, Any]:
             found = redrawn.read(Project(root), folder, name, _chosen(asked), commit=commit)
-            sides = [{side: one[side] and _drawn(one[side]) for side in ('was', 'now')} for one in found['tiles']]
-            return found | {'tiles': [one | drawn for one, drawn in zip(found['tiles'], sides, strict=True)]}
+            for one in found['tiles']:
+                one |= {side: one[side] and _tile_json(one[side]) for side in ('before', 'now')}
+            return found
 
         return remembered(('changed', commit, name, *asked), work)
 
@@ -544,12 +556,12 @@ def _project(app: FastAPI, name: str, root: Path, folder: Path, queue: Queue, dr
 
     @app.get('/api/model')
     def model() -> dict[str, Any]:
-        return _shown(Project(root).spec)
+        return _model_json(Project(root).spec)
 
     @app.get('/api/model/{case:path}')
     def model_of(case: str) -> dict[str, Any]:
         """The model that a case was solved by."""
-        return _shown(runs.Model.of(folder / runs.find(Project(root), folder, case).run.run).spec)
+        return _model_json(Model.of_archive(folder / runs.find(Project(root), folder, case).run.run).spec)
 
 
 def _page(app: FastAPI) -> None:
@@ -571,36 +583,31 @@ def _chosen(asked: list[tuple[str, str]]) -> dict[str, list[str]]:
     return chosen
 
 
-def _shown(spec: Spec) -> dict[str, str]:
-    """*spec* as maths, and as its YAML."""
+def _model_json(spec: Spec) -> dict[str, str]:
+    """*spec* as math, and as its YAML."""
     return {'markdown': mathspec.to_markdown(spec), 'yaml': spec.to_yaml(canonical=True)}
 
 
-def _job(job: Job) -> dict[str, Any]:
+def _job_json(job: Job) -> dict[str, Any]:
     """*job* as the page is told of it, without the folders of this machine."""
     return {name: value for name, value in asdict(job).items() if name not in ('root', 'runs')}
 
 
-def _compared(project: Project, folder: Path, one: str, other: str) -> dict[str, Any]:
-    found = runs.compare(project, folder, one, other)
+def _comparison_json(project: Project, folder: Path, one: str, other: str) -> dict[str, Any]:
+    found = differences.compare(project, folder, one, other)
     sources = {
         name: None if rows is None else table(rows.head(ROWS)) | {'height': rows.height}
         for name, rows in found['sources'].items()
     }
-    effect = effects.read(project, folder, one, other)
-    figures = effect['figures']
-    return found | effect | {
-        'sources': sources,
-        'records': table(found['records']),
-        'figures': None if figures is None else table(figures),
-    }  # fmt: skip
+    figures = None if found['figures'] is None else table(found['figures'])
+    return found | {'sources': sources, 'records': table(found['records']), 'figures': figures}
 
 
-def _drawn(tile: dict[str, Any]) -> dict[str, Any]:
+def _tile_json(tile: dict[str, Any]) -> dict[str, Any]:
     if 'rows' not in tile:
         return tile
-    crossed = {'crossed': [_drawn(line) for line in tile['crossed']]} if 'crossed' in tile else {}
-    return tile | table(tile['rows']) | crossed
+    lines = {'drawn_lines': [_tile_json(line) for line in tile['drawn_lines']]} if 'drawn_lines' in tile else {}
+    return tile | table(tile['rows']) | lines
 
 
 def table(rows: pl.DataFrame) -> dict[str, Any]:

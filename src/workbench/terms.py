@@ -1,19 +1,15 @@
-"""An equation taken apart: what each of its terms comes to, so that what goes in stands against what goes out.
+"""The terms of a balance: what each comes to, so that what goes in stands against what goes out.
 
-With all of an equation on one side, its terms come to nothing together. Of
-``sum(p, over=tech) + discharge - charge == load``, output and discharge are
-above zero, and charging and the load are below it. specsolve works out each
-term at the solution, so the numbers are the ones that the solver had.
-
-A term is worked out once for each run and kept beside the runs, under
-``.terms-1/``, which can be deleted at any time.
+A balance is a constraint that is an equation, and with all of it on one side its
+terms come to nothing together. Of ``sum(p, over=tech) + discharge == load``,
+output and discharge are above zero and the load is below it. specsolve
+evaluates each term at the solution, so the numbers are those of the solver.
 """
 
 from __future__ import annotations
 
-from collections.abc import Iterator, Mapping, Sequence
-from dataclasses import dataclass
-from functools import cached_property
+from collections.abc import Iterator, Sequence
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any
 
@@ -22,200 +18,160 @@ from mathspec import program
 
 # The one spelling of a node that mathspec reads back as the same node. It has no public name yet.
 from mathspec._spelling import spelled
-from mathspec.errors import MathSpecError
 from mathspec.spec import Spec
 
-from workbench import maths, nature
+from workbench import nature
+from workbench.model import Model
 from workbench.project import ProjectError
 from workbench.units import Units
 
+#: The schema of the balances, each a table by the name of its constraint.
+TERMS = 'terms'
 #: The column that says which term a number is of.
 TERM = 'term'
-#: Where the terms are kept, below the runs. The number changes with what is in the files.
-KEPT = '.terms-1'
 #: How many labels a sum may have for each to be a term of its own. A chart has no more colours.
 MANY = 8
 
 
 @dataclass(frozen=True)
 class Term:
-    """One term of an equation, where all of them are on one side.
+    """One term of a balance, where all of them are on one side.
 
     Attributes:
-        node: Its maths, without its sign.
+        name: What a chart calls it.
+        node: Its math, without its sign.
         sign: ``1`` or ``-1``.
-        by: The dimension it adds up, where each label can be a term of its own.
+        dim: The dimension of names it adds up, each label of which can be a term of its own.
+        label: The label of ``dim`` that it is, where it is one.
     """
 
+    name: str
     node: program.Expression
     sign: int
-    by: str | None
-
-    @property
-    def text(self) -> str:
-        return spelled(self.node)
-
-    @property
-    def each(self) -> program.Expression:
-        """What is added up over ``by``, or the term itself."""
-        return self.node.operand if self.by else self.node
-
-    @property
-    def name(self) -> str:
-        return _called(self.node)
-
-    @cached_property
-    def given(self) -> bool:
-        """Whether the data alone decide it, as they do a load."""
-        return not nature.names(self.node, program.VariableReference)
-
-
-@dataclass(frozen=True)
-class Part:
-    """A term as a chart has it: whole, or one label of what it adds up."""
-
-    name: str
-    term: Term
+    dim: str | None
     label: Any = None
 
     @property
-    def of(self) -> str | None:
-        """The dimension that it is a label of."""
-        return None if self.label is None else self.term.by
+    def is_data(self) -> bool:
+        """Whether the data alone decide it, as they do a load."""
+        return not nature.names(self.node, program.VariableReference)
 
     @property
     def rank(self) -> int:
-        """Labels come first, in the order and so in the colours of their dimension, and what is given comes last."""
-        return 0 if self.label is not None else 2 if self.term.given else 1
+        """Labels come first, in the order and so in the colours of their dimension, and data comes last."""
+        return 0 if self.label is not None else 2 if self.is_data else 1
+
+    @property
+    def text(self) -> str:
+        """What specsolve evaluates for it: for a label, what is added up over its dimension."""
+        return spelled(self.node if self.label is None else self.node.operand)
 
 
-def told(some: Sequence[Part]) -> dict[str, dict[str, Any]]:
-    """*some* as the page is told of them: by name, the dimension each is a label of, and whether the data alone decide it."""
-    return {one.name: {'of': one.of, 'given': one.term.given} for one in some}
+def as_json(terms: Sequence[Term]) -> dict[str, dict[str, Any]]:
+    """*terms* for the page: by name, the dimension each is a label of, and whether the data alone decide it."""
+    return {one.name: {'dim': None if one.label is None else one.dim, 'is_data': one.is_data} for one in terms}
 
 
-def of(spec: Spec, name: str, sweep: Mapping[str, Any] | None = None) -> list[Term]:
-    """The terms of the constraint *name*, what decides above zero and what is given below it.
-
-    Args:
-        spec: The spec that declares it.
-        name: A constraint.
-        sweep: How the spec is solved slice by slice, if it is.
+def of(model: Model, name: str) -> list[Term]:
+    """The terms of the constraint *name*, with data below zero.
 
     Raises:
         ProjectError: It is a limit, or its terms cannot be told apart.
     """
-    rule = spec.program.constraints[name]
-    if rule.sense != '==':
+    constraint = model.spec.program.constraints[name]
+    if constraint.sense != '==':
         raise ProjectError(f"'{name}' is a limit and no balance, as one side of it may be less than the other")
-    if TERM in rule.dims:
+    if TERM in constraint.dims:
         raise ProjectError(f"'{name}' has a dimension '{TERM}' of its own, which its terms cannot have beside it")
-    handed = nature.started(sweep)
-    if lost := sorted(
-        one for one in nature.names((rule.lhs, rule.rhs), program.ParameterReference) if f'source.{one}' in handed
-    ):
-        raise ProjectError(
-            f"'{name}' reads '{lost[0]}', which each {sweep['dim']} takes from the one before it. "
-            'A run does not store that, so the terms cannot be told apart'
-        )  # fmt: skip
+    if why := model.unstored((constraint.lhs, constraint.rhs)):
+        raise ProjectError(f"'{name}' {why}, so the terms cannot be told apart")
     found = [
-        Term(node, sign, _adds(spec, node))
-        for side, first in ((rule.lhs, 1), (rule.rhs, -1))
+        Term(_name(node), node, sign, _names(model.spec, node))
+        for side, first in ((constraint.lhs, 1), (constraint.rhs, -1))
         for node, sign in _split(side, first)
     ]
     if len(found) < 2:
         raise ProjectError(f"'{name}' has one term alone, so there is nothing that it stands against")
-    given = [one.sign for one in found if one.given]
-    turn = -1 if given and min(given) > 0 else 1
-    return [Term(one.node, one.sign * turn, one.by) for one in found]
+    data = [one.sign for one in found if one.is_data]
+    return [replace(one, sign=-one.sign) for one in found] if data and min(data) > 0 else found
 
 
-def refused(spec: Spec, sweep: Mapping[str, Any] | None = None) -> dict[str, str]:
-    """The constraints of *spec* that are no balance, each with why."""
+def refused(model: Model) -> dict[str, str]:
+    """The constraints of *model* that are no balance, each with why."""
     found = {}
-    for name in spec.program.constraints:
+    for name in model.spec.program.constraints:
         try:
-            of(spec, name, sweep)
+            of(model, name)
         except ProjectError as error:
             found[name] = str(error)
     return found
 
 
-def unit(units: Units, written: str, table: str, sweep: Mapping[str, Any] | None = None) -> str | None:
-    """What *table* is in, before any of its numbers are put together, where *units* say enough to know.
+def unit(units: Units, model: Model, table: str) -> str | None:
+    """What *table* is in before any of its numbers are aggregated, where *units* say enough to know.
 
-    An expression follows from what it is made of, and the terms of a balance are in what any one of them is in.
+    An expression follows from what it is made of, and a balance is in what any one of its terms is in.
 
     Raises:
-        ProjectError: It is an expression that :func:`workbench.maths.read` refuses.
+        ProjectError: It is an expression that :meth:`workbench.model.Model.body` refuses.
     """
-    spec, (schema, _, name) = nature.loaded(written), table.partition('.')
-    found = units.entry(spec, table, maths.body(written, table, sweep))
-    if found or schema != 'terms' or name not in spec.constraints:
+    (schema, _, name), body = table.partition('.'), model.body(table)
+    if found := units.get(table if schema in ('dual', TERMS) else name):
         return found
-    return next((one for term in of(spec, name, sweep) if (one := units.of(spec, term.node))), None)
+    if body is not None:
+        return units.of(model.spec, body)
+    if schema != TERMS or name not in model.spec.constraints:
+        return None
+    return next((one for term in of(model, name) if (one := units.of(model.spec, term.node))), None)
 
 
-def parts(archive: Path, name: str, sweep: Mapping[str, Any] | None = None) -> list[Part]:
-    """The terms of a run's constraint as a chart has them, in order.
+def labelled(model: Model, name: str, archive: Path) -> list[Term]:
+    """The terms of a constraint as a chart of *archive* has them, in order: a sum over a few names is a term for each.
 
     Raises:
         ProjectError: As :func:`of`.
     """
-    spec = nature.loaded((archive / 'spec.yaml').read_text(encoding='utf-8'))
     found = []
-    for term in of(spec, name, sweep):
-        labels = _labels(archive, spec, term.by) if term.by else []
-        found += [(term, label) for label in labels] if 0 < len(labels) <= MANY else [(term, None)]
-    short = [term.name if label is None else str(label) for term, label in found]
-    long = [term.text if label is None else f'{term.name} {label}' for term, label in found]
-    named = [
-        Part(brief if short.count(brief) == 1 else full, term, label)
-        for (term, label), brief, full in zip(found, short, long, strict=True)
-    ]
-    return sorted(named, key=lambda one: one.rank)
+    for term in of(model, name):
+        labels = _labels(archive, model.spec, term.dim) if term.dim else []
+        found += [replace(term, label=label) for label in labels] if 0 < len(labels) <= MANY else [term]
+    short = [one.name if one.label is None else str(one.label) for one in found]
+    long = [one.text if one.label is None else f'{one.name} {one.label}' for one in found]
+    names = (brief if short.count(brief) == 1 else full for brief, full in zip(short, long, strict=True))
+    return sorted((replace(one, name=name) for one, name in zip(found, names, strict=True)), key=lambda one: one.rank)
 
 
-def kept(runs: Path, run: str, name: str, sweep: Mapping[str, Any] | None = None) -> Path | None:
-    """The file with the terms of a run's equation, worked out now if they never were; ``None`` for a run without a solution.
+def rows(answer: Any, model: Model, name: str, archive: Path) -> pl.DataFrame:
+    """A row for each term of a balance wherever the constraint has one, a term without a value there being a zero.
 
     Raises:
-        ProjectError: As :func:`of`, or specsolve does not read the archive.
+        ProjectError: As :func:`of`.
+        MathSpecError: specsolve does not read the archive.
     """
-    archive = runs / run
-    try:
-        return maths.once(runs / KEPT, archive, name, lambda answer: _worked_out(answer, archive, name, sweep))
-    except MathSpecError as error:
-        raise ProjectError(f"'{name}' cannot be taken apart: {error}") from error
-
-
-def _worked_out(answer: Any, archive: Path, name: str, sweep: Mapping[str, Any] | None) -> pl.DataFrame:
-    """A row for each term wherever the constraint has one, a term with no value of its own there being a zero."""
-    spec, found = nature.loaded((archive / 'spec.yaml').read_text(encoding='utf-8')), parts(archive, name, sweep)
-    rule, where = spec.program.constraints[name], spec.constraints[name].where
-    there = answer.evaluate(f'({spelled(rule.lhs)}) - ({spelled(rule.rhs)})').rename({'value': 'left'})
-    if where is not None:
+    found, constraint = labelled(model, name, archive), model.spec.program.constraints[name]
+    grid = answer.evaluate(f'({spelled(constraint.lhs)}) - ({spelled(constraint.rhs)})').rename({'value': 'left'})
+    if (where := model.spec.constraints[name].where) is not None:
         holds = {'when': where, 'expression': '1'}
-        asked = answer.evaluate({'dims': [*rule.where.dims], 'cases': {'holds': holds}, 'otherwise': '0'})
-        there = _beside(there, asked).filter(pl.col('value') == 1).drop('value')
-    values = {id(one.term): answer.evaluate(spelled(one.term.each if one.label is not None else one.term.node)) for one in found}  # fmt: skip
-    dims = [column for column in there.columns if column != 'left']
-    rows = []
+        admitted = answer.evaluate({'dims': [*constraint.where.dims], 'cases': {'holds': holds}, 'otherwise': '0'})
+        grid = _joined(grid, admitted).filter(pl.col('value') == 1).drop('value')
+    values = {text: answer.evaluate(text) for text in {one.text for one in found}}
+    dims, tables = [column for column in grid.columns if column != 'left'], []
     for one in found:
-        now = values[id(one.term)]
+        own = values[one.text]
         if one.label is not None:
-            now = now.filter(pl.col(one.of) == one.label).drop(one.of)
-        value = pl.col('value').fill_null(0).cast(pl.Float64) * one.term.sign
-        rows.append(_beside(there, now).select(*dims, pl.lit(one.name).alias(TERM), value))
+            own = own.filter(pl.col(one.dim) == one.label).drop(one.dim)
+        value = pl.col('value').fill_null(0).cast(pl.Float64) * one.sign
+        tables.append(_joined(grid, own).select(*dims, pl.lit(one.name).alias(TERM), value))
+    table = pl.concat(tables)
     if len({one.name for one in found}) < len(found):
-        return pl.concat(rows).group_by(*dims, TERM).agg(pl.col('value').sum())
-    return pl.concat(rows)
+        return table.group_by(*dims, TERM).agg(pl.col('value').sum())
+    return table
 
 
-def _beside(rows: pl.DataFrame, values: pl.DataFrame) -> pl.DataFrame:
-    """*rows*, each with the value it has among *values*, which may be of fewer dimensions."""
-    on = [column for column in values.columns if column in rows.columns]
-    return rows.join(values, on=on, how='left') if on else rows.join(values, how='cross')
+def _joined(grid: pl.DataFrame, values: pl.DataFrame) -> pl.DataFrame:
+    """*grid*, each row with the value it has among *values*, which may be of fewer dimensions."""
+    on = [column for column in values.columns if column in grid.columns]
+    return grid.join(values, on=on, how='left') if on else grid.join(values, how='cross')
 
 
 def _labels(archive: Path, spec: Spec, dim: str) -> list[Any]:
@@ -234,7 +190,7 @@ def _split(node: program.Expression, sign: int) -> Iterator[tuple[program.Expres
         yield node, sign
 
 
-def _adds(spec: Spec, node: program.Expression) -> str | None:
+def _names(spec: Spec, node: program.Expression) -> str | None:
     """The one dimension of names that *node* is a sum over."""
     if not isinstance(node, program.Sum) or len(node.over) != 1 or node.over[0].column is not None:
         return None
@@ -242,17 +198,17 @@ def _adds(spec: Spec, node: program.Expression) -> str | None:
     return dim if dimension.dtype == 'str' and not dimension.over else None
 
 
-def _called(node: program.Expression) -> str:
+def _name(node: program.Expression) -> str:
     """A short name for *node*: that of the entry it is about, as ``charge`` for ``hours * 0.9 * charge``."""
     match node:
         case program.Sum() | program.Join() | program.WindowSum() | program.Negate():
-            return _called(node.operand)
+            return _name(node.operand)
         case program.Translate(offset=int(steps)):
-            return f'{_called(node.operand)} {abs(steps)} {"before" if steps > 0 else "after"}'
+            return f'{_name(node.operand)} {abs(steps)} {"before" if steps > 0 else "after"}'
         case program.Divide():
-            return _called(node.numerator)
+            return _name(node.numerator)
         case program.Multiply():
             decided = [one for one in (node.left, node.right) if nature.names(one, program.VariableReference)]
-            return _called(decided[0]) if len(decided) == 1 else spelled(node)
+            return _name(decided[0]) if len(decided) == 1 else spelled(node)
         case _:
             return spelled(node)

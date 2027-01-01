@@ -24,21 +24,31 @@ from ruamel.yaml import YAML
 from ruamel.yaml.comments import CommentedMap, CommentedSeq
 from ruamel.yaml.scalarstring import LiteralScalarString
 
-from workbench.project import Project, ProjectError, Solving, Tile, board, parsed, said, whole
-from workbench.solving import amiss as misfits
+from workbench import solving
+from workbench.project import (
+    Project,
+    ProjectError,
+    Solving,
+    Tile,
+    dashboard_type,
+    load,
+    parsed,
+    problems_of,
+    whole,
+)
 
 #: Held from reading a file's digest to writing the file, so that of two changes at once the second is refused.
 SAVING = threading.Lock()
 
 
-class Placed(BaseModel):
+class SavedTile(BaseModel):
     """A tile of a dashboard to save, and its place in the file before, or ``None`` for a new one."""
 
     was: int | None = None
     tile: Tile
 
 
-class Board(BaseModel):
+class SavedDashboard(BaseModel):
     """A dashboard to save.
 
     Attributes:
@@ -50,7 +60,7 @@ class Board(BaseModel):
     title: str
     description: str = ''
     filters: dict[str, str] = {}
-    tiles: list[Placed]
+    tiles: list[SavedTile]
 
 
 class Text(BaseModel):
@@ -73,39 +83,39 @@ def digest(project: Project, name: str) -> str | None:
     return hashlib.sha256(file.read_bytes()).hexdigest()[:16] if file.is_file() else None
 
 
-def dashboard(project: Project, name: str, sketch: Board) -> None:
+def dashboard(project: Project, name: str, saved: SavedDashboard) -> None:
     """Write ``dashboards/<name>.yaml``.
 
     Raises:
         ProjectError: A name that is no file name, a file that has changed
             since it was read, or a dashboard the project would refuse.
     """
-    _put(_file(project, 'dashboards', name), _board(project, name, sketch))
+    _put(_file(project, name), _text_of(project, name, saved))
 
 
-def shown(project: Project, name: str, sketch: Board) -> dict[str, Any]:
-    """The text of each tile of *sketch*, as its file has it or would once it is saved. Nothing is written.
+def tile_texts(project: Project, name: str, edited: SavedDashboard) -> dict[str, Any]:
+    """The text of each tile of *edited*, as its file has it or would once it is saved. Nothing is written.
 
     Returns:
         ``tiles``, each with its ``text``, comments above it included, and the
         ``line`` it starts on; ``there``, whether there is such a file; and
-        ``saved``, whether it says all that *sketch* does.
+        ``saved``, whether it says all that *edited* does.
 
     Raises:
         ProjectError: As :func:`dashboard`.
     """
-    file, text = _file(project, 'dashboards', name), _board(project, name, sketch)
+    file, text = _file(project, name), _text_of(project, name, edited)
     before = YAML(typ='safe').load(file.read_text(encoding='utf-8')) or {} if file.is_file() else {}
-    model = board(name)
-    saved = 'tiles' in before and model.model_validate(YAML(typ='safe').load(text)) == model.model_validate(before)
+    kind = dashboard_type(name)
+    saved = 'tiles' in before and kind.model_validate(YAML(typ='safe').load(text)) == kind.model_validate(before)
     return {
-        'tiles': _apart(file.read_text(encoding='utf-8') if saved else text),
+        'tiles': _split(file.read_text(encoding='utf-8') if saved else text),
         'there': file.is_file(),
         'saved': saved,
     }
 
 
-def _apart(text: str) -> list[dict[str, Any]]:
+def _split(text: str) -> list[dict[str, Any]]:
     """The lines of each tile of a dashboard's *text*, with the comments above it, which are about it."""
     written, lines = YAML().load(text), text.splitlines()
     tiles = written['tiles']
@@ -126,47 +136,47 @@ def _apart(text: str) -> list[dict[str, Any]]:
     ]
 
 
-def _board(project: Project, name: str, sketch: Board) -> str:
-    """The text of ``dashboards/<name>.yaml`` that says what *sketch* does, and what else the file says already.
+def _text_of(project: Project, name: str, edited: SavedDashboard) -> str:
+    """The text of ``dashboards/<name>.yaml`` that says what *edited* does, and what else the file says already.
 
     An overview that has no tiles in its file, such as one with colours alone,
     is cut as the page has cut it so far, and says so from then on.
     """
-    file = _file(project, 'dashboards', name)
-    if sketch.digest != digest(project, f'dashboards/{name}.yaml'):
+    file = _file(project, name)
+    if edited.digest != digest(project, f'dashboards/{name}.yaml'):
         raise ProjectError(
             f'dashboards/{name}.yaml has changed since this page read it. Read it again, and repeat your change'
-            if file.is_file() and sketch.digest else f'dashboards/{name}.yaml exists already. Choose another name'
+            if file.is_file() and edited.digest else f'dashboards/{name}.yaml exists already. Choose another name'
             if file.is_file() else f'dashboards/{name}.yaml is not there any more'
         )  # fmt: skip
     yaml = _yaml()
     written = (yaml.load(file.read_text(encoding='utf-8')) if file.is_file() else None) or CommentedMap()
-    before, filters = written.get('tiles', CommentedSeq()), sketch.filters
+    before, filters = written.get('tiles', CommentedSeq()), edited.filters
     if 'tiles' not in written and file.is_file():
         filters = written.get('filters', project.overview.filters)
-    _set(written, 'title', sketch.title, first=True)
-    _set(written, 'description', sketch.description, after='title')
+    _set(written, 'title', edited.title, first=True)
+    _set(written, 'description', edited.description, after='title')
     if 'tiles' not in written and filters:
         written['filters'] = _flow(filters)
     tiles = CommentedSeq()
-    for at, placed in enumerate(sketch.tiles):
-        kept = placed.was is not None and placed.was < len(before)
-        tiles.append(_changed(before[placed.was], placed.tile) if kept else _new(placed.tile))
-        if kept and placed.was in before.ca.items:
-            tiles.ca.items[at] = before.ca.items[placed.was]
+    for at, one in enumerate(edited.tiles):
+        was_there = one.was is not None and one.was < len(before)
+        tiles.append(_changed(before[one.was], one.tile) if was_there else _new(one.tile))
+        if was_there and one.was in before.ca.items:
+            tiles.ca.items[at] = before.ca.items[one.was]
     written['tiles'] = tiles
-    return _dumped(file, yaml, written, board(name))
+    return _dumped(file, yaml, written, dashboard_type(name))
 
 
-def solving(project: Project, asked: Arguments) -> None:
+def arguments(project: Project, edited: Arguments) -> None:
     """Write ``solve.yaml``, with its comments and every argument that says so already as they were.
 
     Raises:
         ProjectError: The file has changed since it was read, or it is no argument of a solve, or none that fits the model.
     """
-    file = _unchanged(project, 'solve.yaml', asked.digest)
-    now = said(file.name, json.dumps(asked.arguments), Solving)
-    if problems := misfits(project.spec, now.over):
+    file = _unchanged(project, 'solve.yaml', edited.digest)
+    now = load(file.name, json.dumps(edited.arguments), Solving)
+    if problems := solving.check(project.spec, now.over):
         raise ProjectError(*problems)
     yaml = _yaml()
     written = (yaml.load(file.read_text(encoding='utf-8')) if file.is_file() else None) or CommentedMap()
@@ -197,7 +207,7 @@ def text(project: Project, name: str) -> dict[str, str | None]:
     Raises:
         ProjectError: It is none of :func:`files`.
     """
-    file = _typed(project, name)
+    file = _writable(project, name)
     return {'digest': digest(project, name), 'text': file.read_text(encoding='utf-8') if file.is_file() else ''}
 
 
@@ -210,7 +220,7 @@ def write(project: Project, name: str, typed: Text) -> None:
     Raises:
         ProjectError: It is none of :func:`files`, it has changed since it was read, or its text cannot be read.
     """
-    _typed(project, name)
+    _writable(project, name)
     file = _unchanged(project, name, typed.digest)
     text = typed.text.removesuffix('\n') + '\n'
     if name == 'spec.yaml':
@@ -218,11 +228,11 @@ def write(project: Project, name: str, typed: Text) -> None:
     elif file.suffix == '.csv':
         _table(name, text)
     else:
-        said(name, text, Solving)
+        load(name, text, Solving)
     _put(file, text)
 
 
-def _typed(project: Project, name: str) -> Path:
+def _writable(project: Project, name: str) -> Path:
     if name not in (there := files(project)):
         raise ProjectError(f"'{name}' is no file to write here. There are: {', '.join(there)}")
     return project.root / name
@@ -244,10 +254,10 @@ def _table(name: str, text: str) -> None:
             raise ProjectError(f'{name}: line {at} has {len(row)} cells, and the first has {len(rows[0])}')
 
 
-def _file(project: Project, folder: str, name: str) -> Path:
+def _file(project: Project, name: str) -> Path:
     if not re.fullmatch(r'\w[\w-]*', name):
         raise ProjectError(f"'{name}' cannot be the name of a file. Use letters, digits, - and _")
-    return project.root / folder / f'{name}.yaml'
+    return project.root / 'dashboards' / f'{name}.yaml'
 
 
 def _yaml() -> YAML:
@@ -258,16 +268,14 @@ def _yaml() -> YAML:
     return yaml
 
 
-def _dumped(file: Path, yaml: YAML, written: CommentedMap, model: type[BaseModel]) -> str:
-    """*written* as the text of *file*, once *model* accepts what that says."""
+def _dumped(file: Path, yaml: YAML, written: CommentedMap, kind: type[BaseModel]) -> str:
+    """*written* as the text of *file*, once *kind* accepts what that says."""
     text = io.StringIO()
     yaml.dump(written, text)
     try:
-        model.model_validate(YAML(typ='safe').load(text.getvalue()) or {})
+        kind.model_validate(YAML(typ='safe').load(text.getvalue()) or {})
     except ValidationError as error:
-        raise ProjectError(
-            *(f'{file.name}: {one["msg"].removeprefix("Value error, ")}' for one in error.errors())
-        ) from error
+        raise ProjectError(*(f'{file.name}: {problem}' for problem in problems_of(error))) from error
     return text.getvalue()
 
 
@@ -283,30 +291,36 @@ def _set(node: CommentedMap, key: str, value: Any, after: str | None = None, *, 
         node.pop(key, None)
     elif key not in node:
         node.insert(0 if first else list(node).index(after) + 1 if after in node else len(node), key, value)
-    elif _text(node[key]) != _text(value):
+    elif _plain(node[key]) != _plain(value):
         node[key] = value
 
 
 def _new(tile: Tile) -> CommentedMap:
     """A tile as a person writes one: a key a line, and what it holds or adds up on one."""
-    return CommentedMap((key, _flow(one)) for key, one in _said(tile).items())
+    return CommentedMap((key, _flow(one)) for key, one in _as_file(tile).items())
 
 
 def _changed(node: CommentedMap, tile: Tile) -> CommentedMap:
     """*node* saying what *tile* does, with the keys that say so already as they were."""
-    said, before = _said(tile), None
+    now, before = _as_file(tile), None
     for key in Tile.model_fields:
-        if key in said or key in node:
-            _set(node, key, _flow(said.get(key)), after=before)
+        if key in now or key in node:
+            _set(node, key, _flow(now.get(key)), after=before)
         if key in node:
             before = key
     return node
 
 
-def _said(tile: Tile) -> dict[str, Any]:
-    """What a file has to say of *tile*: every key but those at their default."""
-    said = tile.model_dump(exclude_defaults=True)
-    return said | {key: _dated(said[key]) for key in ('at', 'range') if key in said}
+def _as_file(tile: Tile) -> dict[str, Any]:
+    """*tile* as a file has it: every key but those at their default, and a line that is an entry alone by its name."""
+    keys = tile.model_dump(exclude_defaults=True)
+    if 'lines' in keys:
+        keys['lines'] = [_short(line) for line in keys['lines']]
+    return keys | {key: _dated(keys[key]) for key in ('at', 'range') if key in keys}
+
+
+def _short(line: Any) -> Any:
+    return line['show'] if isinstance(line, dict) and [*line] == ['show'] else line
 
 
 def _dated(value: Any) -> Any:
@@ -323,12 +337,12 @@ def _dated(value: Any) -> Any:
         return value
 
 
-def _text(value: Any) -> Any:
-    """*value* with each date as its text, which is the same label whether a file has it in quotes or not."""
+def _plain(value: Any) -> Any:
+    """*value* in the one way of several that a file can have it: a date as its text, and a line by its name."""
     if isinstance(value, dict):
-        return {key: _text(one) for key, one in value.items()}
+        return _short({key: _plain(one) for key, one in value.items()})
     if isinstance(value, list):
-        return [_text(one) for one in value]
+        return [_plain(one) for one in value]
     return value.isoformat() if isinstance(value, date) else value
 
 

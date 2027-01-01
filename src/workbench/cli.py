@@ -7,7 +7,7 @@ workbench evaluate "sum(p, over=hour)"       an expression at the solution of ev
 workbench sources cost scenario=base         a source, as a solve gets it
 workbench status                             which cases have changed since they were solved
 workbench query headline                     a view, or one SELECT in quotes
-workbench compare base cheap_solar           what two cases are given otherwise, and what comes of it
+workbench compare base cheap_solar           what makes two cases differ
 workbench review                             what has changed since the last commit, and what it does to the results
 workbench draft new cheaper                  a copy of the project on a branch of its own, to change something in
 workbench draft propose --title "…"          a pull request of it, with what it does to the results
@@ -36,8 +36,9 @@ import polars as pl
 import uvicorn
 from specsolve.errors import SpecsolveError
 
-from workbench import changes, drafts, effects, maths, projects, runs, sql, warehouse
+from workbench import changes, differences, drafts, projects, runs, sql, warehouse
 from workbench.check import check
+from workbench.nature import EVALUATE
 from workbench.project import Project, ProjectError, Tile
 from workbench.serve import create_app
 
@@ -59,11 +60,11 @@ def _folders(args: argparse.Namespace) -> tuple[Project | None, Path | None]:
     """The project and its folder of runs, or neither for a command that can do without one."""
     project = Project(args.project or Path())
     folder = (args.runs or project.root / 'runs').resolve()
-    anywhere = args.command is _serve and not args.project and not projects.there(project.root, folder)
+    anywhere = args.command is _serve and not args.project and not projects.is_project(project.root, folder)
     if args.command is _new or anywhere:
         return None, None
     if args.command is not _guide:
-        projects.held(project.root, folder)
+        projects.require(project.root, folder)
     return project, folder
 
 
@@ -92,7 +93,7 @@ def _parser() -> argparse.ArgumentParser:
     evaluate.add_argument('expression', help='any that the spec could have, such as "sum(p * cost, over=[day, hour])"')
     query = command('query', _query, 'select from the cases')
     query.add_argument('sql', help='one SELECT, or the name of a view under views/')
-    compare = command('compare', _compare, 'print what two cases are given otherwise, and what comes of it')
+    compare = command('compare', _compare, 'print what makes two cases differ')
     compare.add_argument('one', help='a case that has run, or a run')
     compare.add_argument('other', help='a case that has run, or a run')
     review = command('review', _review, 'print what a change of the files does to the results, before and now')
@@ -139,7 +140,7 @@ def _check(project: Project, folder: Path, args: argparse.Namespace) -> dict[str
 
 
 def _status(project: Project, folder: Path, args: argparse.Namespace) -> list[dict[str, Any]]:
-    found = runs.status(project, folder)
+    found = runs.states(project, folder)
     if not args.json:
         wide = {name: max((len(one[name] or '') for one in found), default=0) for name in ('case', 'run', 'status')}
         for one in found:
@@ -164,7 +165,7 @@ def _drafts(project: Project, folder: Path, args: argparse.Namespace) -> list[di
     if not args.json:
         for one in found:
             commits, files = (
-                drafts.counted(*one) for one in ((len(one['commits']), 'commit'), (len(one['files']), 'file'))
+                drafts.plural(*one) for one in ((len(one['commits']), 'commit'), (len(one['files']), 'file'))
             )
             print(f'{one["name"]:<20} {commits}, {files} not committed  {one["pull"] or ""}'.rstrip())
             print(f'    {one["path"]}')
@@ -263,10 +264,9 @@ def _listening(host: str, port: int) -> list[socket.socket]:
     if problem or not found:
         for one in found:
             one.close()
-        said = problem.strerror if problem else 'this machine has no such address'
+        why = problem.strerror if problem else 'this machine has no such address'
         raise ProjectError(
-            f'Nothing can be served at {host}:{port}: {said}. '
-            'Choose another port with --port, or 0 for one that is free'
+            f'Nothing can be served at {host}:{port}: {why}. Choose another port with --port, or 0 for one that is free'
         )
     return found
 
@@ -302,10 +302,10 @@ def _guide(project: Project, _: Path, args: argparse.Namespace) -> str:
 
 
 def _solve(project: Project, folder: Path, args: argparse.Namespace) -> dict[str, Any]:
-    select = runs.selected(args.select)
+    select = runs.parse(args.select)
     run, solved = runs.solve(project, select, runs=folder)
     if not args.json:
-        print(f'{runs.said(select)}  {run.run}  {run.status}{"" if solved else "  (already solved)"}')
+        print(f'{runs.as_text(select)}  {run.run}  {run.status}{"" if solved else "  (already solved)"}')
         for line in (run.conflict or '').splitlines()[:8]:
             print(f'    {line}')
     found = {'select': select, 'run': run.run, 'status': run.status, 'solved': solved}
@@ -313,17 +313,17 @@ def _solve(project: Project, folder: Path, args: argparse.Namespace) -> dict[str
 
 
 def _sources(project: Project, _: Path, args: argparse.Namespace) -> pl.DataFrame:
-    sources = runs.ask(project, runs.selected(args.select)).sources
+    sources = runs.ask(project, runs.parse(args.select)).sources
     if args.name not in sources:
         raise ProjectError(f"spec.yaml declares no '{args.name}'. It declares: {', '.join(sources)}")
     return _shown(sources[args.name], args)
 
 
 def _evaluate(project: Project, folder: Path, args: argparse.Namespace) -> pl.DataFrame:
-    here, table = warehouse.Warehouse(project, folder), f'{maths.MATHS}.{args.expression}'
+    here, table = warehouse.Warehouse(project, folder), f'{EVALUATE}.{args.expression}'
     found = _shown(here.query(f'from {sql.table(table)}'), args)
-    if together := here.alike(table, here.cases):
-        print(together, file=sys.stderr)
+    if note := here.shared_note(table, here.cases):
+        print(note, file=sys.stderr)
     return found
 
 
@@ -332,7 +332,7 @@ def _query(project: Project, folder: Path, args: argparse.Namespace) -> pl.DataF
 
 
 def _compare(project: Project, folder: Path, args: argparse.Namespace) -> dict[str, Any]:
-    found = runs.compare(project, folder, args.one, args.other) | effects.read(project, folder, args.one, args.other)
+    found = differences.compare(project, folder, args.one, args.other)
     if not args.json:
         print(f'{args.one} is run {found["runs"][0]}, {args.other} is run {found["runs"][1]}')
         for line in found['spec']:
@@ -344,10 +344,10 @@ def _compare(project: Project, folder: Path, args: argparse.Namespace) -> dict[s
         _shown(found['records'], args)
         if found['figures'] is not None:
             _shown(found['figures'], args)
-        for of in effects.OF:
-            print(f'{of} that move most:' if found[of] else f'no {of} move')
-            for move in found[of][:8]:
-                print(f'  {effects.said(move)}')
+        for kind in differences.KINDS:
+            print(f'{kind} that differ most:' if found[kind] else f'no {kind} differ')
+            for one in found[kind][:8]:
+                print(f'  {one}')
     return found
 
 
@@ -362,14 +362,14 @@ def _shown(table: pl.DataFrame, args: argparse.Namespace) -> pl.DataFrame:
 
 
 def _plain(found: Any) -> Any:
-    """*found* with every table as a list of rows, and every move as a file would have it."""
+    """*found* with every table as a list of rows, and every tile as a file would have it."""
     if isinstance(found, pl.DataFrame):
         return found.to_dicts()
     if isinstance(found, dict):
         return {key: _plain(value) for key, value in found.items()}
     if isinstance(found, list):
         return [_plain(one) for one in found]
-    if isinstance(found, effects.Move):
+    if isinstance(found, differences.EntryDifference):
         return vars(found) | {'tile': found.tile.model_dump(exclude_defaults=True)}
     return found
 

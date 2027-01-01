@@ -48,7 +48,7 @@ def test_a_map_of_flows_has_a_row_each_and_the_places_of_both_ends(placed):
     south = {'file': 'places/site.sql', 'at': {'south': (11.0, 47.5)}}
     assert found['places'] == {'site': south, 'to_site': south}, 'an alias is where its dimension is'
     assert found['labels']['to_site'] == ['south', 'north'], 'and has all its labels, in the order of the source'
-    assert found['rate'] is False
+    assert found['is_rate'] is False
 
 
 def test_an_alias_in_a_query_is_where_its_dimension_is(placed):
@@ -69,13 +69,13 @@ def test_an_alias_with_places_of_its_own_has_those(placed, tmp_path: Path):
 
 
 def test_the_page_knows_that_an_alias_can_be_on_a_map(placed):
-    found = {one['name']: one['placed'] for one in entries.read(*placed)['dimensions']}
+    found = {one['name']: one['has_places'] for one in entries.read(*placed)['dimensions']}
     assert found == {'site': True, 'to_site': True, 'unit': False}
 
 
 def test_a_price_runs_on_a_map_and_is_no_sankey(placed):
     price = {**FLOWS, 'show': 'dual.most', 'at': {'scenario': 'base'}}
-    assert drawn(placed, **price, mark='map')['rate'] is True
+    assert drawn(placed, **price, mark='map')['is_rate'] is True
     assert drawn(placed, **price, mark='sankey')['problem'] == (
         'The numbers of most do not add up over site, so they are no amounts that run from one to another. '
         'Draw them on a map, as cells or as bars'
@@ -156,10 +156,10 @@ def test_each_panel_is_a_chain_of_its_own(placed, tmp_path: Path, facet: str | N
     ],
 )  # fmt: skip
 def test_what_is_no_flow_is_said_before_a_run(tmp_path: Path, tile: str, message: str):
-    board = f'title: M\nfilters: {{scenario: one}}\ntiles: [{{title: T, {tile}}}]'
+    dashboard = f'title: M\nfilters: {{scenario: one}}\ntiles: [{{title: T, {tile}}}]'
     port = "select scenario, 'south' as site, 'quay' as port, 1 as mw from cases"
     (problem, *more) = check(
-        write(tmp_path, PLACED | {'views/port.sql': port, 'dashboards/mine.yaml': board}), tmp_path / 'runs'
+        write(tmp_path, PLACED | {'views/port.sql': port, 'dashboards/mine.yaml': dashboard}), tmp_path / 'runs'
     )
     assert message in problem
     assert more == [], 'one problem is said once'

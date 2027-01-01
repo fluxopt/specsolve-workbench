@@ -1,143 +1,130 @@
-"""What kind of number an entry is, read off the spec's own maths, so that it is put together as it should be.
+"""What kind of number an entry is, read off the math of the spec, so that it is aggregated as it should be.
 
-Output adds up over technologies, and a price does not. A spec says which is
-which without a word of its own for it: what the model multiplies by a variable
-is a rate, and what an equation hands on from one step to the next is a stock.
+Output adds up over technologies and a price does not. What the model
+multiplies by a variable is a rate, and what a balance carries from one step to
+the next is a stock.
 """
 
 from __future__ import annotations
 
-from collections.abc import Iterable, Iterator, Mapping
+from collections.abc import Callable, Iterable, Iterator, Mapping
 from dataclasses import dataclass, fields, is_dataclass
-from functools import lru_cache
 from typing import Any, Literal
 
-import mathspec
-import yaml
 from mathspec import program
 from mathspec.spec import Spec
+
+#: The schema of the expressions that a tile shows, each a table by its text.
+EVALUATE = 'evaluate'
+#: What such an expression is called among the named ones of a spec while it is read.
+TYPED = 'this_expression'
 
 
 @dataclass(frozen=True)
 class Usual:
-    """How an entry is put together over a dimension where nobody says otherwise, and why that is."""
+    """How an entry is aggregated over a dimension where nobody says otherwise, and why."""
 
-    how: Literal['sum', 'mean']
+    aggregation: Literal['sum', 'mean']
     why: str = ''
+
+
+def stock(dim: str) -> Usual:
+    """How a stock along *dim* is aggregated over it."""
+    return Usual('mean', f'a stock along {dim}')
 
 
 @dataclass(frozen=True)
 class Nature:
-    """What the maths of one spec says of its entries, each known by its table, as ``primal.p``.
+    """What the math of one spec says of its entries, each known by its table, as ``primal.p``.
 
     Attributes:
-        rates: Why an entry is no amount but so much of one per unit of another.
-        stocks: The dimensions along which an entry is handed on, and not made anew.
-        terms: The parameters that stand in a sum with a variable, so they add up as it does.
-        uses: The parameters that the maths of an entry names.
+        rates: The entries that are no amounts, each with why.
+        stocks: The dimensions along which an entry is carried on, and not made anew.
+        amounts: The parameters that stand in a sum with a variable, so they add up as it does.
+        uses: The parameters that the math of an entry names.
         filled: What the model takes where the data of a parameter has no row.
         sparse: The entries that may have no row at a coordinate.
-        picked: The dimensions of an entry that list some combinations of others only, each with those others.
+        members: The dimensions of an entry that list only some combinations of others, each with those others.
         aliases: The dimensions that take the labels of another, each with that other.
-        counted: The dimensions that the model never adds up over without a parameter that says how often each label
-            counts, as ``weight`` does for typical days, each with that parameter.
+        counted: The dimensions whose labels the model counts more than once, each with the parameter that says how
+            often, as ``weight`` does for typical days.
     """
 
     rates: Mapping[str, str]
     stocks: Mapping[str, frozenset[str]]
-    terms: frozenset[str]
+    amounts: frozenset[str]
     uses: Mapping[str, frozenset[str]]
     filled: Mapping[str, float]
     sparse: frozenset[str]
-    picked: Mapping[str, Mapping[str, tuple[str, ...]]]
+    members: Mapping[str, Mapping[str, tuple[str, ...]]]
     aliases: Mapping[str, str]
     counted: Mapping[str, str]
 
-    def usual(self, table: str, dim: str, handed: Mapping[str, str] | None = None) -> Usual | None:
-        """How *table* is put together over *dim*, or ``None`` where the maths does not say.
-
-        Args:
-            table: An entry, as ``primal.p``.
-            dim: One of its dimensions.
-            handed: The entries that a sweep hands on from slice to slice, with the dimension it does so along.
-        """
-        if dim in self.stocks.get(table, ()) or (handed or {}).get(table) == dim:
-            return Usual('mean', f'a stock along {dim}')
+    def usual(self, table: str, dim: str) -> Usual | None:
+        """How *table* is aggregated over *dim*, or ``None`` where the math does not say."""
+        if dim in self.stocks.get(table, ()):
+            return stock(dim)
         if table in self.rates:
             return Usual('mean', self.rates[table])
-        if table.startswith('source.') and table not in self.terms:
+        if table.startswith('source.') and table not in self.amounts:
             return None
         return Usual('sum')
 
 
-def handed(sweep: Mapping[str, Any] | None) -> dict[str, str]:
-    """The variables that *sweep*, as ``solve.yaml`` or an archive has it, hands on from slice to slice, with its dimension."""
-    return {f'primal.{by}': sweep['dim'] for by in _carried(sweep).values()}
-
-
-def started(sweep: Mapping[str, Any] | None) -> dict[str, str]:
-    """The parameters whose data only the first slice of *sweep* has, each with the variable the others take it from."""
-    return {f'source.{name}': by for name, by in _carried(sweep).items()}
-
-
-def _carried(sweep: Mapping[str, Any] | None) -> Mapping[str, str]:
-    return (sweep or {}).get('carry') or {}
-
-
-@lru_cache(maxsize=64)
-def loaded(text: str) -> Spec:
-    """The spec that *text* is, as an archive keeps one beside its answer."""
-    return mathspec.to_spec(yaml.safe_load(text))
-
-
-@lru_cache(maxsize=64)
-def written(text: str) -> Nature:
-    """The nature of the spec that *text* is."""
-    return of(loaded(text))
-
-
-def of(spec: Spec) -> Nature:
-    """What the maths of *spec* says of its entries."""
+def of(spec: Spec, typed: str = '') -> Nature:
+    """What the math of *spec* says of its entries, the named expression ``TYPED`` being ``evaluate.<typed>``."""
     built = spec.program
-    sides = {f'dual.{name}': (one.lhs, one.rhs) for name, one in built.constraints.items()}
-    bodies = {f'expression.{name}': one.expression for name, one in built.expressions.items()}
+    sides = {name: (one.lhs, one.rhs) for name, one in built.constraints.items()}
+    bodies = {name: one.expression for name, one in built.expressions.items()}
     bounds = [bound for one in built.variables.values() for bound in (one.lower, one.upper) if bound is not None]
-    maths = [*(side for both in sides.values() for side in both), *bodies.values(), *bounds]
-    maths += [built.objective.expression] if built.objective else []
+    math = [*_rows(spec), *bodies.values(), *bounds]
 
-    terms = {f'source.{name}' for one in maths for name in _terms(one, program.ParameterReference)}
-    rates = {f'source.{name}': 'a rate, which the model multiplies' for one in maths for name in _factors(one)}
-    divisors = {f'source.{name}' for one in maths for name in _divisors(one)} - terms
+    def table(name: str) -> str:
+        return f'{EVALUATE}.{typed}' if name == TYPED else f'expression.{name}'
+
+    amounts = {name for one in math for name in _added(one, program.ParameterReference)}
+    rates = dict.fromkeys((name for one in math for name in _factors(one)), 'a rate, which the model multiplies')
+    divisors = {name for one in math for name in _divisors(one)} - amounts
     rates |= dict.fromkeys(divisors, 'a rate, which the model divides by')
-    rates |= dict.fromkeys(sides, 'a price')
-    rates |= {table: 'a ratio' for table, body in bodies.items() if _is_ratio(body)}
-    stocks = _stocks(built.constraints.values())
-    for table, body in bodies.items():
-        along = {dim for one in _terms(body, program.VariableReference) for dim in stocks.get(f'primal.{one}', ())}
-        if along:
-            stocks[table] = along
-    balances = {f'terms.{name}': (one.lhs, one.rhs) for name, one in built.constraints.items() if one.sense == '=='}
-    for table, both in balances.items():
-        stocks[table] = {
-            dim for one in names(both, program.VariableReference) for dim in stocks.get(f'primal.{one}', ())
-        }
+    rates = {f'source.{name}': why for name, why in rates.items()}
+    rates |= {f'dual.{name}': 'a price' for name in sides}
+    rates |= {table(name): 'a ratio' for name, body in bodies.items() if _is_ratio(body)}
 
-    numbers = {
-        name: one.missing
-        for name, one in spec.parameters.items()
-        if type(one.missing) in (int, float) and not _picked(spec, one.dims)
-    }
+    variables = _stocks(built.constraints.values())
+    balances = {name: both for name, both in sides.items() if built.constraints[name].sense == '=='}
+
+    def along(names: Iterable[str]) -> frozenset[str]:
+        return frozenset(dim for name in names for dim in variables.get(name, ()))
+
+    stocks = {f'primal.{name}': frozenset(dims) for name, dims in variables.items()}
+    stocks |= {table(name): along(_added(body, program.VariableReference)) for name, body in bodies.items()}
+    stocks |= {f'terms.{name}': along(names(both, program.VariableReference)) for name, both in balances.items()}
+
     return Nature(
         rates=rates,
-        stocks={table: frozenset(along) for table, along in stocks.items()},
-        terms=frozenset(terms - rates.keys()),
-        uses={table: _named(found) for table, found in {**sides, **balances, **bodies}.items()},
-        filled={f'source.{name}': float(missing) for name, missing in numbers.items()},
-        sparse=frozenset(_sparse(spec)),
-        picked=_members(spec),
+        stocks=stocks,
+        amounts=frozenset({f'source.{name}' for name in amounts} - rates.keys()),
+        uses={
+            **{f'{schema}.{name}': _parameters(both) for name, both in sides.items() for schema in ('dual', 'terms')},
+            **{table(name): _parameters(body) for name, body in bodies.items()},
+        },
+        filled={
+            f'source.{name}': float(one.missing)
+            for name, one in spec.parameters.items()
+            if type(one.missing) in (int, float) and not _has_members(spec, one.dims)
+        },
+        sparse=frozenset([*_sparse(spec), *map(table, bodies)]),
+        members=_members(spec, table),
         aliases={name: one.alias for name, one in spec.dimensions.items() if one.alias},
         counted=counted(spec),
     )
+
+
+def _rows(spec: Spec) -> list[program.Expression]:
+    """Both sides of every constraint, and the objective."""
+    built = spec.program
+    sides = [side for one in built.constraints.values() for side in (one.lhs, one.rhs)]
+    return [*sides, *([built.objective.expression] if built.objective else [])]
 
 
 def counted(spec: Spec) -> dict[str, str]:
@@ -147,9 +134,8 @@ def counted(spec: Spec) -> dict[str, str]:
     multiplies by. Where there are two, neither is it. ``cost`` is none for a
     technology, because a balance adds output up without it.
     """
-    built, found = spec.program, {}
-    maths = [side for rule in built.constraints.values() for side in (rule.lhs, rule.rhs)]
-    for one in _nodes([*maths, *([built.objective.expression] if built.objective else [])]):
+    found = {}
+    for one in _nodes(_rows(spec)):
         if not isinstance(one, program.Sum) or not names(one.operand, program.VariableReference):
             continue
         by = [name for name in factored(one.operand) if spec.parameters[name].dtype in ('int', 'float')]
@@ -181,29 +167,26 @@ def factored(node: Any) -> set[str]:
 def _sparse(spec: Spec) -> Iterator[str]:
     built = spec.program
     for name, one in spec.parameters.items():
-        if one.missing == 'absent' or _picked(spec, one.dims):
+        if one.missing == 'absent' or _has_members(spec, one.dims):
             yield f'source.{name}'
     for schema, group in (('primal', built.variables), ('dual', built.constraints), ('terms', built.constraints)):
         yield from (
-            f'{schema}.{name}' for name, one in group.items() if one.where is not None or _picked(spec, one.dims)
+            f'{schema}.{name}' for name, one in group.items() if one.where is not None or _has_members(spec, one.dims)
         )
-    yield from (f'expression.{name}' for name in built.expressions)
 
 
-def _members(spec: Spec) -> dict[str, dict[str, tuple[str, ...]]]:
-    """Every dimension with members that an entry has, by the entry's table."""
+def _members(spec: Spec, expression: Callable[[str], str]) -> dict[str, dict[str, tuple[str, ...]]]:
+    """Every dimension with members that an entry has, by its table, which *expression* says of a named expression."""
     built, over = spec.program, {name: tuple(one.over) for name, one in spec.program.dimensions.items() if one.over}
-    groups = [('source', spec.parameters), ('primal', built.variables), ('expression', built.expressions)]
+    groups = [('source', spec.parameters), ('primal', built.variables)]
     groups += [('dual', built.constraints), ('terms', built.constraints)]
-    found = {
-        f'{schema}.{name}': {dim: over[dim] for dim in one.dims if dim in over}
-        for schema, group in groups
-        for name, one in group.items()
-    }
+    dims = {f'{schema}.{name}': one.dims for schema, group in groups for name, one in group.items()}
+    dims |= {expression(name): one.dims for name, one in built.expressions.items()}
+    found = {table: {dim: over[dim] for dim in some if dim in over} for table, some in dims.items()}
     return {table: some for table, some in found.items() if some}
 
 
-def _picked(spec: Spec, dims: Iterable[str]) -> bool:
+def _has_members(spec: Spec, dims: Iterable[str]) -> bool:
     """Whether one of *dims* has members, and lists some of their combinations only."""
     return any(spec.program.dimensions[dim].over for dim in dims)
 
@@ -224,7 +207,7 @@ def names(node: Any, kind: type) -> set[str]:
     return {one.name for one in _nodes(node) if isinstance(one, kind)}
 
 
-def _named(node: Any) -> frozenset[str]:
+def _parameters(node: Any) -> frozenset[str]:
     return frozenset(names(node, program.ParameterReference))
 
 
@@ -234,35 +217,35 @@ def _factors(node: Any) -> Iterator[str]:
         if isinstance(one, program.Multiply):
             for factor, other in ((one.left, one.right), (one.right, one.left)):
                 if names(other, program.VariableReference) and not names(factor, program.VariableReference):
-                    yield from _named(factor)
+                    yield from _parameters(factor)
 
 
 def _divisors(node: Any) -> Iterator[str]:
     """Every parameter that *node* divides by, an amount such as a load among them."""
     for one in _nodes(node):
         if isinstance(one, program.Divide):
-            yield from _named(one.divisor)
+            yield from _parameters(one.divisor)
 
 
-def _terms(node: Any, kind: type) -> set[str]:
+def _added(node: Any, kind: type) -> set[str]:
     """The names of *kind* that *node* adds up, a variable times a number being one of them."""
     if isinstance(node, kind):
         return {node.name}
     if isinstance(node, program.Divide):
-        return _terms(node.numerator, kind) if kind is program.VariableReference else set()
+        return _added(node.numerator, kind) if kind is program.VariableReference else set()
     if isinstance(node, program.Multiply) and kind is program.ParameterReference:
         return set()
     if isinstance(node, program.Translate) and kind is program.VariableReference:
         return set()
     if is_dataclass(node):
-        return {name for one in fields(node) for name in _terms(getattr(node, one.name), kind)}
+        return {name for one in fields(node) for name in _added(getattr(node, one.name), kind)}
     if isinstance(node, tuple | list):
-        return {name for one in node for name in _terms(one, kind)}
+        return {name for one in node for name in _added(one, kind)}
     return set()
 
 
 def _is_ratio(body: Any) -> bool:
-    """Whether a named expression is a price or a share: what it is made of is divided, or is the price of a rule."""
+    """Whether a named expression is a price or a share: what it is made of is divided, or is the price of a constraint."""
     while isinstance(body, program.Negate | program.ExpressionReference):
         body = body.operand if isinstance(body, program.Negate) else body.body
     if isinstance(body, program.Multiply):
@@ -271,14 +254,14 @@ def _is_ratio(body: Any) -> bool:
 
 
 def _stocks(constraints: Any) -> dict[str, set[str]]:
-    """The dimensions along which an equation has a variable twice, once as another step left it."""
+    """The dimensions along which a balance has a variable twice, once as another step left it, by the variable."""
     found: dict[str, set[str]] = {}
     for rule in constraints:
         if rule.sense != '==':
             continue
-        here = _terms((rule.lhs, rule.rhs), program.VariableReference)
+        here = _added((rule.lhs, rule.rhs), program.VariableReference)
         for one in _nodes((rule.lhs, rule.rhs)):
             if isinstance(one, program.Translate):
                 for name in names(one.operand, program.VariableReference) & here:
-                    found.setdefault(f'primal.{name}', set()).add(one.along)
+                    found.setdefault(name, set()).add(one.along)
     return found

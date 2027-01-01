@@ -1,16 +1,13 @@
 """The ``sources`` of a solve, one per name that the spec declares, as specsolve takes them.
 
-Each is a file under ``sources/`` with that name. A table, ``.csv`` or
-``.parquet``, is the source as it is. ``<name>.sql`` is a query that makes it
-from ``raw.<table>``, and ``<name>.py`` a function ``<name>(raw)`` that returns
-a polars table. The spec is the contract for all of them: a parameter's source
-has its dimensions and ``value``, a dimension's its labels in order.
-:meth:`Sources.check` holds every source to that and computes no rows;
-:meth:`Sources.resolve` computes them.
+Each is a file under ``sources/`` with that name: a table, ``.csv`` or
+``.parquet``; ``<name>.sql``, a query that makes it from ``raw.<table>``; or
+``<name>.py``, a function ``<name>(raw)`` that returns a polars table. A
+parameter's source has its dimensions and ``value``, a dimension's its labels
+in order.
 
 SQL runs in a DuckDB that reads ``data/`` and nothing else. Python can do
-anything, so it is for the few sources SQL cannot write, and for committed
-files only.
+anything, so it is for committed files only.
 """
 
 from __future__ import annotations
@@ -47,7 +44,7 @@ DAY = re.compile(r'\d{4}-\d\d-\d\d')
 TYPES = {'float': pl.Float64, 'int': pl.Int64, 'str': pl.String, 'bool': pl.Boolean, 'datetime': pl.Datetime('us')}
 
 
-def labels(spec: Spec, dims: Iterable[str]) -> dict[str, str]:
+def label_columns(spec: Spec, dims: Iterable[str]) -> dict[str, str]:
     """The columns that a label of each of *dims* is, with their dtypes: one, or one per member where it has members."""
     dimensions = spec.program.dimensions
     return {one: dimensions[one].dtype for dim in dims for one in dimensions[dim].over or (dim,)}
@@ -60,13 +57,13 @@ def columns(spec: Spec) -> dict[str, dict[str, str]]:
     """
     dimensions = spec.program.dimensions
     return {
-        **{name: labels(spec, [name]) for name, dimension in dimensions.items() if not dimension.alias},
+        **{name: label_columns(spec, [name]) for name, dimension in dimensions.items() if not dimension.alias},
         **{
-            f'{subject}.{name}': labels(spec, [subject]) | {name: dimensions[mapping.dim].dtype}
+            f'{subject}.{name}': label_columns(spec, [subject]) | {name: dimensions[mapping.dim].dtype}
             for subject, mappings in spec.mappings.items()
             for name, mapping in mappings.items()
         },
-        **{name: labels(spec, p.dims) | {'value': p.dtype} for name, p in spec.parameters.items()},
+        **{name: label_columns(spec, p.dims) | {'value': p.dtype} for name, p in spec.parameters.items()},
     }
 
 
@@ -120,13 +117,13 @@ class Sources:
             raise ProjectError(*problems)
         sources = {}
         for name, needed in self._needed(some).items():
-            labels = [column for column in needed if column != 'value']
-            ordered = name in self.spec.dimensions or not labels
+            dims = [column for column in needed if column != 'value']
+            ordered = name in self.spec.dimensions or not dims
             try:
                 table = (
                     self._frame(name).select(*needed).with_columns(pl.col(c).cast(TYPES[t]) for c, t in needed.items())
                 )
-                sources[name] = (table if ordered else table.sort(labels)).collect()
+                sources[name] = (table if ordered else table.sort(dims)).collect()
             except Exception as error:  # a source is the user's code, and may raise anything
                 raise ProjectError(f'sources/{self.files[name].name}: {str(error).splitlines()[0]}') from error
         return sources
@@ -163,14 +160,14 @@ class Sources:
         return function(raw).lazy()
 
 
-def order(spec: Spec, sources: Mapping[str, pl.DataFrame], dim: str) -> list[str] | None:
+def labels(spec: Spec, sources: Mapping[str, pl.DataFrame], dim: str) -> list[str] | None:
     """The labels of *dim* in *sources*, in order and as text, or ``None`` where it has none of its own."""
     if (one := spec.dimensions.get(dim)) and one.alias:
         dim = one.alias
-    return told(sources[dim][dim]).to_list() if dim in sources and dim in sources[dim].columns else None
+    return as_text(sources[dim][dim]).to_list() if dim in sources and dim in sources[dim].columns else None
 
 
-def told(labels: pl.Series) -> pl.Series:
+def as_text(labels: pl.Series) -> pl.Series:
     """*labels* as a person types them, so a time without the microseconds that it does not have."""
     text = labels.cast(pl.String)
     return text.str.strip_suffix('.000000') if labels.dtype.is_temporal() else text
@@ -179,25 +176,25 @@ def told(labels: pl.Series) -> pl.Series:
 def cut(
     spec: Spec, sources: Mapping[str, pl.DataFrame], select: Mapping[str, Sequence[str]]
 ) -> dict[str, pl.DataFrame]:
-    """The *sources* at the labels that *select* names of a dimension, as :func:`picked` reads them, and at all of any other.
+    """The *sources* at the labels that *select* names of a dimension, as :func:`selected` reads them, and at all of any other.
 
     Every table with a column of that dimension is cut, those of an alias of
     it included, and any other is left as it is.
 
     Raises:
-        ProjectError: As :func:`picked`.
+        ProjectError: As :func:`selected`.
     """
     found = dict(sources)
     for dim, some in select.items():
-        labels = picked(spec, sources, dim, some)
+        kept = selected(spec, sources, dim, some)
         named = [dim, *(name for name, one in spec.dimensions.items() if one.alias == dim)]
         for name, table in found.items():
-            kept = [told(table[one]).is_in(labels) for one in named if one in table.columns]
-            found[name] = table.filter(*kept) if kept else table
+            kept_rows = [as_text(table[one]).is_in(kept) for one in named if one in table.columns]
+            found[name] = table.filter(*kept_rows) if kept_rows else table
     return found
 
 
-def picked(spec: Spec, sources: Mapping[str, pl.DataFrame], dim: str, some: Iterable[str]) -> list[str]:
+def selected(spec: Spec, sources: Mapping[str, pl.DataFrame], dim: str, some: Iterable[str]) -> list[str]:
     """The labels of *dim* that *some* name, in order: each one label, or all from one to another as ``<first>..<last>``.
 
     A day names every time in it, so ``2030-01-01..2030-01-07`` is a week of hours.
@@ -205,7 +202,7 @@ def picked(spec: Spec, sources: Mapping[str, pl.DataFrame], dim: str, some: Iter
     Raises:
         ProjectError: A dimension or a label that there is none of, or a last one before the first.
     """
-    if (known := order(spec, sources, dim)) is None:
+    if (known := labels(spec, sources, dim)) is None:
         there = [name for name, one in spec.dimensions.items() if not one.alias and not one.over]
         raise ProjectError(f"There is no dimension '{dim}' to select from. There are: {', '.join(there)}")
     at, found = {label: n for n, label in enumerate(known)}, set[int]()
@@ -233,14 +230,14 @@ def shortened(spec: Spec, sources: Mapping[str, pl.DataFrame], dim: str, some: I
     by their days where they are all the times of whole days.
 
     Raises:
-        ProjectError: As :func:`picked`.
+        ProjectError: As :func:`selected`.
     """
-    labels = picked(spec, sources, dim, some)
+    kept = selected(spec, sources, dim, some)
     if not (one := spec.program.dimensions.get(dim)) or not one.ordered:
-        return labels
-    known = order(spec, sources, dim) or []
+        return kept
+    known = labels(spec, sources, dim) or []
     at, found = {label: n for n, label in enumerate(known)}, []
-    for _, group in groupby(enumerate(labels), key=lambda one: at[one[1]] - one[0]):
+    for _, group in groupby(enumerate(kept), key=lambda one: at[one[1]] - one[0]):
         stretch = [label for _, label in group]
         first, last = at[stretch[0]], at[stretch[-1]]
         days = [label.partition(' ')[0] for label in (stretch[0], stretch[-1])]

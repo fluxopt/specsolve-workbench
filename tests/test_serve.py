@@ -77,11 +77,11 @@ def test_an_expression_is_answered_as_an_entry_or_with_why_not(client):
 
 def test_the_differences_are_those_of_the_cases_asked_for(client):
     found = client.get('/api/differences?case=no_new_gas&case=base').json()
-    assert found['first'] == 'base', 'whichever is asked for first'
+    assert found['reference'] == 'base', 'whichever is asked for first'
     assert list(found['others']) == ['no_new_gas']
     opex = next(one for one in found['others']['no_new_gas']['quantities'] if one['tile']['show'] == 'expression.opex')
     assert (opex['at'], opex['after'] < opex['before']) == ({'generator': 'gas'}, True)
-    assert client.get('/api/differences?case=base').json() == {'first': 'base', 'others': {}}
+    assert client.get('/api/differences?case=base').json() == {'reference': 'base', 'others': {}}
     assert list(client.get('/api/differences').json()['others']) == [
         'carbon_cap',
         'cheap_solar',
@@ -101,7 +101,7 @@ def test_a_project_that_names_no_figures_has_the_objective(dispatch, tmp_path: P
     )
 
 
-def test_a_tile_is_drawn_and_kept_on_a_board(fresh):
+def test_a_tile_is_drawn_and_kept_on_a_dashboard(fresh):
     client, _ = fresh
     settled(client, client.post('/api/jobs', json=ALONE['base']).json()['id'])
     tile = {'title': 'CO2', 'show': 'emissions', 'mark': 'line', 'x': 'year', 'at': {'scenario': 'base'}}
@@ -112,17 +112,17 @@ def test_a_tile_is_drawn_and_kept_on_a_board(fresh):
         '/api/tile', json={'tile': tile | {'at': {}, 'color': 'scenario'}, 'cases': {'now': run}}
     ).json()
     assert {row['scenario'] for row in again['rows']} == {'now'}
-    board = {'digest': None, 'title': 'Mine', 'tiles': [{'tile': tile}]}
-    saved = client.put('/api/dashboards/mine', json=board).json()
+    dashboard = {'digest': None, 'title': 'Mine', 'tiles': [{'tile': tile}]}
+    saved = client.put('/api/dashboards/mine', json=dashboard).json()
     kept = client.get('/api/dashboards/mine').json()
     assert kept['tiles'][0]['rows'] == drawn['rows']
-    refused = client.put('/api/dashboards/mine', json=board)
+    refused = client.put('/api/dashboards/mine', json=dashboard)
     assert refused.status_code == 422 and 'exists already' in refused.json()['problems'][0]
     assert saved == {'digest': kept['digest']}, 'what the next change of the file is saved over'
-    assert client.put('/api/dashboards/mine', json=board | saved | {'title': 'My own'}).is_success
+    assert client.put('/api/dashboards/mine', json=dashboard | saved | {'title': 'My own'}).is_success
     assert client.get('/api/project').json()['dashboards']['mine'] == 'My own'
     now = {'digest': client.get('/api/dashboards/mine').json()['digest']}
-    text = client.post('/api/dashboards/mine/text', json=board | now).json()
+    text = client.post('/api/dashboards/mine/text', json=dashboard | now).json()
     assert (text['tiles'][0]['line'], text['there'], text['saved']) == (3, True, False), 'the title is another one'
     assert text['tiles'][0]['text'].startswith('  - title: CO2\n    show: emissions\n')
 
@@ -358,7 +358,7 @@ def test_a_solve_ends_with_all_that_it_has_started(fresh, tmp_path: Path, monkey
             os.kill(int(started), signal.SIGKILL)
 
 
-def test_a_board_is_drawn_again_only_once_its_files_or_the_runs_change(fresh, monkeypatch):
+def test_a_dashboard_is_drawn_again_only_once_its_files_or_the_runs_change(fresh, monkeypatch):
     client, root = fresh
     drawn, read = [], dashboards.read
     monkeypatch.setattr(dashboards, 'read', lambda *a, **k: drawn.append(a[1]) or read(*a, **k))
@@ -375,7 +375,7 @@ def test_a_board_is_drawn_again_only_once_its_files_or_the_runs_change(fresh, mo
     assert times == 1, 'another selection is another drawing'
     assert rows == [pytest.approx(first[0])], 'of the same numbers, though DuckDB may add them up in another order'
     settled(client, client.post('/api/jobs', json=ALONE['no_new_gas']).json()['id'])
-    assert (len(cost()[0]), cost()[1]) == (2, 0), 'the new run is on the board at once'
+    assert (len(cost()[0]), cost()[1]) == (2, 0), 'the new run is on the dashboard at once'
     view = root / 'views' / 'headline.sql'
     view.write_text(view.read_text().replace('sum(', '2 * sum('))
     rows, times = cost()

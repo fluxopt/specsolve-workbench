@@ -1,8 +1,8 @@
-"""Where the labels of a dimension are, for a map: one query for each, over the raw tables.
+"""Where the labels of a dimension are, for a map.
 
-``places/<column>.sql`` returns a row per label: the column itself, and ``lon``
-and ``lat`` in degrees. A solve never sees it, so a place that is corrected
-leaves every run as it is.
+``places/<column>.sql`` is a query over the raw tables that returns a row per
+label: the column itself, and ``lon`` and ``lat`` in degrees. A solve never
+sees it.
 """
 
 from __future__ import annotations
@@ -41,7 +41,7 @@ def _of(column: str, known: Mapping[str, Path], aliases: Mapping[str, str]) -> s
     return column if column in known else aliases.get(column, column)
 
 
-def drawn(project: Project, tile: Tile, aliases: Mapping[str, str]) -> dict[str, Any]:
+def of_tile(project: Project, tile: Tile, aliases: Mapping[str, str]) -> dict[str, Any]:
     """The places that *tile* needs, if it is a map: for each of its columns the ``file`` and where each label is ``at``.
 
     Raises:

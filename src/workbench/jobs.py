@@ -15,13 +15,12 @@ import subprocess
 import sys
 import threading
 from dataclasses import dataclass, field
-from datetime import UTC, datetime
 from pathlib import Path
 from uuid import uuid4
 
 from workbench.processes import Group
 from workbench.project import Project
-from workbench.runs import SOLVE, Select, checked, said, scratch_prefix, typed
+from workbench.runs import SOLVE, Select, as_args, as_text, normalized, now, scratch_prefix
 
 
 @dataclass
@@ -48,7 +47,7 @@ class Job:
     state: str = 'queued'
     run: str | None = None
     error: str | None = None
-    submitted: str = field(default_factory=lambda: _now())
+    submitted: str = field(default_factory=now)
     started: str | None = None
     ended: str | None = None
 
@@ -74,8 +73,8 @@ class Queue:
         Raises:
             ProjectError: What keeps it from being asked, such as a label that the data does not have.
         """
-        select = checked(Project(root), select)
-        label = said(select)
+        select = normalized(Project(root), select)
+        label = as_text(select)
         with self._changed:
             waiting = [job for job in self.of(root) if job.label == label and job.state in ('queued', 'running')]
             if waiting:
@@ -93,7 +92,7 @@ class Queue:
                 return
             if found.state == 'running' and self._solving:
                 self._solving.ask()
-            found.state, found.ended = 'cancelled', _now()
+            found.state, found.ended = 'cancelled', now()
 
     def close(self) -> None:
         """Stop the solve that is running, and start no other."""
@@ -111,7 +110,7 @@ class Queue:
                 if self._closed:
                     return
                 job = self._next()
-                job.state, job.started = 'running', _now()
+                job.state, job.started = 'running', now()
                 name = uuid4().hex
                 self._solving = Group(
                     self._command(job), env=os.environ | {SOLVE: name},
@@ -129,7 +128,7 @@ class Queue:
                     job.state, job.run = 'done', json.loads(out)['run']
                 else:
                     job.state, job.error = 'failed', err.strip()[-2000:] or f'exit status {process.returncode}'
-                job.ended = _now()
+                job.ended = now()
 
     def _next(self) -> Job | None:
         return next((job for job in self.jobs if job.state == 'queued'), None)
@@ -141,13 +140,9 @@ class Queue:
         server that waits for its own to close.
         """
         folders = ['--project', str(job.root), '--runs', str(job.runs)]
-        return [sys.executable, '-m', 'workbench.cli', 'solve', *folders, '--json', '--', *typed(job.select)]
+        return [sys.executable, '-m', 'workbench.cli', 'solve', *folders, '--json', '--', *as_args(job.select)]
 
     def _clear(self, runs: Path, name: str) -> None:
         """Remove what the solve *name* had written before it was killed, which it could not remove itself."""
         for left in runs.glob(f'{scratch_prefix(name)}*'):
             shutil.rmtree(left, ignore_errors=True)
-
-
-def _now() -> str:
-    return datetime.now(UTC).isoformat(timespec='milliseconds')

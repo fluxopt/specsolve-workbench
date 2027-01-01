@@ -24,7 +24,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from workbench import changes, effects, git, runs
+from workbench import changes, differences, git, runs
 from workbench.changes import DRAFT
 from workbench.check import check
 from workbench.memory import DRAWING
@@ -61,7 +61,7 @@ class Draft:
 
 def every(project: Project, folder: Path) -> list[Draft]:
     """The drafts of the project whose runs are in *folder*, or of the one that *folder* is a draft of, by name."""
-    below = git.asked(project.root, 'rev-parse', '--show-prefix') or ''
+    below = git.output(project.root, 'rev-parse', '--show-prefix') or ''
     places = sorted((runs.home_of(folder) / runs.DRAFTS).glob('*'))
     return [Draft(place.name, place / below) for place in places if (place / '.git').exists()]
 
@@ -102,37 +102,34 @@ def start(project: Project, folder: Path, name: str, about: str = '', *, along: 
             repository or on no branch, a machine without git, or what git refuses.
     """
     root = project.root
-    git.told(root, '--version')
+    git.run(root, '--version')
     if not re.fullmatch(r'\w[\w-]*', name):
         raise ProjectError(f"'{name}' cannot be the name of a draft. Use letters, digits, - and _")
     if runs.home_of(folder) != folder:
         raise ProjectError('This is a draft already. Start another one from the project')
-    if git.asked(root, 'rev-parse', 'HEAD') is None:
+    if git.output(root, 'rev-parse', 'HEAD') is None:
         raise ProjectError('A draft is a branch, and the project folder is in no git repository with a commit')
-    base = git.asked(root, 'symbolic-ref', '--short', 'HEAD')
+    base = git.output(root, 'symbolic-ref', '--short', 'HEAD')
     if base is None:
         raise ProjectError('The project is on no branch, so there is none to propose a change to. Check one out first')
-    below = git.asked(root, 'rev-parse', '--show-prefix') or ''
+    below = git.output(root, 'rev-parse', '--show-prefix') or ''
     place = folder.resolve() / runs.DRAFTS / name
     draft = Draft(name, place / below)
-    git.told(root, 'worktree', 'add', '--track', '-b', draft.branch, str(place), base)
+    git.run(root, 'worktree', 'add', '--track', '-b', draft.branch, str(place), base)
     if about:
-        git.told(draft.root, 'config', f'branch.{draft.branch}.description', about)
-    _bring(
-        root,
-        draft.root,
-        git.names(root, 'ls-files', '--others', '--ignored', '--exclude-standard', '-z', '--', *DRAWING),
-    )
+        git.run(draft.root, 'config', f'branch.{draft.branch}.description', about)
+    ignored = git.files(root, 'ls-files', '--others', '--ignored', '--exclude-standard', '-z', '--', *DRAWING)
+    _bring(root, draft.root, ignored)
     if along:
         _bring(root, draft.root, changes.paths(root, 'HEAD'))
         commit(draft, 'What had changed in the project')
-    for one in {one.run.run: one.run for one in runs.cases(project, folder).values()}.values():
-        if one.given:
+    for run in {case.run.run: case.run for case in runs.cases(project, folder).values()}.values():
+        if run.is_imported:
             draft.runs.mkdir(parents=True, exist_ok=True)
-            (draft.runs / one.run).symlink_to((folder / one.run).resolve())
+            (draft.runs / run.run).symlink_to((folder / run.run).resolve())
         else:
-            runs.link(folder / one.run, draft.runs / one.run)
-            shutil.copy2(folder / f'{one.run}.json', draft.runs)
+            runs.link(folder / run.run, draft.runs / run.run)
+            shutil.copy2(folder / f'{run.run}.json', draft.runs)
     return draft
 
 
@@ -157,32 +154,32 @@ def state(draft: Draft) -> dict[str, Any]:
         ``pull``, the address of its pull request; and ``link``, where one can
         be opened by hand.
     """
-    root, start = draft.root, changes.left(draft.root)
+    root, start = draft.root, changes.fork(draft.root)
     config = f'branch.{draft.branch}'
     return {
         'name': draft.name,
         'path': str(root),
         'branch': draft.branch,
-        'about': git.asked(root, 'config', f'{config}.description') or '',
+        'about': git.output(root, 'config', f'{config}.description') or '',
         'base': _base(draft),
         'commits': _commits(root, start) if start else [],
         'files': changes.paths(root, 'HEAD'),
-        'unsent': int(git.asked(root, 'rev-list', '--count', f'{start}..HEAD', '--not', '--remotes') or 0)
+        'unsent': int(git.output(root, 'rev-list', '--count', f'{start}..HEAD', '--not', '--remotes') or 0)
         if start
         else 0,
-        'pull': git.asked(root, 'config', f'{config}.pull'),
-        'link': git.asked(root, 'config', f'{config}.link'),
+        'pull': git.output(root, 'config', f'{config}.pull'),
+        'link': git.output(root, 'config', f'{config}.link'),
     }
 
 
 def _commits(root: Path, start: str) -> list[dict[str, str]]:
     keys = {'commit': '%h', 'by': '%an', 'at': '%aI', 'message': '%B'}
-    found = git.asked(root, 'log', '-z', f'--format={"%x1f".join(keys.values())}', f'{start}..HEAD') or ''
+    found = git.output(root, 'log', '-z', f'--format={"%x1f".join(keys.values())}', f'{start}..HEAD') or ''
     return [dict(zip(keys, map(str.strip, one.split('\x1f')), strict=True)) for one in found.split('\0') if one]
 
 
 def _base(draft: Draft) -> str:
-    return (git.asked(draft.root, 'config', f'branch.{draft.branch}.merge') or '').removeprefix('refs/heads/')
+    return (git.output(draft.root, 'config', f'branch.{draft.branch}.merge') or '').removeprefix('refs/heads/')
 
 
 def commit(draft: Draft, message: str, *files: str) -> bool:
@@ -194,18 +191,18 @@ def commit(draft: Draft, message: str, *files: str) -> bool:
     changed = [file for file in changes.paths(draft.root, 'HEAD') if not files or file in files]
     if not changed:
         return False
-    git.told(draft.root, NAMED, 'add', '--all', '--', *changed)
-    git.told(draft.root, NAMED, *git.who(draft.root), 'commit', '--quiet', '--message', message, '--', *changed)
+    git.run(draft.root, NAMED, 'add', '--all', '--', *changed)
+    git.run(draft.root, NAMED, *git.author(draft.root), 'commit', '--quiet', '--message', message, '--', *changed)
     return True
 
 
-def saved(draft: Draft, file: str) -> None:
+def commit_saved(draft: Draft, file: str) -> None:
     """Commit *file*, which the page has just written.
 
     Where git refuses, the file is saved all the same, and stays among those
     that are not committed, where committing it by hand says why.
     """
-    known = git.asked(draft.root, 'ls-files', '--error-unmatch', '--', file) is not None
+    known = git.output(draft.root, 'ls-files', '--error-unmatch', '--', file) is not None
     with contextlib.suppress(ProjectError):
         commit(draft, f'{"Change" if known else "Add"} {file}', file)
 
@@ -224,14 +221,14 @@ def drop(project: Project, draft: Draft, *, lost: bool = False) -> None:
     if project.root == draft.root:
         raise ProjectError('This is the folder of the draft. Drop it from the one of the project')
     if not lost:
-        spare(draft)
-    place = git.told(draft.root, 'rev-parse', '--show-toplevel')
-    git.told(project.root, 'worktree', 'remove', '--force', place)
-    git.told(project.root, 'branch', '--delete', '--force', draft.branch)
+        require_proposed(draft)
+    place = git.run(draft.root, 'rev-parse', '--show-toplevel')
+    git.run(project.root, 'worktree', 'remove', '--force', place)
+    git.run(project.root, 'branch', '--delete', '--force', draft.branch)
 
 
-def spare(draft: Draft) -> None:
-    """Hold on to a draft that has work which is nowhere else.
+def require_proposed(draft: Draft) -> None:
+    """Refuse to lose a draft that has work which is nowhere else.
 
     Raises:
         ProjectError: It has.
@@ -239,12 +236,12 @@ def spare(draft: Draft) -> None:
     now = state(draft)
     if now['unsent'] or now['files']:
         raise ProjectError(
-            f"'{draft.name}' has {counted(now['unsent'], 'commit')} and {counted(len(now['files']), 'changed file')} "
+            f"'{draft.name}' has {plural(now['unsent'], 'commit')} and {plural(len(now['files']), 'changed file')} "
             'that are nowhere else. Propose it first, or say that they can go'
         )
 
 
-def counted(count: int, what: str) -> str:
+def plural(count: int, what: str) -> str:
     return f'{count} {what}{"" if count == 1 else "s"}'
 
 
@@ -275,11 +272,11 @@ def propose(draft: Draft, title: str, text: str = '') -> dict[str, Any]:
     if not title.strip():
         raise ProjectError('A pull request needs a title. Say what the change does')
     commit(draft, title)
-    if changes.left(draft.root) is None:
+    if changes.fork(draft.root) is None:
         raise ProjectError(f"'{draft.name}' changes nothing yet, so there is nothing to propose")
-    if git.asked(draft.root, 'remote', 'get-url', 'origin') is None:
+    if git.output(draft.root, 'remote', 'get-url', 'origin') is None:
         raise ProjectError("The repository has no remote 'origin' to propose it to")
-    pushed = git.told(draft.root, 'push', 'origin', f'HEAD:refs/heads/{draft.branch}')
+    pushed = git.run(draft.root, 'push', 'origin', f'HEAD:refs/heads/{draft.branch}')
     found: dict[str, Any] = {'pull': None, 'link': None, 'problem': None}
     if link := re.search(r'https?://\S+', pushed):
         _keep(draft, 'link', link[0])
@@ -288,11 +285,11 @@ def propose(draft: Draft, title: str, text: str = '') -> dict[str, Any]:
         _keep(draft, 'pull', found['pull'])
     except ProjectError as error:
         found['problem'] = str(error)
-    return found | {'link': git.asked(draft.root, 'config', f'branch.{draft.branch}.link')}
+    return found | {'link': git.output(draft.root, 'config', f'branch.{draft.branch}.link')}
 
 
 def _keep(draft: Draft, key: str, value: str) -> None:
-    git.told(draft.root, 'config', f'branch.{draft.branch}.{key}', value)
+    git.run(draft.root, 'config', f'branch.{draft.branch}.{key}', value)
 
 
 def _pull(draft: Draft, title: str, body: str) -> str:
@@ -329,14 +326,14 @@ def report(project: Project, folder: Path, since: str = 'main') -> str:
         return ''
     parts = [
         '## What it does to the results',
-        f'Worked out from the runs. Before is commit {found["commit"]}, and now is this change.',
+        f'Taken from the runs. Before is commit {found["commit"]}, and now is this change.',
     ]
     if not found['cases']:
         parts = [parts[0], 'It changes no question that a case asks, so every result stays as it is.']
-    return '\n\n'.join([*parts, *(part for one in found['cases'] for part in _told(project, folder, one))])
+    return '\n\n'.join([*parts, *(part for one in found['cases'] for part in _case_report(project, folder, one))])
 
 
-def _told(project: Project, folder: Path, one: dict[str, Any]) -> list[str]:
+def _case_report(project: Project, folder: Path, one: dict[str, Any]) -> list[str]:
     """What one case comes to: beside what it was or, for one that has no before, beside the first of the project."""
     name, before, now = one['case'], one['before'], one['now']
     head = f'### {name}'
@@ -344,33 +341,38 @@ def _told(project: Project, folder: Path, one: dict[str, Any]) -> list[str]:
         return [head, 'It is removed.']
     if not now.get('run'):
         return [head, 'It is not solved yet.' if 'run' in now else 'It cannot be solved.']
-    was = before and before.get('run')
-    beside = 'before' if was else runs.ordered(project, runs.asks(project))[0]
-    if not was and beside == name:
+    run = before and before.get('run')
+    beside = 'before' if run else runs.ordered(project, runs.own_cases(project))[0]
+    if not run and beside == name:
         return [head, 'It was not solved before.']
     try:
-        effect = effects.read(project, folder, was or beside, now['run'])
+        found = differences.results(project, folder, run or beside, now['run'])
     except ProjectError as error:
         return [head, str(error)]
-    if effect['figures'] is None and not any(effect[of] for of in effects.OF):
+    if found['figures'] is None and not any(found[kind] for kind in differences.KINDS):
         return [head, 'One of the two has no answer to compare.']
-    called = {'one': beside, 'other': 'now' if was else name}
-    moves = [f'- {effects.said(move)}' for of in effects.OF for move in effect[of][:MOST]]
-    return [head, *_table(effect['figures'], called, project.by), '\n'.join(moves) or 'No number of the answer moves.']
+    names = {'one': beside, 'other': 'now' if run else name}
+    lines = [f'- {one}' for kind in differences.KINDS for one in found[kind][:MOST]]
+    table = _table(found['figures'], names, project.compared)
+    return [head, *table, '\n'.join(lines) or 'No number of the answer differs.']
 
 
-def _table(figures: Any, called: dict[str, str], by: str) -> list[str]:
+def _table(figures: Any, cases: dict[str, str], compared: str) -> list[str]:
     """The key figures of both as a table, or nothing where the project has none."""
     if figures is None:
         return []
-    rows = sorted(figures.to_dicts(), key=lambda row: list(called).index(row[by]))
-    names = [name for name in figures.columns if name != by]
+    rows = sorted(figures.to_dicts(), key=lambda row: list(cases).index(row[compared]))
+    names = [name for name in figures.columns if name != compared]
     lines = [['', *names], ['---', *('--:' for _ in names)]]
-    lines += [[called[row[by]], *(_cell(row[name]) for name in names)] for row in rows]
+    lines += [[cases[row[compared]], *(_cell(row[name]) for name in names)] for row in rows]
     return ['\n'.join(f'| {" | ".join(line)} |' for line in lines)]
 
 
 def _cell(value: Any) -> str:
     return (
-        '' if value is None else effects.number(value) if isinstance(value, float) else str(value).replace('|', '\\|')
+        ''
+        if value is None
+        else differences.number(value)
+        if isinstance(value, float)
+        else str(value).replace('|', '\\|')
     )

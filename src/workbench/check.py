@@ -9,8 +9,8 @@ import polars as pl
 import polars.selectors as cs
 
 from workbench import dashboards, places, runs, solving, source, warehouse
+from workbench.model import Model
 from workbench.project import RUN, Project, ProjectError
-from workbench.runs import Model
 
 
 def check(project: Project, folder: Path) -> list[str]:
@@ -22,50 +22,48 @@ def check(project: Project, folder: Path) -> list[str]:
             the dashboards are held to the archives there instead. One of them
             may lack what another has, so only what fits none is a problem.
     """
-    given = [] if project.solves else [one.run for one in runs.every(folder) if one.given]
-    if not project.solves and not given:
-        return runs.nothing(folder).problems
+    imported = [] if project.solves else [run.run for run in runs.every(folder) if run.is_imported]
+    if not project.solves and not imported:
+        return runs.no_run(folder).problems
     try:
-        if project.solves and (amiss := solving.amiss(project.spec, project.solving.over)):
-            return amiss
+        if project.solves and (wrong := solving.check(project.spec, project.solving.over)):
+            return wrong
         unread, _ = set(source.files(project)), project.dashboards
-        unmeasured, prices = set(project.units.root), set()
+        unknown, prices = set(project.units.root), set()
         problems = [*places.check(project), *_compared(project)]
-        known = [*runs.asks(project), *runs.cases(project, folder)]
+        known = [*runs.own_cases(project), *runs.cases(project, folder)]
     except ProjectError as error:
         return error.problems
-    first = project.overview.reference
-    if first is not None and first not in known and not problems:
-        problems.append(f"dashboards/overview.yaml: reference: there is no case '{first}'")
+    reference = project.overview.reference
+    if reference is not None and reference not in known and not problems:
+        problems.append(f"dashboards/overview.yaml: reference: there is no case '{reference}'")
     found: Counter[str] = Counter()
-    for archive in given or [None]:
+    for archive in imported or [None]:
         try:
-            model, schemas, amiss = _solved(folder / archive) if archive else _solving(project)
-            unmeasured -= _measured(model)
-            prices |= {name for name in unmeasured if name in model.spec.constraints}
+            model, schemas, wrong = _of_archive(folder / archive) if archive else _of_project(project)
+            unknown -= _with_unit(model)
+            prices |= {name for name in unknown if name in model.spec.constraints}
             unread -= source.columns(model.spec).keys()
-            if not amiss:
-                shapes = warehouse.Shapes.read(model, schemas, project.by)
-                amiss, views = warehouse.check(project, shapes)
-                amiss += _figures(project, views) + dashboards.check(project, views, shapes, known)
+            if not wrong:
+                shapes = warehouse.Shapes.of(model, schemas, project.compared)
+                wrong, views = warehouse.check(project, shapes)
+                wrong += _figures(project, views) + dashboards.check(project, views, shapes, known)
         except ProjectError as error:
-            amiss = error.problems
-        found.update(dict.fromkeys(amiss, 1))
-    problems += [problem for problem, times in found.items() if times == max(1, len(given))]
+            wrong = error.problems
+        found.update(dict.fromkeys(wrong, 1))
+    problems += [problem for problem, times in found.items() if times == max(1, len(imported))]
     if problems:
         return problems
     return [f"sources/{name}: spec.yaml does not declare '{name}'" for name in sorted(unread)] + [
         f"units.yaml: no spec has '{name}'" + (f". Its price is 'dual.{name}'" if name in prices else '')
-        for name in sorted(unmeasured)
+        for name in sorted(unknown)
     ]
 
 
 def _compared(project: Project) -> list[str]:
     """What keeps the dimension under ``compare`` from telling any case from another."""
-    dim = project.by
-    if dim == RUN or not project.solves:
-        return []
-    if dim in project.spec.dimensions:
+    dim = project.compared
+    if dim == RUN or not project.solves or dim in project.spec.dimensions:
         return []
     return [
         f"dashboards/overview.yaml: compare: spec.yaml has no dimension '{dim}'. "
@@ -73,24 +71,24 @@ def _compared(project: Project) -> list[str]:
     ]
 
 
-def _solving(project: Project) -> tuple[Model, dict[str, pl.Schema], list[str]]:
+def _of_project(project: Project) -> tuple[Model, dict[str, pl.Schema], list[str]]:
     """What the project is solved by, the columns of its sources, and what is wrong with those."""
     bound = source.Sources(project)
     problems = bound.check()
-    return Model(project.spec.to_yaml(), project.solving.over), bound.schemas, problems
+    return Model.of_project(project), bound.schemas, problems
 
 
-def _solved(archive: Path) -> tuple[Model, dict[str, pl.Schema], list[str]]:
+def _of_archive(archive: Path) -> tuple[Model, dict[str, pl.Schema], list[str]]:
     """What *archive* was solved by, and the columns of its sources, with which nothing is wrong any more."""
     files = (archive / 'sources').glob('*.parquet')
     return (
-        Model.of(archive),
+        Model.of_archive(archive),
         {file.stem: pl.scan_parquet(file).unnest(cs.struct()).collect_schema() for file in files},
         [],
     )
 
 
-def _measured(model: Model) -> set[str]:
+def _with_unit(model: Model) -> set[str]:
     """What ``units`` can name: the dimensions, and the entries as a tile's ``show`` names them."""
     spec = model.spec
     named = [*spec.dimensions, *spec.parameters, *spec.variables, *spec.expressions]
@@ -107,8 +105,8 @@ def _figures(project: Project, views: dict[str, pl.Schema]) -> list[str]:
         return []
     if name not in project.views:
         return [f'dashboards/overview.yaml: figures: views/{name}.sql does not exist']
-    if name in views and project.by not in views[name]:
+    if name in views and project.compared not in views[name]:
         return [
-            f"dashboards/overview.yaml: figures: views/{name}.sql returns no column '{project.by}', so its rows belong to none"
+            f"dashboards/overview.yaml: figures: views/{name}.sql returns no column '{project.compared}', so its rows belong to none"
         ]
     return []

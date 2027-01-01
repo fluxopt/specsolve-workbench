@@ -1,9 +1,7 @@
 """What follows from the project's files alone, remembered by what is in them.
 
-Resolving the sources takes a second and drawing a board half of one, and the
-page asks for both on every visit. The files say all there is to it, so the
-same files have the same answer, those of an earlier commit in another folder
-included.
+Resolving the sources takes a second and drawing a dashboard half of one, and
+the page asks for both on every visit.
 """
 
 from __future__ import annotations
@@ -16,50 +14,50 @@ from pathlib import Path
 from typing import Any
 
 #: The files and folders that make a question. Any other one changes what is drawn, and no answer.
-ASKING = ('spec.yaml', 'data', 'sources', 'solve.yaml')
+QUESTION = ('spec.yaml', 'data', 'sources', 'solve.yaml')
 #: And with those that say what is drawn.
-DRAWING = (*ASKING, 'units.yaml', 'places', 'views', 'dashboards')
+DRAWING = (*QUESTION, 'units.yaml', 'places', 'views', 'dashboards')
 
 
-class _Answer:
-    """What one question comes to, held while somebody works it out."""
+class _Slot:
+    """One result, locked while somebody works it out."""
 
     def __init__(self) -> None:
-        self.working, self.known, self.found = threading.Lock(), False, None
+        self.lock, self.is_known, self.result = threading.Lock(), False, None
 
 
 class Memory:
-    """Answers by the content of the files they follow from, each worked out once however many ask at the same time.
+    """Results by the content of the files they follow from, each computed once however many ask at the same time.
 
     Args:
-        most: How many answers are kept, the oldest going first.
+        most: How many are kept, the oldest going first.
     """
 
     def __init__(self, most: int) -> None:
-        self._most, self._answers, self._choosing = most, {}, threading.Lock()
+        self._most, self._slots, self._lock = most, {}, threading.Lock()
 
     def recall(self, root: Path, parts: tuple[str, ...], about: Any, work: Callable[[], Any]) -> Any:
         """What *work* returns, or what it did for the same files.
 
         Args:
             root: The project folder.
-            parts: The files and folders in it that the answer follows from.
-            about: What else tells one answer from another.
-            work: What finds the answer. It is remembered only where no file
-                has changed meanwhile, so it is never the answer to other files.
+            parts: The files and folders in it that the result follows from.
+            about: What else tells one result from another.
+            work: What finds it. It is remembered only where no file has
+                changed meanwhile, so it is never that of other files.
         """
         now = contents(root, parts)
-        with self._choosing:
-            answer = self._answers.setdefault((now, about), _Answer())
-            if len(self._answers) > self._most:
-                del self._answers[next(iter(self._answers))]
-        with answer.working:
-            if answer.known:
-                return answer.found
-            found = work()
+        with self._lock:
+            slot = self._slots.setdefault((now, about), _Slot())
+            if len(self._slots) > self._most:
+                del self._slots[next(iter(self._slots))]
+        with slot.lock:
+            if slot.is_known:
+                return slot.result
+            result = work()
             if now == contents(root, parts):
-                answer.found, answer.known = found, True
-            return found
+                slot.result, slot.is_known = result, True
+            return result
 
 
 def contents(root: Path, parts: tuple[str, ...]) -> str:

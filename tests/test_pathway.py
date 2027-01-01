@@ -6,7 +6,7 @@ import polars as pl
 import pytest
 
 from workbench import Project, query
-from workbench.runs import asks
+from workbench.runs import own_cases
 
 
 def test_a_rule_for_one_scenario_leaves_the_others_alone(solved: tuple[Project, Path]):
@@ -21,7 +21,7 @@ def test_a_rule_for_one_scenario_leaves_the_others_alone(solved: tuple[Project, 
 def test_the_views_answer_for_every_scenario(solved: tuple[Project, Path]):
     project, runs = solved
     headline = query(project, 'headline', runs=runs)
-    assert sorted(headline['scenario']) == sorted(asks(project)), 'one row per scenario'
+    assert sorted(headline['scenario']) == sorted(own_cases(project)), 'one row per scenario'
     priced = headline.filter(pl.col('last_carbon_price') > 1e-6)['scenario'].to_list()
     assert priced == ['carbon_cap'], 'carbon has a price only where the cap binds'
 

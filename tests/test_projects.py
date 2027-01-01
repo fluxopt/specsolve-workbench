@@ -143,11 +143,11 @@ def test_nobody_puts_python_of_theirs_in_a_project_of_ours(server, home, monkeyp
 
 @pytest.mark.skipif(sys.platform != 'win32', reason='another system tells the owner by a number')
 def test_windows_tells_a_folder_of_ours_from_one_of_the_system(tmp_path: Path):
-    projects.ours(tmp_path)
+    projects.require_ours(tmp_path)
     subprocess.run(['icacls', tmp_path, '/setowner', os.environ['USERNAME']], check=True, capture_output=True)
-    projects.ours(tmp_path)
+    projects.require_ours(tmp_path)
     with pytest.raises(ProjectError, match='belongs to another user'):
-        projects.ours(Path(os.environ['SYSTEMROOT']))
+        projects.require_ours(Path(os.environ['SYSTEMROOT']))
 
 
 def test_a_server_that_others_reach_opens_nothing_else(home, tmp_path: Path, monkeypatch: pytest.MonkeyPatch):

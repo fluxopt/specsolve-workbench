@@ -1,7 +1,7 @@
-"""What numbers are in, as ``units`` says it of the entries, and what adding up and multiplying makes of that.
+"""What numbers are in, as ``units.yaml`` says it of the entries, and what sums and products make of that.
 
-A unit is text and nothing is converted. MW times h is MWh, EUR/MW by h is
-EUR/MWh, and where ``units`` does not say enough to know, nothing is said.
+A unit is text and nothing is converted: MW times h is MWh. Where
+``units.yaml`` does not say enough, a unit is ``None``.
 """
 
 from __future__ import annotations
@@ -28,24 +28,19 @@ class Units(RootModel[Mapping[str, Annotated[str, Field(coerce_numbers_to_str=Tr
 
     root: Mapping[str, Annotated[str, Field(coerce_numbers_to_str=True)]] = {}
 
-    def said(self, name: str) -> str | None:
-        """What the entry or the dimension *name* is in, if that is said."""
+    def get(self, name: str) -> str | None:
+        """What the entry or the dimension *name* is in, if the file has it."""
         return self.root.get(name)
 
-    def entry(self, spec: Spec, table: str, body: program.Expression | None = None) -> str | None:
-        """What an entry of *spec* is in by its *table*, as ``primal.p``. That of an expression may follow from its *body*."""
-        name = table if table.startswith(('dual.', 'terms.')) else table.partition('.')[2]
-        return self.said(name) or (None if body is None else self.of(spec, body))
-
     def of(self, spec: Spec, node: program.Expression) -> str | None:
-        """What *node*, an expression over the entries of *spec*, comes to. A number in it may have a unit nobody named."""
+        """What *node*, an expression over the entries of *spec*, is in."""
         match node:
             case program.ParameterReference() | program.VariableReference():
-                return self.said(node.name)
+                return self.get(node.name)
             case program.ExpressionReference():
-                return self.said(node.name) or self.of(spec, node.body)
+                return self.get(node.name) or self.of(spec, node.body)
             case program.Dual():
-                return self.said(f'dual.{node.constraint}')
+                return self.get(f'dual.{node.constraint}')
             case program.Negate() | program.Join() | program.Translate():
                 return self.of(spec, node.operand)
             case program.Add():
@@ -56,18 +51,18 @@ class Units(RootModel[Mapping[str, Annotated[str, Field(coerce_numbers_to_str=Tr
             case program.Divide():
                 return per(self.of(spec, node.numerator), self.of(spec, node.divisor))
             case program.Sum():
-                return self._summed(spec, node)
+                return self._sum(spec, node)
         return None
 
-    def _summed(self, spec: Spec, node: program.Sum) -> str | None:
+    def _sum(self, spec: Spec, node: program.Sum) -> str | None:
         unit, by = self.of(spec, node.operand), nature.factored(node.operand)
         counted = nature.counted(spec)
-        for dim in {axis.dimension for axis in node.over}:
+        for dim in {one.dimension for one in node.over}:
             scale = spec.dimensions[dim].dtype in ('int', 'float', 'datetime')
-            unit = self.over(unit, dim, scale=scale, counted=counted.get(dim) in by)
+            unit = self.summed(unit, dim, scale=scale, counted=counted.get(dim) in by)
         return unit
 
-    def over(self, unit: str | None, dim: str, *, scale: bool, counted: bool) -> str | None:
+    def summed(self, unit: str | None, dim: str, *, scale: bool, counted: bool) -> str | None:
         """What numbers in *unit* are in once they are added up over *dim*, or ``None`` where that is not known.
 
         Things beside each other, such as regions, add up to more of the same.
@@ -78,7 +73,7 @@ class Units(RootModel[Mapping[str, Annotated[str, Field(coerce_numbers_to_str=Tr
             scale: Whether it is a number or a time, along which a label is a stretch of something.
             counted: Whether they are multiplied already by how much each label counts for.
         """
-        return times(unit, self.said(dim)) if scale and not counted else unit
+        return times(unit, self.get(dim)) if scale and not counted else unit
 
 
 def times(one: str | None, other: str | None) -> str | None:

@@ -7,7 +7,7 @@ from conftest import only
 
 from workbench import ProjectError, dashboards, solve
 from workbench.project import Tile
-from workbench.runs import asks
+from workbench.runs import own_cases
 from workbench.warehouse import Warehouse
 
 
@@ -23,7 +23,7 @@ def test_a_filter_keeps_the_rows_of_its_labels_and_every_label_its_place(solved)
     assert price.select('scenario', 'year').unique().rows() == [('carbon_cap', 2040)]
     assert output.height == 3 * 24 * 3, 'one row per day, hour and generator'
     assert found['labels']['day'] == ['winter', 'shoulder', 'summer'], 'days come in the order of their source'
-    assert found['filters'][0]['options'] == list(asks(project)), 'a filter offers every scenario that has run'
+    assert found['filters'][0]['options'] == list(own_cases(project)), 'a filter offers every scenario that has run'
 
 
 @pytest.mark.parametrize(
@@ -38,7 +38,7 @@ def test_a_filter_keeps_the_rows_of_its_labels_and_every_label_its_place(solved)
 def test_what_a_filter_keeps(solved, chosen: dict[str, list[str]], kept: str | list[str]):
     project, runs = solved
     found = read(project, runs, 'pathway', **chosen)
-    expected = list(asks(project)) if kept == 'all' else kept
+    expected = list(own_cases(project)) if kept == 'all' else kept
     assert found['filters'][0]['chosen'] == expected
     assert sorted(found['tiles'][0]['rows']['scenario']) == sorted(expected)
 
@@ -52,7 +52,9 @@ def test_a_scenario_that_never_ran_has_its_place_among_the_colours(pathway, tmp_
     project = pathway({})
     solve(project, only('cheap_solar'), runs=tmp_path / 'runs')
     found = read(project, tmp_path / 'runs', 'pathway')
-    assert found['labels']['scenario'] == list(asks(project)), 'cheap_solar keeps its colour as the others are solved'
+    assert found['labels']['scenario'] == list(own_cases(project)), (
+        'cheap_solar keeps its colour as the others are solved'
+    )
     assert found['filters'][0]['options'] == ['cheap_solar']
 
 
@@ -145,5 +147,5 @@ def test_a_query_is_drawn_in_the_colours_and_the_order_of_a_dashboard(solved):
     rows = warehouse.query('select scenario, day, sum(mw) as mw from dispatch group by all order by scenario desc, day')
     assert dashboards.labels(warehouse, tile, rows) == {
         'day': ['winter', 'shoulder', 'summer'],
-        'scenario': list(asks(project)),
+        'scenario': list(own_cases(project)),
     }

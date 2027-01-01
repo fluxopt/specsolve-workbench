@@ -13,7 +13,7 @@ from conftest import added, only, taken, write
 from fastapi.testclient import TestClient
 from polars.testing import assert_frame_equal
 
-from workbench import Project, ProjectError, aggregate, dashboards, drafts, effects, entries, maths, runs, solve
+from workbench import Project, ProjectError, aggregate, computed, dashboards, differences, drafts, entries, runs, solve
 from workbench.check import check
 from workbench.project import Tile
 from workbench.serve import create_app
@@ -117,16 +117,16 @@ def bags(sacks, tmp_path: Path) -> Path:
 
 def test_a_folder_of_archives_is_a_project(sacks):
     project, folder = Project(sacks), sacks / 'runs'
-    assert [(one['case'], one['status'], one['state']) for one in runs.status(project, folder)] == [
-        ('large', 'optimal', 'given'),
-        ('small', 'optimal', 'given'),
+    assert [(one['case'], one['status'], one['state']) for one in runs.states(project, folder)] == [
+        ('large', 'optimal', 'imported'),
+        ('small', 'optimal', 'imported'),
     ], 'each by the name of its folder'
     warehouse = Warehouse(project, folder)
     assert warehouse.query('select run, sum(value) as n from take group by all order by all').rows() == [
         ('large', 3.0),
         ('small', 2.0),
     ]  # fmt: skip
-    assert effects.figures(warehouse).rows() == [('large', 16.0), ('small', 12.0)]
+    assert differences.figures(warehouse).rows() == [('large', 16.0), ('small', 12.0)]
     assert check(project, folder) == []
     found = {one.table: one for one in entries.read(project, folder)['entries']}
     assert (found['primal.take'].dims, found['source.worth'].file) == (['item'], None)
@@ -141,34 +141,34 @@ def test_a_server_shows_an_archive_as_soon_as_it_is_there(bags):
         ]
         packed(bags / 'runs' / 'tiny', room=1.0)
         assert [one['run'] for one in client.get('/api/figures').json()['rows']] == ['large', 'small', 'tiny']
-        assert {one['run']: one['given'] for one in client.get('/api/cases').json()} == dict.fromkeys(
+        assert {one['run']: one['imported'] for one in client.get('/api/cases').json()} == dict.fromkeys(
             ['large', 'small', 'tiny'], True
         )
         assert 'take' in client.get('/api/model/tiny').json()['yaml'], 'the spec that it was solved with'
         about = client.get('/api/project').json()
-        assert (about['by'], about['solves']) == ('run', False), (
+        assert (about['compared'], about['solves']) == ('run', False), (
             'the runs are what is beside each other, and nothing can be solved'
         )
 
 
-def test_a_board_is_drawn_over_archives_and_held_to_them(bags):
+def test_a_dashboard_is_drawn_over_archives_and_held_to_them(bags):
     tile = '{{title: One, show: {show}, mark: bar, x: item, color: run}}'
-    board = 'title: Sack\ntiles:\n  - ' + tile.format(show='worth * take')
-    project = write(bags, {'dashboards/sack.yaml': board, 'units.yaml': 'worth: EUR\ntake: 1'})
+    dashboard = 'title: Sack\ntiles:\n  - ' + tile.format(show='worth * take')
+    project = write(bags, {'dashboards/sack.yaml': dashboard, 'units.yaml': 'worth: EUR\ntake: 1'})
     assert check(project, bags / 'runs') == []
     (one,) = dashboards.read(project, 'sack', {}, runs=bags / 'runs')['tiles']
-    assert (one['measured'], one['rows']['value'].sum()) == ('EUR', 28.0)
-    write(bags, {'dashboards/sack.yaml': board.replace('worth *', 'wort *'), 'units.yaml': 'wort: EUR'})
+    assert (one['derived_unit'], one['rows']['value'].sum()) == ('EUR', 28.0)
+    write(bags, {'dashboards/sack.yaml': dashboard.replace('worth *', 'wort *'), 'units.yaml': 'wort: EUR'})
     (problem,) = check(Project(bags), bags / 'runs')
     assert problem.startswith('dashboards/sack.yaml: tiles.0: show: ') and "'wort' not found" in problem
-    write(bags, {'dashboards/sack.yaml': board})
+    write(bags, {'dashboards/sack.yaml': dashboard})
     assert check(Project(bags), bags / 'runs') == ["units.yaml: no spec has 'wort'"]
 
 
 def test_what_one_of_several_models_lacks_is_no_problem(bags):
     rolled(bags / 'runs' / 'lots')
-    board = 'title: Both\ntiles:\n  - {title: Made, show: make, mark: bar, x: week, color: run}'
-    assert check(write(bags, {'dashboards/both.yaml': board}), bags / 'runs') == []
+    dashboard = 'title: Both\ntiles:\n  - {title: Made, show: make, mark: bar, x: week, color: run}'
+    assert check(write(bags, {'dashboards/both.yaml': dashboard}), bags / 'runs') == []
 
 
 def test_a_folder_with_no_run_says_how_to_have_one(tmp_path: Path):
@@ -195,7 +195,7 @@ def test_an_archive_that_cannot_be_read_is_left_out_and_says_why(bags):
     assert "holds no 'record.parquet'" in found['torn']
     assert "dimension 'Run' has the name of the column that tells one run from another" in found['named']
     assert {one.run for one in runs.every(bags / 'runs')} == {'large', 'small'}, 'and the others are there'
-    refused = [one for one in runs.status(Project(bags), bags / 'runs') if one['state'] == 'refused']
+    refused = [one for one in runs.states(Project(bags), bags / 'runs') if one['state'] == 'refused']
     assert [(one['case'], one['problems']) for one in refused] == [*((name, [why]) for name, why in found.items())]
 
 
@@ -221,14 +221,14 @@ def test_a_solve_that_was_stopped_with_a_solution_is_answered(bags):
         ('optimal', True),
         ('time_limit', True),
     ]
-    assert effects.answered(warehouse) == ['large', 'small']
+    assert differences.answered(warehouse) == ['large', 'small']
 
 
 def test_a_solve_without_a_solution_is_not_answered(bags):
     packed(bags / 'runs' / 'none', room=-1.0)
     warehouse = Warehouse(Project(bags), bags / 'runs')
     assert warehouse.query("select status, answered from cases where run = 'none'").rows() == [('infeasible', False)]  # fmt: skip
-    assert effects.answered(warehouse) == ['large', 'small']
+    assert differences.answered(warehouse) == ['large', 'small']
 
 
 def test_what_the_spec_has_whole_is_whole(bags):
@@ -248,11 +248,11 @@ def test_solves_that_are_cut_in_other_ways_are_drawn_together(bags):
     assert dict(rows.select('run', 'value').iter_rows()) == {'draws': 15.0, 'large': 16.0, 'small': 12.0}
     found = entries.read(project, folder)
     assert next(one for one in found['entries'] if one.table == 'primal.take').dims == ['draw', 'item']
-    assert [(one['name'], one['swept'], one['labels']) for one in found['dimensions']] == [
+    assert [(one['name'], one['is_axis'], one['labels']) for one in found['dimensions']] == [
         ('item', False, ITEMS),
         ('draw', True, [1, 2]),
     ]
-    apart = runs.compare(project, folder, 'small', 'draws')
+    apart = differences.compare(project, folder, 'small', 'draws')
     assert apart['records'].height == 3, 'one solve and two, none of which is another'
     assert apart['sources']['room'].height == 3, 'and one room and two'
 
@@ -271,7 +271,7 @@ def test_a_rolling_horizon_has_what_each_window_decides_for_good(tmp_path: Path)
 
 
 def test_two_archives_are_compared_by_their_rows(sacks):
-    found = runs.compare(Project(sacks), sacks / 'runs', 'small', 'large')
+    found = differences.compare(Project(sacks), sacks / 'runs', 'small', 'large')
     assert {name: rows.rows() for name, rows in found['sources'].items()} == {'room': [(5.0, 7.0)]}, (
         'and no other input'
     )
@@ -284,7 +284,7 @@ def test_inputs_with_other_columns_have_no_row_in_common(bags):
     shutil.copytree(folder / 'small', folder / 'numbered')
     changed(folder / 'numbered', 'sources/worth.parquet', lambda rows: rows.with_columns(item=pl.int_range(pl.len())))
     changed(folder / 'numbered', 'sources/item.parquet', lambda rows: rows.with_columns(item=pl.int_range(pl.len())))
-    found = runs.compare(Project(bags), folder, 'small', 'numbered')['sources']
+    found = differences.compare(Project(bags), folder, 'small', 'numbered')['sources']
     assert {name: rows.height for name, rows in found.items()} == {'item': 8, 'worth': 8}, 'the four of each'
 
 
@@ -293,9 +293,9 @@ def test_an_archive_beside_the_scenarios_is_more_cases(dispatch, tmp_path: Path)
     asked, _ = solve(project, only('base'), runs=folder)
     packed(folder / 'sack')
     shutil.copytree(folder / asked.run, folder / 'theirs')
-    states = {one['case']: one['state'] for one in runs.status(project, folder)}
+    states = {one['case']: one['state'] for one in runs.states(project, folder)}
     assert states == {
-        'base': 'current', 'impossible': 'unsolved', 'peak': 'unsolved', 'sack': 'given', 'theirs base': 'given',
+        'base': 'current', 'impossible': 'unsolved', 'peak': 'unsolved', 'sack': 'imported', 'theirs base': 'imported',
     }  # fmt: skip
     assert Warehouse(project, folder).order == ['base', 'impossible', 'peak', 'sack', 'theirs base']
     against = 'title: Change\ntiles:\n  - {title: t, show: p, mark: bar, x: unit, color: scenario, over: {time: sum}, against: theirs base}'
@@ -351,7 +351,7 @@ def test_a_run_that_specsolve_no_longer_reads_is_solved_again(dispatch, tmp_path
     project, folder = dispatch({}), tmp_path / 'runs'
     first, _ = solve(project, only('base'), runs=folder)
     (folder / first.run / 'answer' / 'format.json').write_text('{"layout": 1}')
-    states = {one['case']: one['state'] for one in runs.status(project, folder)}
+    states = {one['case']: one['state'] for one in runs.states(project, folder)}
     assert (states['base'], states[first.run]) == ('unsolved', 'refused')
     again, solved = solve(project, only('base'), runs=folder)
     assert (again.run, solved) == (first.run, True), 'the question is the same'
@@ -380,18 +380,18 @@ def test_a_draft_has_the_archives_too(home, sacks):
     assert (folder / 'theirs' / 'spec.yaml').is_file(), 'and dropping the draft leaves the project its own'
 
 
-def test_an_archive_that_is_put_in_the_place_of_another_is_worked_out_again(bags):
+def test_an_archive_that_is_put_in_the_place_of_another_is_evaluated_again(bags):
     folder = bags / 'runs'
     sums = 'select sum(value) as n from evaluate."worth * take" where run = \'small\''
     assert Warehouse(Project(bags), folder).query(sums)['n'].to_list() == [12.0]
-    before = runs.state(folder)
+    before = runs.fingerprint(folder)
     shutil.rmtree(folder / 'small')
     shutil.copytree(folder / 'large', folder / 'small')
-    assert runs.state(folder) != before
+    assert runs.fingerprint(folder) != before
     assert Warehouse(Project(bags), folder).query(sums)['n'].to_list() == [16.0]
 
 
-def test_what_is_worked_out_is_kept_beside_the_archives(bags):
+def test_what_is_evaluated_is_kept_beside_the_archives(bags):
     Warehouse(Project(bags), bags / 'runs').query('from evaluate."worth * take"')
-    assert (bags / 'runs' / maths.KEPT / 'small').is_dir()
+    assert (bags / 'runs' / computed.FOLDER / 'small').is_dir()
     assert {one.run for one in runs.every(bags / 'runs')} == {'large', 'small'}, 'and is no archive itself'

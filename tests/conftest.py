@@ -11,7 +11,7 @@ import pytest
 import yaml
 
 from workbench import Project, solve
-from workbench.runs import asks
+from workbench.runs import own_cases
 
 PATHWAY = Path(__file__).parents[1] / 'projects' / 'pathway'
 
@@ -180,6 +180,6 @@ def gh(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
 def solved(tmp_path_factory: pytest.TempPathFactory) -> tuple[Project, Path]:
     """The pathway project as committed, with every scenario solved once for the whole session."""
     project, runs = Project(PATHWAY), tmp_path_factory.mktemp('runs')
-    for select in asks(project).values():
+    for select in own_cases(project).values():
         solve(project, select, runs=runs)
     return project, runs

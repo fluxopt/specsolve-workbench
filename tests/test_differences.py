@@ -5,8 +5,8 @@ from pathlib import Path
 import pytest
 from conftest import DISPATCH, only
 
-from workbench import dashboards, effects, query, solve
-from workbench.runs import asks, ordered
+from workbench import dashboards, differences, query, solve
+from workbench.runs import ordered, own_cases
 from workbench.warehouse import Warehouse
 
 #: Two scenarios that ask less or more of the same two units, one in which gas is the cheap one, and one without an answer.
@@ -24,11 +24,13 @@ FILES = {
 def moved(dispatch, tmp_path: Path):
     """What moves between the scenarios named, over the dispatch project with some of its files changed."""
 
-    def work(files: dict[str, str | None], *cases: str, of: str = 'quantities') -> dict[str, list[effects.Move]]:
+    def work(
+        files: dict[str, str | None], *cases: str, of: str = 'quantities'
+    ) -> dict[str, list[differences.EntryDifference]]:
         project = dispatch(FILES | files)
         for case in cases:
             solve(project, only(case), runs=tmp_path / 'runs')
-        return effects.moved(Warehouse(project, tmp_path / 'runs'), cases, of)
+        return differences.entries(Warehouse(project, tmp_path / 'runs'), cases, of)
 
     return work
 
@@ -36,9 +38,9 @@ def moved(dispatch, tmp_path: Path):
 def test_every_move_is_the_number_that_its_own_chart_draws(solved):
     project, runs = solved
     warehouse = Warehouse(project, runs)
-    cases = effects.answered(warehouse)
-    for of in effects.OF:
-        for case, moves in effects.moved(warehouse, cases, of).items():
+    cases = differences.answered(warehouse)
+    for of in differences.KINDS:
+        for case, moves in differences.entries(warehouse, cases, of).items():
             for move in moves:
                 rows = dashboards.draw(warehouse, move.tile)['rows'].to_dicts()
                 for name, value in (('base', move.before), (case, move.after)):
@@ -49,8 +51,8 @@ def test_every_move_is_the_number_that_its_own_chart_draws(solved):
 def test_a_cap_is_met_with_wind_in_place_of_gas(solved):
     project, runs = solved
     found = {
-        of: {move.tile.show: move for move in effects.moved(Warehouse(project, runs), ['base', 'carbon_cap'], of)['carbon_cap']}
-        for of in effects.OF
+        of: {move.tile.show: move for move in differences.entries(Warehouse(project, runs), ['base', 'carbon_cap'], of)['carbon_cap']}
+        for of in differences.KINDS
     }  # fmt: skip
     capex, opex, carbon = (
         found['quantities']['expression.capex'],
@@ -170,7 +172,7 @@ def test_a_number_there_is_none_of_moves_nothing(moved):
 
 def test_a_rule_that_only_one_case_has_is_told_with_its_price(solved):
     project, runs = solved
-    prices = effects.moved(Warehouse(project, runs), ['base', 'no_new_gas'], 'prices')['no_new_gas']
+    prices = differences.entries(Warehouse(project, runs), ['base', 'no_new_gas'], 'prices')['no_new_gas']
     rule = next(move for move in prices if move.tile.show == 'dual.no_new_gas')
     assert (rule.before, rule.at) == (None, {'generator': 'gas'})
     assert rule.after < 0
@@ -178,8 +180,8 @@ def test_a_rule_that_only_one_case_has_is_told_with_its_price(solved):
 
 def test_a_case_beside_itself_moves_nothing_and_one_alone_has_no_other(solved):
     warehouse = Warehouse(*solved)
-    assert effects.read(*solved, 'base', 'base')['quantities'] == []
-    assert effects.moved(warehouse, ['base'], 'quantities') == {}
+    assert differences.results(*solved, 'base', 'base')['quantities'] == []
+    assert differences.entries(warehouse, ['base'], 'quantities') == {}
 
 
 def test_the_reference_comes_first_and_what_has_no_answer_is_left_out(dispatch, tmp_path: Path):
@@ -191,12 +193,12 @@ def test_the_reference_comes_first_and_what_has_no_answer_is_left_out(dispatch, 
     warehouse = Warehouse(project, runs)
     assert ordered(project, []) == ['peak', 'base', 'dear', 'impossible', 'swap'], 'then as the source has them'
     everything = ['peak', 'base', 'swap', 'base time=2030-01-01 00:00:00']
-    assert effects.answered(warehouse) == everything, 'a part of one comes last, and impossible not at all'
-    assert effects.answered(warehouse, ['swap', 'peak', 'nope']) == ['peak', 'swap'], 'in order, whoever asks'
+    assert differences.answered(warehouse) == everything, 'a part of one comes last, and impossible not at all'
+    assert differences.answered(warehouse, ['swap', 'peak', 'nope']) == ['peak', 'swap'], 'in order, whoever asks'
 
 
 def test_the_effect_of_a_change_has_the_figures_of_both(solved):
-    found = effects.read(*solved, 'base', 'no_new_gas')
+    found = differences.results(*solved, 'base', 'no_new_gas')
     figures = {row['scenario']: row['cost'] for row in found['figures'].to_dicts()}
     assert figures.keys() == {'one', 'other'} and figures['one'] < figures['other']
     assert found['quantities'] and found['prices']
@@ -207,17 +209,17 @@ def test_a_run_without_an_answer_has_no_effect_to_tell(dispatch, tmp_path: Path)
     for scenario in ('base', 'impossible'):
         solve(project, only(scenario), runs=tmp_path / 'runs')
     nothing = {'figures': None, 'quantities': [], 'prices': []}
-    assert effects.read(project, tmp_path / 'runs', 'base', 'impossible') == nothing
+    assert differences.results(project, tmp_path / 'runs', 'base', 'impossible') == nothing
 
 
 def test_a_project_without_figures_has_the_objective_and_a_sweep_has_none(dispatch, pathway, solved, tmp_path: Path):
     project = dispatch({})
     for scenario in ('base', 'peak', 'impossible'):
         solve(project, only(scenario), runs=tmp_path / 'runs')
-    rows = effects.figures(Warehouse(project, tmp_path / 'runs')).sort('scenario').rows()
+    rows = differences.figures(Warehouse(project, tmp_path / 'runs')).sort('scenario').rows()
     assert rows == [('base', pytest.approx(3620)), ('peak', pytest.approx(5731))], 'no row for what has no answer'
     without = pathway({'dashboards/overview.yaml': None})
-    assert effects.figures(Warehouse(without, solved[1])) is None, 'four objectives are not one figure'
+    assert differences.figures(Warehouse(without, solved[1])) is None, 'four objectives are not one figure'
 
 
 def test_the_parts_of_the_cost_add_up_to_it(solved):
@@ -229,16 +231,15 @@ def test_the_parts_of_the_cost_add_up_to_it(solved):
         runs=runs,
     )
     assert parts['parts'].to_list() == pytest.approx(parts['cost'].to_list())
-    assert set(parts['scenario']) == set(asks(project))
+    assert set(parts['scenario']) == set(own_cases(project))
 
 
-def test_what_was_given_otherwise_is_told_once_and_short(solved):
+def test_an_input_that_differs_says_where_and_by_how_much(solved):
     warehouse = Warehouse(*solved)
-    given = effects.given(warehouse, effects.answered(warehouse))
-    assert {name: [effects.told(one) for one in some] for name, some in given.items()} == {
-        'carbon_cap': ['cap: 4 of 4 rows'],
-        'cheap_solar': ['invest, generator solar: x 0.6'],
-        'high_demand': ['load: 216 of 288 rows'],
+    assert differences.inputs(warehouse, differences.answered(warehouse)) == {
+        'carbon_cap': [differences.InputDifference('cap', 4, 4, {})],
+        'cheap_solar': [differences.InputDifference('invest', 4, 12, {'generator': 'solar'}, times=pytest.approx(0.6))],
+        'high_demand': [differences.InputDifference('load', 216, 288, {})],
         'no_new_gas': [],
     }, 'and what differs by a rule of the model alone has no other input'
 
@@ -246,4 +247,4 @@ def test_what_was_given_otherwise_is_told_once_and_short(solved):
 def test_scenarios_that_were_solved_as_one_have_no_objective_each(dispatch, tmp_path: Path):
     project = dispatch({})
     solve(project, only('base', 'peak'), runs=tmp_path / 'runs')
-    assert effects.figures(Warehouse(project, tmp_path / 'runs')) is None
+    assert differences.figures(Warehouse(project, tmp_path / 'runs')) is None
