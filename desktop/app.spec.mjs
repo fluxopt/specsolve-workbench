@@ -16,17 +16,24 @@ test.beforeAll(async () => {
   writeFileSync(join(work, 'data', 'settings.json'), JSON.stringify({ agent: 'some-agent --quietly' }))
   // Chromium has no sandbox for root, which is who runs in a container.
   const asked = process.getuid?.() === 0 ? ['--no-sandbox'] : []
+  // Set here and not handed over below, since the recording of a failed test has all that is handed over.
+  process.env.WORKBENCH_HOME = join(work, 'machine')
   app = await _electron.launch({
     ...(program ? { executablePath: program } : {}),
     args: [...(program ? [] : [import.meta.dirname]), `--user-data-dir=${join(work, 'data')}`, ...asked],
-    env: { ...process.env, WORKBENCH_HOME: join(work, 'machine') },
   })
   // The process that Playwright has is a shell on Windows, and the app goes on without it.
   running = await app.evaluate(() => process.pid)
   page = await app.firstWindow()
+  // What `trace` in the settings records is a browser's page, and this is none.
+  await app.context().tracing.start({ screenshots: true, snapshots: true })
   // Whether to leave a page is for the app to ask. Without this Playwright answers it.
   page.on('dialog', () => {})
   page.on('pageerror', (error) => expect.soft(error.message, 'an uncaught error on the page').toBe(''))
+})
+test.afterEach(async () => {
+  const { status, expectedStatus } = test.info()
+  if (status !== expectedStatus) await app.context().tracing.stop({ path: test.info().outputPath('app.zip') })
 })
 test.afterAll(() => {
   if (running) process.kill(running, 'SIGKILL')
@@ -61,6 +68,7 @@ test('it solves, with what is packed in it', async () => {
   await expect.poll(solved, { message: 'every case has a run', timeout: 90_000 }).toBe(5)
   await expect(page.locator('.board-page svg').first()).toBeVisible()
   await expect(page.getByRole('link', { name: 'All that differs' }), 'the board grows until each case is compared').toHaveCount(4, { timeout: 60_000 })
+  await expect(page.locator('.board-page .waiting'), 'and until its charts have each of them').toHaveCount(0)
 })
 
 test('a board is a PDF of one page, as large as the board', async () => {
