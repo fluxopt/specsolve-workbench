@@ -73,6 +73,13 @@ jobs:
         run: $([ "$RUNNER_OS" = Linux ] && echo xvfb-run -a) npm test
         env:
           WORKBENCH_APP: ${{ github.workspace }}/desktop/${{ matrix.app }}
+      - name: Keep what a failed test has recorded
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: failed-tests-${{ runner.os }}
+          path: desktop/test-results
+          if-no-files-found: ignore
       - uses: actions/upload-artifact@v4
         with:
           name: specsolve-workbench-${{ runner.os }}
