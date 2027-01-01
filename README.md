@@ -44,7 +44,11 @@ ends in a pull request.
 
 ## Start
 
-You need [uv](https://docs.astral.sh/uv/), Git, and Node 22 or later for the first build of the page.
+[Download the app](https://github.com/fluxopt/specsolve-workbench/releases) for Windows, for Debian and
+Ubuntu, or for a Mac with an Apple chip. It needs neither Python nor Node. It is not signed, so Windows
+and macOS warn you, and [The app](docs/app.md#open-it) has the way past that.
+
+Or run it from a clone, in the browser. You need [uv](https://docs.astral.sh/uv/), Git, and Node 22 or later for the first build of the page.
 
 ```bash
 git clone https://github.com/fluxopt/specsolve-workbench
@@ -58,8 +62,7 @@ uv run workbench serve --project ../my-study --open
 
 There are three examples. `trade` has nine zones with 15 lines between them, and invented numbers.
 `regions` has ten regions with batteries, over the 8,760 hours of a year. `pathway` plans which plants
-to build in 2030, 2035, 2040 and 2045. To work in a window instead of the browser, build
-[the app](docs/app.md) for Linux, macOS or Windows.
+to build in 2030, 2035, 2040 and 2045.
 
 ## Open your own results
 
@@ -119,5 +122,3 @@ review. [Agents](docs/drafts.md#agents) has the command.
 | [Drafts and agents](docs/drafts.md) | a change on a branch, until it is a pull request |
 | [The app](docs/app.md) | the page in a window of its own |
 | [Work on the workbench](docs/develop.md) | its words, its tests, and what is not here yet |
-
-There is no release, so the workbench runs from a clone of this repository.
