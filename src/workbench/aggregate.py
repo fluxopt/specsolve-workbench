@@ -65,7 +65,7 @@ class Drawn:
         instead: The expression that counts each label as often as the model does, where these numbers do not.
         derived_unit: What the numbers are in, or ``''`` where ``units`` do not say enough to know.
         duration_unit: What the ``duration`` of a duration curve is in, or ``''`` where it counts labels.
-        is_rate: Whether the math has it as a price or a share, which do not add up.
+        is_rate: Whether the numbers of a map are prices or shares, which have a shade and no size.
     """
 
     rows: pl.DataFrame
@@ -214,7 +214,8 @@ class _Drawing:
             notes += self._unchanged(rows, self.tile.against)
         missed, instead = self._missed_counts()
         notes = [*notes, *missed, *unknown]
-        return Drawn(rows, self._description(unit), notes, instead, unit, duration_unit, self._never_adds(self.tile.x))
+        is_rate = self.tile.mark == 'map' and self._never_adds(self.tile.x)
+        return Drawn(rows, self._description(unit), notes, instead, unit, duration_unit, is_rate)
 
     def _missed_counts(self) -> tuple[list[str], str | None]:
         """What to say where the model counts a label for more than one, and the expression that does so too."""
@@ -242,7 +243,7 @@ class _Drawing:
         """
         if reference not in self.warehouse.cases:
             raise ProjectError(
-                f"'{reference}' has no run yet, so there is nothing to hold the others against. Solve it first"
+                f"'{reference}' has no run yet, so there is nothing to compare the others with. Solve it first"
             )
         compared, keys = sql.name(self.compared), [column for column in columns if column != self.compared]
         on = sql.names(columns)
@@ -259,9 +260,9 @@ class _Drawing:
         )
         n, before, after = found.row(0)
         if n == 0:
-            raise ProjectError(f"There is nothing here to hold against '{reference}'. Choose another case")
+            raise ProjectError(f"There is nothing here to compare with '{reference}'. Choose another case")
         if before == 0:
-            raise ProjectError(f"'{reference}' has no such number, so there is nothing to hold the others against")
+            raise ProjectError(f"'{reference}' has no such number, so there is nothing to compare the others with")
         is_rate = any(self.table in one.rates for one in self.natures)
         change = 'after - before' if is_rate else 'coalesce(after, 0) - coalesce(before, 0)'
         changed = f'select {on}, if(abs({change}) <= {SAME} * most, 0, {change}) as value from ({both})' + (

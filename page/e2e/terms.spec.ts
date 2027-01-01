@@ -29,7 +29,7 @@ const zero = async (page: Page) => {
 test('a balance is supply above zero and use below it, in the colours that both have elsewhere', async ({ page }) => {
   await page.goto('/#/explore?show=p&case=base')
   const gas = await colourOf(page.getByRole('list', { name: 'tech' }).getByRole('listitem').filter({ hasText: 'gas' }))
-  await page.getByRole('region', { name: 'Equations' }).getByRole('link', { name: /^balance/ }).click()
+  await page.getByRole('region', { name: 'Balances' }).getByRole('link', { name: /^balance/ }).click()
   await expect(page.locator('main')).toContainText('What goes in is above zero, and what goes out is below it.')
   await expect(legend(page)).toHaveText(['solar', 'wind', 'hydro', 'gas', 'discharge', 'charge', 'shed', 'load'])
   expect(await colourOf(legend(page).filter({ hasText: 'gas' })), 'gas has one colour').toBe(gas)
@@ -85,17 +85,17 @@ test('a button draws how far each case is from the first, and again what each ha
   await expect(page.locator('main figure svg').first()).not.toContainText('change')
 })
 
-test('one case alone is held against the first of the others, and against none that is not there', async ({ page }) => {
+test('one case alone is compared with the first of the others, and with none that is not there', async ({ page }) => {
   await page.goto('/#/explore?show=dual.balance&case=dear_gas')
   await change(page).click()
   await expect(page.locator('main')).toContainText('Shown is the change from base.')
   await expect(page.locator('main figure')).toHaveCount(1)
   await page.getByRole('region', { name: 'Variables' }).getByRole('link', { name: /^p/ }).first().click()
-  await expect(page.locator('main'), 'the next quantity is held against it too').toContainText('Nothing here differs from base.')
+  await expect(page.locator('main'), 'the next quantity is compared with it too').toContainText('Nothing here differs from base.')
   await page.goto('/#/explore?show=p&case=dear_gas&against=nope')
   await expect(change(page)).toHaveAttribute('aria-pressed', 'false')
   await page.goto('/#/explore?show=p&case=base&against=base')
-  await expect(page.getByRole('button', { name: 'Change from dear_gas' }), 'nor is a case held against itself').toHaveAttribute('aria-pressed', 'false')
+  await expect(page.getByRole('button', { name: 'Change from dear_gas' }), 'nor is a case compared with itself').toHaveAttribute('aria-pressed', 'false')
 })
 
 test('what an entry is used by names each rule once', async ({ page }) => {
@@ -113,13 +113,13 @@ test('a map of a change is grey where nothing changes, and says more and less in
   await expect(page.locator('main .scale i.around'), 'prices alone go from the lowest to the highest').toHaveCount(0)
 })
 
-test('a change goes on a board, where it is still one, and its file says against what', async ({ page, request }) => {
+test('a change goes on a dashboard, where it is still one, and its file says against what', async ({ page, request }) => {
   await page.goto('/#/explore?show=dual.balance&mark=bar&x=bus&over.snapshot=mean&case=dear_gas&against=base')
   await expect(page.locator('main')).toContainText('Shown is the change from base.')
-  await page.getByRole('button', { name: 'Add to board' }).click()
-  await page.getByLabel('Title of a new board').fill('Held against')
+  await page.getByRole('button', { name: 'Add to dashboard' }).click()
+  await page.getByLabel('Title of a new dashboard').fill('Held against')
   await page.getByRole('button', { name: 'Create' }).click()
-  await expect(page).toHaveURL(/boards\/held-against/)
+  await expect(page).toHaveURL(/dashboards\/held-against/)
   await expect(page.locator('.tile')).toContainText('Shown is the change from base.')
   const { tiles } = await (await request.get('/api/dashboards/held-against')).json()
   expect(tiles.map((one: { against: string; title: string }) => [one.against, /, change from base$/.test(one.title)])).toEqual([['base', true]])

@@ -216,11 +216,11 @@ test('a feature that is let go before the page has drawn the last of its way is 
   await expect(column(page, 'year')).toContainText('Colour')
 })
 
-test('cases are ticked in the menu too, and are never put together', async ({ page }) => {
+test('cases are ticked in the menu too, and are never aggregated', async ({ page }) => {
   await page.goto(COLOURED)
   await open(page, 'scenario')
   await expect(row(page, 'scenario as').getByRole('button')).toHaveCount(3)
-  await expect(row(page, 'scenario as')).toContainText('Cases are never put together. Choose one alone to take them off the chart.')
+  await expect(row(page, 'scenario as')).toContainText('Cases are never aggregated. Choose one alone to take them off the chart.')
   await list(page)
   await values(page).getByText('cheap_solar', { exact: true }).click()
   await expect(tick(page, 'cheap_solar')).toHaveAttribute('aria-pressed', 'true')
@@ -252,8 +252,8 @@ test.describe('by finger', () => {
     const asked = new Promise<void>((resolve) => (answer = resolve))
     await page.route('**/api/changes?*', async (route) => {
       await asked
-      const files = Array.from({ length: 35 }, (_, at) => ({ path: `dashboards/${at}.yaml`, state: 'added', diff: [], left: 0 }))
-      await route.fulfill({ json: { commit: 'abc', branch: false, files, cases: [], boards: [] } })
+      const files = Array.from({ length: 35 }, (_, at) => ({ path: `dashboards/${at}.yaml`, state: 'added', diff: [], more: 0 }))
+      await route.fulfill({ json: { commit: 'abc', branch: false, files, cases: [], dashboards: [] } })
     })
     await page.goto(COLOURED)
     await expect(page.locator('main figure')).toHaveCount(2)
@@ -274,7 +274,7 @@ test('a case keeps its colour when another goes', async ({ page }) => {
   await put(page, 'year', 'year as', 'X axis')
   await expect(tick(page, 'base')).toHaveAttribute('aria-pressed', 'false')
   await expect(tick(page, 'carbon_cap'), 'the last case stays').toBeDisabled()
-  await page.goto('/#/boards/pathway?case=carbon_cap')
+  await page.goto('/#/dashboards/pathway?case=carbon_cap')
   await expect(region(page, 'Emissions').locator('path[stroke="var(--orange)"]')).toHaveCount(1)
   await expect(region(page, 'Emissions').locator('path[stroke="var(--blue)"]')).toHaveCount(0)
 })
@@ -489,35 +489,35 @@ test('an infeasible case says which constraints exclude a solution', async ({ pa
 })
 
 test('a menu longer than the screen scrolls beside its button, and its last field stays in reach', async ({ page }) => {
-  const boards = Object.fromEntries(Array.from({ length: 60 }, (_, at) => [`board-${at}`, `Board ${at}`]))
+  const dashboards = Object.fromEntries(Array.from({ length: 60 }, (_, at) => [`dashboard-${at}`, `Dashboard ${at}`]))
   await page.route('**/api/project', async (route) => {
     const response = await route.fetch()
-    await route.fulfill({ response, json: { ...(await response.json()), dashboards: boards } })
+    await route.fulfill({ response, json: { ...(await response.json()), dashboards: dashboards } })
   })
   await page.goto('/#/explore?show=emissions')
-  const opener = page.getByRole('button', { name: 'Add to board' })
+  const opener = page.getByRole('button', { name: 'Add to dashboard' })
   await opener.click()
-  await expect(page.getByLabel('Title of a new board')).toBeInViewport({ ratio: 1 })
+  await expect(page.getByLabel('Title of a new dashboard')).toBeInViewport({ ratio: 1 })
   const [button, menu] = [(await opener.boundingBox())!, (await page.locator('.pop').boundingBox())!]
   expect(menu.y, 'it does not cover its button').toBeGreaterThanOrEqual(button.y + button.height)
   expect(menu.y + menu.height, 'and ends on the screen').toBeLessThanOrEqual(page.viewportSize()!.height)
   await page.getByRole('button', { name: 'Create' }).click({ trial: true })
-  await page.getByRole('button', { name: 'Board 59', exact: true }).scrollIntoViewIfNeeded()
-  await expect(page.getByRole('button', { name: 'Board 59', exact: true })).toBeInViewport()
+  await page.getByRole('button', { name: 'Dashboard 59', exact: true }).scrollIntoViewIfNeeded()
+  await expect(page.getByRole('button', { name: 'Dashboard 59', exact: true })).toBeInViewport()
   await page.unrouteAll({ behavior: 'ignoreErrors' })
 })
 
-test('a chart goes on a new board, which is a file that the review shows', async ({ page }) => {
+test('a chart goes on a new dashboard, which is a file that the review shows', async ({ page }) => {
   await page.goto('/#/explore?show=emissions&mark=line&x=year&color=scenario&case=base&case=carbon_cap')
-  await page.getByRole('button', { name: 'Add to board' }).click()
-  await page.getByLabel('Title of a new board').fill('For the council')
+  await page.getByRole('button', { name: 'Add to dashboard' }).click()
+  await page.getByLabel('Title of a new dashboard').fill('For the council')
   await page.getByRole('button', { name: 'Create' }).click()
-  await expect(page).toHaveURL(/boards\/for-the-council/)
+  await expect(page).toHaveURL(/dashboards\/for-the-council/)
   await page.getByLabel('Title of CO2 released').fill('Our CO2')
   await expect(page.getByText('Your changes are not in')).toBeVisible()
   await tab(page, 'Explore').click()
   await region(page, 'Variables').getByRole('link', { name: /^total/ }).click()
-  await page.getByRole('button', { name: 'Add to board' }).click()
+  await page.getByRole('button', { name: 'Add to dashboard' }).click()
   await page.getByRole('button', { name: 'For the council' }).click()
   const second = 'Capacity standing after this period’s build, and what the next period inherits'.replace('’', "'")
   await expect(region(page, 'Our CO2'), 'the title that is not saved yet outlives the new tile').toBeVisible()
@@ -528,7 +528,7 @@ test('a chart goes on a new board, which is a file that the review shows', async
   await region(page, 'Our CO2').getByRole('button', { name: 'Open' }).click()
   await page.getByRole('button', { name: 'Bars', exact: true }).click()
   await page.getByRole('button', { name: 'Update “Our CO2”' }).click()
-  await expect(page).toHaveURL(/boards\/for-the-council/)
+  await expect(page).toHaveURL(/dashboards\/for-the-council/)
   await page.reload()
   await expect(page.locator('.tile')).toHaveCount(2)
   await expect(page.locator('.tile').last()).toHaveAttribute('aria-label', 'Our CO2')
@@ -536,19 +536,19 @@ test('a chart goes on a new board, which is a file that the review shows', async
   const written = region(page, 'What it writes')
   await expect(written).toContainText('dashboards/for-the-council.yaml')
   await expect(written).toContainText('+    mark: grouped')
-  await expect(written.locator('details', { hasText: 'for-the-council' }), 'the board follows the cases that are ticked, rather than naming two').not.toContainText('carbon_cap')
+  await expect(written.locator('details', { hasText: 'for-the-council' }), 'the dashboard follows the cases that are ticked, rather than naming two').not.toContainText('carbon_cap')
 })
 
-test('a board that somebody else has written meanwhile is not overwritten', async ({ page, request }) => {
+test('a dashboard that somebody else has written meanwhile is not overwritten', async ({ page, request }) => {
   const tile = { title: 'CO2', show: 'emissions', mark: 'line', x: 'year', color: 'scenario' }
-  const board = { digest: null, title: 'Shared', filters: { scenario: 'many' }, tiles: [{ tile }, { tile: { ...tile, title: 'Again' } }] }
-  const { digest } = await (await request.put('/api/dashboards/shared', { data: board })).json()
-  await page.goto('/#/boards/shared')
+  const dashboard = { digest: null, title: 'Shared', filters: { scenario: 'many' }, tiles: [{ tile }, { tile: { ...tile, title: 'Again' } }] }
+  const { digest } = await (await request.put('/api/dashboards/shared', { data: dashboard })).json()
+  await page.goto('/#/dashboards/shared')
   await region(page, 'Again').hover()
   await page.getByRole('button', { name: 'More for Again' }).click()
   await page.getByRole('button', { name: 'Remove' }).click()
   await expect(region(page, 'Again')).toHaveCount(0)
-  expect((await request.put('/api/dashboards/shared', { data: { ...board, digest, tiles: [{ tile: { ...tile, title: 'Theirs' } }] } })).ok()).toBe(true)
+  expect((await request.put('/api/dashboards/shared', { data: { ...dashboard, digest, tiles: [{ tile: { ...tile, title: 'Theirs' } }] } })).ok()).toBe(true)
   expectRefusal(page)
   await page.getByRole('button', { name: 'Save', exact: true }).click()
   await expect(page.getByText('which has changed in the meantime')).toBeVisible()
@@ -557,8 +557,8 @@ test('a board that somebody else has written meanwhile is not overwritten', asyn
   await expect(page.getByText('which has changed in the meantime')).toHaveCount(0)
 })
 
-test('a board is cut by its filters, with the numbers behind each chart', async ({ page }) => {
-  await page.goto('/#/boards/dispatch?case=base&case=carbon_cap')
+test('a dashboard is cut by its filters, with the numbers behind each chart', async ({ page }) => {
+  await page.goto('/#/dashboards/dispatch?case=base&case=carbon_cap')
   await expect(region(page, 'Output').locator('figure')).toHaveCount(3)
   await page.getByRole('button', { name: '2045', exact: true }).click()
   await expect(page).toHaveURL(/year=2045/)
@@ -595,7 +595,7 @@ test('an entry says what it is made from, down to the file of an input', async (
   await expect(details).toContainText('from raw.load_shape')
 })
 
-test('the model is read as maths and as YAML', async ({ page }) => {
+test('the model is read as math and as YAML', async ({ page }) => {
   await page.goto('/#/model')
   await expect(page.locator('main .katex').first()).toBeVisible()
   await expect(page.locator('main').getByText('no_new_gas').first()).toBeVisible()
@@ -606,7 +606,7 @@ test('the model is read as maths and as YAML', async ({ page }) => {
   await expect(yaml, 'it is changed as a file').toHaveAttribute('aria-readonly', 'true')
 })
 
-test('a query becomes a chart, and a view goes on a board', async ({ page }) => {
+test('a query becomes a chart, and a view goes on a dashboard', async ({ page }) => {
   await page.goto('/#/sql')
   await page.getByLabel('Query').fill('select scenario, year, sum(value) as mw from total group by all order by scenario desc, mw desc')
   await page.getByRole('button', { name: 'Run' }).click()
@@ -622,7 +622,7 @@ test('a query becomes a chart, and a view goes on a board', async ({ page }) => 
   await expect(page.getByText('views/your_view.sql')).toBeAttached()
   await page.getByText('Tables', { exact: true }).click()
   await page.getByRole('button', { name: 'headline', exact: true }).click()
-  await expect(page.getByRole('button', { name: 'Add to board' })).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Add to dashboard' })).toBeVisible()
 })
 
 test('a query that is refused says why', async ({ page }) => {
@@ -633,7 +633,7 @@ test('a query that is refused says why', async ({ page }) => {
   await expect(page.getByRole('alert')).toContainText('Write one SELECT')
 })
 
-for (const path of ['boards/overview', 'explore?show=p', 'explore?show=total&mark=table', 'boards/pathway', 'boards/dispatch', 'review', 'review?since=cases', 'model', 'model?as=files', 'model?as=files&file=data/scenario.csv', 'sql'])
+for (const path of ['dashboards/overview', 'explore?show=p', 'explore?show=total&mark=table', 'dashboards/pathway', 'dashboards/dispatch', 'review', 'review?since=cases', 'model', 'model?as=files', 'model?as=files&file=data/scenario.csv', 'sql'])
   test(`a phone has ${path} without scrolling sideways`, async ({ page }) => {
     await page.setViewportSize({ width: 390, height: 844 })
     await page.goto(`/#/${path}`)

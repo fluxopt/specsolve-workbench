@@ -97,7 +97,7 @@ def test_a_dashboard_without_a_choice_left_says_what_to_choose(sometimes, tmp_pa
     }
     project = write(project.root, dashboard)
     (tile,) = dashboards.read(project, 'b', {'scenario': ['base']}, runs=runs)['tiles']
-    assert tile['problem'] == "There is nothing here to hold against 'base'. Choose another case"
+    assert tile['problem'] == "There is nothing here to compare with 'base'. Choose another case"
     (tile,) = dashboards.read(project, 'b', {'scenario': ['peak']}, runs=runs)['tiles']
     assert tile['rows']['scenario'].unique().to_list() == ['peak'], (
         'a filter that leaves the reference out keeps it as one'
@@ -115,7 +115,7 @@ def test_a_reference_without_a_number_or_a_run_is_a_problem(sometimes, dispatch,
 @pytest.mark.parametrize(
     ('tile', 'message'),
     [
-        pytest.param({'over': {'scenario': 'max'}}, 'holds each scenario against another, so they cannot be aggregated first', id='scenarios aggregated'),
+        pytest.param({'over': {'scenario': 'max'}}, 'compares each scenario with another, so they cannot be aggregated first', id='scenarios aggregated'),
         pytest.param({'at': {'scenario': 'base'}}, "'base' is held 'against' itself", id='against itself'),
         pytest.param({'at': {'scenario': ['base']}}, "'base' is held 'against' itself", id='against itself, as a list'),
     ],

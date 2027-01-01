@@ -1,4 +1,4 @@
-/** Where the tiles of a board are: from what its file says to the grid on screen, and back once one of them was moved. */
+/** Where the tiles of a dashboard are: from what its file says to the grid on screen, and back once one of them was moved. */
 import { moveElement, verticalCompactor, type LayoutItem } from 'react-grid-layout/core'
 
 import type { Tile } from './api'
@@ -21,7 +21,7 @@ export type Box = Pick<LayoutItem, 'i' | 'x' | 'y' | 'w' | 'h'>
 export const rowsFor = (pixels: number) => Math.ceil((pixels + GAP) / (ROW + GAP))
 export const pixelsOf = (rows: number) => rows * (ROW + GAP) - GAP
 
-/** Half of the board, or all of it for a table and for what is drawn once per label. */
+/** Half of the dashboard, or all of it for a table and for what is drawn once per label. */
 const usual = ({ facet, mark }: Boxed['tile']) => (facet !== null || mark === 'table' ? COLUMNS : COLUMNS / 2)
 /** Beside the tile before, which ends at column *end*, where there is room. */
 const flowing = (end: number, width: number) => (end + width <= COLUMNS ? end : 0)

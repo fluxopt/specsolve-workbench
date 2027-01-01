@@ -4,12 +4,10 @@ import { join } from 'node:path'
 
 import { defineConfig } from '@playwright/test'
 
+/** The projects that `e2e/serve.sh` has, each at the next port from 8765 on. All tests share them, and none can count on being the first. */
+const PROJECTS = ['pathway', 'year', 'model', 'draft', 'trade', 'archives', 'projects']
+
 /**
- * The built page over the pathway project, with runs of its own that every test shares and none can count on being first to,
- * and over a year of hours, which `year.spec.ts` is about. `model.spec.ts` changes the model of a copy of its own,
- * and `draft.spec.ts` has drafts of another, with a stand-in for an agent. `flows.spec.ts` has zones that trade,
- * and `archives.spec.ts` a folder with nothing but what something else has solved. `projects.spec.ts` starts without any project.
- *
  * A busy machine takes seconds to answer, so an expectation waits for longer than it has to where nothing else is running.
  * It is New York here and in the browser, because in UTC a time that is read in the wrong zone looks right.
  */
@@ -22,13 +20,9 @@ export default defineConfig({
   retries: 0,
   expect: { timeout: 15_000 },
   use: { baseURL: 'http://localhost:8765', actionTimeout: 10_000, timezoneId: process.env.TZ },
-  webServer: [
-    { command: 'sh e2e/serve.sh', url: 'http://localhost:8765/api/project', timeout: 120_000 },
-    { command: 'sh e2e/serve-year.sh', url: 'http://localhost:8766/api/project', timeout: 120_000 },
-    { command: 'sh e2e/serve-model.sh', url: 'http://localhost:8767/api/project', timeout: 120_000 },
-    { command: 'sh e2e/serve-draft.sh', url: 'http://localhost:8768/api/project', timeout: 120_000 },
-    { command: 'sh e2e/serve-trade.sh', url: 'http://localhost:8769/api/project', timeout: 120_000 },
-    { command: 'sh e2e/serve-archives.sh', url: 'http://localhost:8770/api/project', timeout: 120_000 },
-    { command: 'sh e2e/serve-projects.sh', url: 'http://localhost:8771/api/projects', timeout: 120_000 },
-  ],
+  webServer: PROJECTS.map((name, at) => ({
+    command: `sh e2e/serve.sh ${name} ${8765 + at}`,
+    url: `http://localhost:${8765 + at}/api/project${name === 'projects' ? 's' : ''}`,
+    timeout: 120_000,
+  })),
 })

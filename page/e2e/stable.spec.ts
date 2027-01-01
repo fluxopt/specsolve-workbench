@@ -15,13 +15,13 @@ test('an answer that cannot be drawn takes the chart alone', async ({ page }) =>
   await expect(page.getByRole('alert')).toHaveCount(0)
 })
 
-test('one tile of a board stops, and the others are drawn', async ({ page }) => {
+test('one tile of a dashboard stops, and the others are drawn', async ({ page }) => {
   await page.route('**/api/dashboards/pathway?*', async (route) => {
-    const board = await (await route.fetch()).json()
-    board.tiles[1].columns = null
-    await route.fulfill({ json: board })
+    const dashboard = await (await route.fetch()).json()
+    dashboard.tiles[1].columns = null
+    await route.fulfill({ json: dashboard })
   })
-  await page.goto('/#/boards/pathway')
+  await page.goto('/#/dashboards/pathway')
   await expect(page.getByRole('region', { name: 'Emissions', exact: true }).getByRole('alert')).toContainText('This tile could not be drawn.')
   await expect(page.getByRole('region', { name: 'Standing capacity' }).locator('figure').first()).toBeVisible()
   await expect(page.getByRole('alert')).toHaveCount(1)
@@ -36,7 +36,7 @@ test('while the server is away the page says so, keeps what it has, and reads on
   await expect(page.getByRole('alert'), 'nothing is broken, it only waits').toHaveCount(0)
   await expect(page.getByRole('heading', { name: 'emissions', level: 1 })).toBeVisible()
   await expect(page.locator('main figure'), 'the chart of p does not stand under the name of emissions').toHaveCount(0)
-  await tab(page, 'Boards').click()
+  await tab(page, 'Dashboards').click()
   await page.unroute('**/api/**')
   await expect(page.locator('main figure').first()).toBeVisible()
   await expect(away(page)).toHaveCount(0)
@@ -70,18 +70,18 @@ test('what changed while the server was away is read once it is back', async ({ 
 })
 
 test('a change that did not reach the server says so, and is still there to save', async ({ page }) => {
-  await page.goto('/#/boards/dispatch')
-  await page.getByRole('textbox', { name: 'Title of the board' }).fill('Running')
+  await page.goto('/#/dashboards/dispatch')
+  await page.getByRole('textbox', { name: 'Title of the dashboard' }).fill('Running')
   await page.route('**/api/**', (route) => route.abort())
   await page.getByRole('button', { name: 'Save', exact: true }).click()
   await expect(page.getByRole('alert')).toHaveText('The server does not answer. Try again once it is back.')
-  await expect(page.getByRole('textbox', { name: 'Title of the board' })).toHaveValue('Running')
+  await expect(page.getByRole('textbox', { name: 'Title of the dashboard' })).toHaveValue('Running')
   await page.unroute('**/api/**')
   await expect(away(page)).toHaveCount(0)
-  await expect(page.getByRole('textbox', { name: 'Title of the board' })).toHaveValue('Running')
+  await expect(page.getByRole('textbox', { name: 'Title of the dashboard' })).toHaveValue('Running')
 })
 
-test('maths is shown as it is written where the typesetting does not load', async ({ page }) => {
+test('math is shown as it is written where the typesetting does not load', async ({ page }) => {
   await page.route('**/assets/Math-*.js', (route) => route.abort())
   await page.goto('/#/explore?show=emissions&case=base')
   await expect(page.getByRole('complementary', { name: 'Details' }).locator('pre').first()).toContainText('\\sum')

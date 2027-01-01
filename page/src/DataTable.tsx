@@ -1,6 +1,6 @@
 import { Fragment, useMemo, useState, type ReactNode } from 'react'
 
-import type { Cell, Drawing, Labels, Row, Table, Tile } from './api'
+import type { Cell, DrawnRows, Labels, Row, Table, Tile } from './api'
 import { heading } from './chart'
 import { label, printer } from './format'
 import { isIn, linesOver, withSteps } from './lines'
@@ -67,7 +67,7 @@ export function DataTable({ table, caption }: { table: Table; caption?: string }
  * A tile of a view has its rows as they come, because a view says itself how it wants to be read. So has a duration
  * curve, in which every number lasts for another time.
  */
-export function Pivot({ tile, table, labels }: { tile: Tile; table: Table & Pick<Drawing, 'crossed'>; labels: Labels }) {
+export function Pivot({ tile, table, labels }: { tile: Tile; table: Table & Pick<DrawnRows, 'drawn_lines'>; labels: Labels }) {
   const print = useMemo(() => printer(table.rows, 'value', 'number'), [table])
   if (tile.show === null || tile.duration) return <DataTable table={table} caption={tile.title} />
   if (table.rows.length === 0) return <p className="note">There is no row for this selection.</p>
@@ -80,8 +80,8 @@ export function Pivot({ tile, table, labels }: { tile: Tile; table: Table & Pick
   }
   const place = (row: Row) => JSON.stringify([tile.facet, down, tile.x].map((column) => (column === null ? null : (row[column] ?? null))))
   const cells = new Map(table.rows.map((row) => [place(row), row.value ?? null]))
-  const across = of(tile.x, withSteps(tile.x, table.rows, table.crossed))
-  const lines = linesOver(tile.x, across, table.crossed)
+  const across = of(tile.x, withSteps(tile.x, table.rows, table.drawn_lines))
+  const lines = linesOver(tile.x, across, table.drawn_lines)
   const own = lines.length > 0 ? nameOf(tile.show) : ''
   return (
     <>

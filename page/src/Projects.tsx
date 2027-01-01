@@ -1,23 +1,22 @@
 /** The projects of this machine: open one that was opened before, any other folder that has one, or make a new one. */
-import { useState } from 'react'
+import { useState, type ReactNode } from 'react'
 
-import { useForget, useOpen, useProjects, type Known } from './api'
+import { useForget, useOpen, useProjects, type KnownProject } from './api'
 import { desktop } from './desktop'
-import { Problems } from './parts'
+import { Loading, Problems } from './parts'
 import { TOP } from './place'
 
-const open = ({ at }: Known) => (window.location.href = `${TOP}${at}`)
+const open = ({ at }: KnownProject) => (window.location.href = `${TOP}${at}`)
 
 export function Projects() {
   const { data, error } = useProjects()
   const forget = useForget()
-  if (error) return <main className="alone"><Problems error={error} /></main> // prettier-ignore
-  if (!data) return <main className="alone note">Reading the projects…</main>
+  if (error || !data) return <main className="alone"><Loading error={error}>Reading the projects…</Loading></main> // prettier-ignore
   return (
     <main className="alone start">
       <h1>Projects</h1>
       {data.projects.length > 0 ? (
-        <ul className="known" aria-label="Opened before">
+        <ul className="projects" aria-label="Opened before">
           {data.projects.map((one) => (
             <li key={one.key}>
               <a href={`${TOP}${one.at}`}>
@@ -41,38 +40,28 @@ export function Projects() {
   )
 }
 
-function New({ examples, within }: { examples: Record<string, string>; within: string }) {
-  const [name, setName] = useState('')
-  const [folder, setFolder] = useState(within)
-  const [example, setExample] = useState(Object.keys(examples)[0]!)
-  const make = useOpen()
-  // The server says how the folders of its machine are written.
-  const path = `${folder.replace(/[\\/]+$/, '')}${within.includes('\\') ? '\\' : '/'}${name.trim()}`
+interface Form {
+  title: string
+  about: string
+  /** The project that the form asks for, or `null` while something is missing. */
+  project: { path: string; example: string | null } | null
+  /** The button, and what it says meanwhile. */
+  words: [string, string]
+  children: ReactNode
+}
+/** A way to a project, which is opened once it is there. */
+function ProjectForm({ title, about, project, words, children }: Form) {
+  const ask = useOpen()
   return (
-    <section className="panel" aria-label="New project">
-      <h2>New project</h2>
-      <p className="note">It starts as a copy of an example, which you then change.</p>
-      <form className="fields" onSubmit={(event) => (event.preventDefault(), make.mutate({ path, example }, { onSuccess: open }))}>
-        <label>
-          <span>Name</span>
-          <input value={name} onChange={(event) => setName(event.target.value.replace(/[\\/:*?"<>|]/g, '-'))} placeholder="my-study" />
-        </label>
-        <fieldset>
-          <legend>Start from</legend>
-          {Object.entries(examples).map(([one, about]) => (
-            <label key={one} className="check">
-              <input type="radio" name="example" checked={one === example} onChange={() => setExample(one)} />
-              <span>
-                {one} <small>{about}</small>
-              </span>
-            </label>
-          ))}
-        </fieldset>
-        <Folder label="In the folder" title="Where to make the project" folder={folder} setFolder={setFolder} />
-        {make.error && <Problems error={make.error} />}
+    <section className="panel" aria-label={title}>
+      <h2>{title}</h2>
+      <p className="note">{about}</p>
+      <form className="fields" onSubmit={(event) => (event.preventDefault(), project && ask.mutate(project, { onSuccess: open }))}>
+        {children}
+        {ask.error && <Problems error={ask.error} />}
         <div className="act">
-          <button className="btn go" disabled={name.trim() === '' || folder.trim() === '' || make.isPending}>
-            {make.isPending ? 'Making it…' : 'Make the project'}
+          <button className="btn go" disabled={project === null || ask.isPending}>
+            {words[ask.isPending ? 1 : 0]}
           </button>
         </div>
       </form>
@@ -80,24 +69,45 @@ function New({ examples, within }: { examples: Record<string, string>; within: s
   )
 }
 
+function New({ examples, within }: { examples: Record<string, string>; within: string }) {
+  const [name, setName] = useState('')
+  const [folder, setFolder] = useState(within)
+  const [example, setExample] = useState(Object.keys(examples)[0]!)
+  // The server says how the folders of its machine are written.
+  const path = `${folder.replace(/[\\/]+$/, '')}${within.includes('\\') ? '\\' : '/'}${name.trim()}`
+  return (
+    <ProjectForm title="New project" about="It starts as a copy of an example, which you then change." project={name.trim() && folder.trim() ? { path, example } : null} words={['Make the project', 'Making it…']}>
+      <label>
+        <span>Name</span>
+        <input value={name} onChange={(event) => setName(event.target.value.replace(/[\\/:*?"<>|]/g, '-'))} placeholder="my-study" />
+      </label>
+      <fieldset>
+        <legend>Start from</legend>
+        {Object.entries(examples).map(([one, about]) => (
+          <label key={one} className="check">
+            <input type="radio" name="example" checked={one === example} onChange={() => setExample(one)} />
+            <span>
+              {one} <small>{about}</small>
+            </span>
+          </label>
+        ))}
+      </fieldset>
+      <Folder label="In the folder" title="Where to make the project" folder={folder} setFolder={setFolder} />
+    </ProjectForm>
+  )
+}
+
 function Open() {
   const [folder, setFolder] = useState('')
-  const ask = useOpen()
-  const submit = (path: string) => ask.mutate({ path, example: null }, { onSuccess: open })
   return (
-    <section className="panel" aria-label="Open a folder">
-      <h2>Open a folder</h2>
-      <p className="note">One that has a spec.yaml, or the archives of specsolve in runs/. To open a project is to run it, as its data may be made by Python. So open only what you trust.</p>
-      <form className="fields" onSubmit={(event) => (event.preventDefault(), submit(folder))}>
-        <Folder label="Folder" title="Open a project" folder={folder} setFolder={setFolder} />
-        {ask.error && <Problems error={ask.error} />}
-        <div className="act">
-          <button className="btn go" disabled={folder.trim() === '' || ask.isPending}>
-            {ask.isPending ? 'Opening…' : 'Open'}
-          </button>
-        </div>
-      </form>
-    </section>
+    <ProjectForm
+      title="Open a folder"
+      about="One that has a spec.yaml, or the archives of specsolve in runs/. To open a project is to run it, as its data may be made by Python. So open only what you trust."
+      project={folder.trim() ? { path: folder, example: null } : null}
+      words={['Open', 'Opening…']}
+    >
+      <Folder label="Folder" title="Open a project" folder={folder} setFolder={setFolder} />
+    </ProjectForm>
   )
 }
 

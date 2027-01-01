@@ -1,22 +1,22 @@
 /** The columns of an entry beside each other, each with what it is on the chart, or with what it shows while it is off it. */
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type PointerEvent, type ReactNode } from 'react'
 
-import type { How } from './api'
+import type { Aggregation } from './api'
 import { label } from './format'
 import { Menu } from './parts'
 import { isPart, PARTS } from './steps'
 import { narrowed, Values } from './Values'
-import { across, again, CHANNELS, chosen, drawnAs, held, isDrawn, isFree, isLong, keeping, kindOf, labels, marks, misfit, moved, several, stepping, together, traded, settled, usual, without, type Channel, type Drawn, type Left, type Scope, type View } from './view'
-import { isAnswered, useWorkspace } from './workspace'
+import { across, again, CHANNELS, chosen, drawnAs, held, isDrawn, isFree, isLong, keeping, kindOf, labels, marks, misfit, moved, several, stepping, aggregated, traded, settled, usualLabel, without, type Channel, type ViewMark, type Remembered, type Scope, type View } from './view'
+import { useWorkspace } from './workspace'
 
-export const MARKS: Record<Drawn, string> = { area: 'Area', line: 'Line', duration: 'Duration curve', bar: 'Bars', cells: 'Heat map', days: 'Hour by day', map: 'Map', flows: 'Flows', sankey: 'Sankey', table: 'Table' }
+export const MARKS: Record<ViewMark, string> = { area: 'Area', line: 'Line', duration: 'Duration curve', bar: 'Bars', cells: 'Heat map', days: 'Hour by day', map: 'Map', flows: 'Flows', sankey: 'Sankey', table: 'Table' }
 const FEATURES: Record<Channel, string> = { x: 'X axis', color: 'Colour', facet: 'Panels' }
 /** What a channel is called where it is not what its name says. */
-const OTHERS: Partial<Record<Drawn, Partial<Record<Channel, string>>>> = {
+const OTHERS: Partial<Record<ViewMark, Partial<Record<Channel, string>>>> = {
   cells: { color: 'Y axis' }, days: { color: 'Y axis' }, duration: { x: 'Sorted' }, map: { x: 'Place', color: 'Slices' }, flows: { x: 'From', color: 'To' }, sankey: { x: 'From', color: 'To' }, table: { x: 'Across', color: 'Down' },
 } // prettier-ignore
-const HOWS: [How, string][] = [['sum', 'Sum'], ['mean', 'Average'], ['max', 'Highest'], ['min', 'Lowest']]
-const HOW = Object.fromEntries(HOWS) as Record<How, string>
+const AGGREGATIONS: [Aggregation, string][] = [['sum', 'Sum'], ['mean', 'Average'], ['max', 'Highest'], ['min', 'Lowest']]
+const AGGREGATION_WORDS = Object.fromEntries(AGGREGATIONS) as Record<Aggregation, string>
 const PERIODS: Record<string, string> = { hour: 'hourly', day: 'daily', week: 'weekly', month: 'monthly', quarter: 'quarterly', year: 'yearly' }
 
 const feature = (view: View, channel: Channel) => OTHERS[view.mark!]?.[channel] ?? FEATURES[channel]
@@ -29,25 +29,25 @@ function stepped(view: View, scope: Scope, dim: string): string | null {
   const { on, of } = stepping(view, scope, dim)
   if (of.length === 0 || !(isLong(scope, dim) || on)) return null
   if (!on) return `all ${labels(scope, dim).length.toLocaleString('en')}`
-  const how = HOW[view.over[dim] ?? 'mean'].toLowerCase()
-  if (isPart(on)) return `${how} by ${on.every.slice(1)}`
-  return on.every in PERIODS ? `${PERIODS[on.every]} ${how}` : `${how} of ${on.every} ${dim}s`
+  const aggregation = AGGREGATION_WORDS[view.over[dim] ?? 'mean'].toLowerCase()
+  if (isPart(on)) return `${aggregation} by ${on.every.slice(1)}`
+  return on.every in PERIODS ? `${PERIODS[on.every]} ${aggregation}` : `${aggregation} of ${on.every} ${dim}s`
 }
 
 /** What *dim* shows while it is off the chart. */
 function shows(view: View, scope: Scope, dim: string): string {
   const some = labels(scope, dim)
   if (!view.over[dim] || some.length === 1) return label(view.at[dim] ?? some[0])
-  return `${HOW[view.over[dim]].toLowerCase()} of ${some.length < scope.dims[dim]!.labels.length ? some.length.toLocaleString('en') : 'all'}`
+  return `${AGGREGATION_WORDS[view.over[dim]].toLowerCase()} of ${some.length < scope.dims[dim]!.labels.length ? some.length.toLocaleString('en') : 'all'}`
 }
 
 /** All that *dim* is in *view*, in a few words. */
-function said(view: View, scope: Scope, dim: string): string {
+function wordsOf(view: View, scope: Scope, dim: string): string {
   const channel = channelOf(view, dim)
   return channel ? [feature(view, channel), stepped(view, scope, dim)].filter(Boolean).join(', ') : shows(view, scope, dim)
 }
 
-const known = (view: View, { entry, by, cases }: Scope) => [...entry.dims, ...(cases.length > 1 || isDrawn(view, by) ? [by] : [])]
+const columnsOf = (view: View, { entry, compared, cases }: Scope) => [...entry.dims, ...(cases.length > 1 || isDrawn(view, compared) ? [compared] : [])]
 
 /**
  * The moves a reader makes, over what was there before: a column that comes off the chart shows what it did when it was
@@ -55,11 +55,11 @@ const known = (view: View, { entry, by, cases }: Scope) => [...entry.dims, ...(c
  */
 export function useMoves(scope: Scope, view: View) {
   const { setView } = useWorkspace()
-  const before = useRef<Left & { show: string; /** Where each column was when it was last on the chart. */ place: Record<string, Channel | null> }>({ show: '', at: {}, over: {}, place: {} })
+  const before = useRef<Remembered & { show: string; /** Where each column was when it was last on the chart. */ place: Record<string, Channel | null> }>({ show: '', at: {}, over: {}, place: {} })
   useEffect(() => {
     if (before.current.show !== view.show) Object.assign(before.current, { show: view.show, at: {}, over: {}, place: {} })
     const { at, over, place } = before.current
-    for (const dim of known(view, scope)) {
+    for (const dim of columnsOf(view, scope)) {
       if (isDrawn(view, dim)) {
         place[dim] = channelOf(view, dim)
         continue
@@ -71,21 +71,21 @@ export function useMoves(scope: Scope, view: View) {
     }
   })
   /** The chart that was asked for, and the one it became. If there is another now, it did not come from here. */
-  const asked = useRef<{ show: string; mark: Drawn; became: Drawn } | null>(null)
+  const asked = useRef<{ show: string; mark: ViewMark; became: ViewMark } | null>(null)
   const isOurs = asked.current?.show === view.show && asked.current.became === view.mark && !marks(view, scope).includes(asked.current.mark)
   const wanted = isOurs ? asked.current!.mark : view.mark!
-  const go = (next: View, mark: Drawn, of = scope) => {
+  const go = (next: View, mark: ViewMark, of = scope) => {
     asked.current = { show: next.show, mark, became: next.mark! }
     setView(next, of)
   }
   return {
-    left: before.current,
+    remembered: before.current,
     wanted,
     /** Why the chart that was asked for is not the one there is. */
     misfit: wanted === view.mark ? null : `${MARKS[wanted]} does not fit: ${misfit(wanted, view, scope)}.`,
     /** Draw *next*, of the labels that *of* has, which are those there are now where nothing is said. */
     turn: (next: View, of = scope) => go(again(settled(next, of), wanted, of), wanted, of),
-    draw: (mark: Drawn) => go(drawnAs(view, mark, scope, before.current), mark),
+    draw: (mark: ViewMark) => go(drawnAs(view, mark, scope, before.current), mark),
   }
 }
 type Moves = ReturnType<typeof useMoves>
@@ -95,14 +95,14 @@ type Spot = { dim: string } | { channel: Channel }
 const spotOf = ({ dim, channel }: DOMStringMap): Spot => (dim ? { dim } : { channel: channel as Channel })
 
 /** *view* once what is at *from* was pulled to *to*, or `null` where that comes to nothing. */
-function pulled(view: View, scope: Scope, left: Left, from: Spot, to: Spot): View | null {
+function pulled(view: View, scope: Scope, remembered: Remembered, from: Spot, to: Spot): View | null {
   if ('dim' in from && 'dim' in to) {
-    const next = traded(view, from.dim, to.dim, scope, left)
-    return [from.dim, to.dim].every((dim) => said(next, scope, dim) !== said(view, scope, dim)) ? next : null
+    const next = traded(view, from.dim, to.dim, scope, remembered)
+    return [from.dim, to.dim].every((dim) => wordsOf(next, scope, dim) !== wordsOf(view, scope, dim)) ? next : null
   }
   if ('channel' in from && 'channel' in to) return null
   const [dim, channel] = 'dim' in from ? [from.dim, (to as { channel: Channel }).channel] : [(to as { dim: string }).dim, from.channel]
-  return isAlone(view, dim) ? null : moved(view, dim, channel, scope, left)
+  return isAlone(view, dim) ? null : moved(view, dim, channel, scope, remembered)
 }
 
 interface Pull {
@@ -118,18 +118,18 @@ interface Pull {
  * comes of it before it is let go. The menu of a card does the same without a pull.
  */
 export function Columns({ scope, view: now, moves }: { scope: Scope; view: View; moves: Moves }) {
-  const { left, turn, wanted } = moves
+  const { remembered, turn, wanted } = moves
   const [pull, setPull] = useState<Pull | null>(null)
   const start = useRef<{ from: Spot; channel: Channel | null; x: number; y: number; boxes: { spot: Spot; box: DOMRect }[] } | null>(null)
   const { from, over } = pull ?? {}
   const made = (from: Spot, to: Spot) => {
-    const one = pulled(now, scope, left, from, to)
+    const one = pulled(now, scope, remembered, from, to)
     return one && again(one, wanted, scope)
   }
-  const next = useMemo(() => (from && over ? made(from, over) : null), [now, scope, left, from, over, wanted])
+  const next = useMemo(() => (from && over ? made(from, over) : null), [now, scope, remembered, from, over, wanted])
   const view = next ?? now
   const isPulled = pull !== null
-  const open = useMemo(() => new Set(from ? known(now, scope).filter((dim) => pulled(now, scope, left, from, { dim })) : []), [now, scope, left, from])
+  const open = useMemo(() => new Set(from ? columnsOf(now, scope).filter((dim) => pulled(now, scope, remembered, from, { dim })) : []), [now, scope, remembered, from])
   const stop = () => {
     start.current = null
     setPull(null)
@@ -171,14 +171,14 @@ export function Columns({ scope, view: now, moves }: { scope: Scope; view: View;
     stop()
   }
 
-  const dims = known(now, scope)
+  const dims = columnsOf(now, scope)
   const unused = (of: View) => CHANNELS.filter((one) => isFree(of, one))
   // Where a feature finds a column its place stays, so that nothing moves under the pointer.
   const free = [...unused(view), ...Array<null>(Math.max(0, unused(now).length - unused(view).length)).fill(null)]
   return (
     <div className={isPulled ? 'columns pulling' : 'columns'} role="group" aria-label="Columns" onPointerDown={press} onPointerMove={move} onPointerUp={drop} onPointerCancel={stop}>
       {dims.map((dim) => (
-        <Card key={`${now.show} ${dim}`} dim={dim} scope={scope} view={view} moves={moves} isNext={next !== null && said(next, scope, dim) !== said(now, scope, dim)} isPulled={isPulled} isOpen={open.has(dim)} />
+        <Card key={`${now.show} ${dim}`} dim={dim} scope={scope} view={view} moves={moves} isNext={next !== null && wordsOf(next, scope, dim) !== wordsOf(now, scope, dim)} isPulled={isPulled} isOpen={open.has(dim)} />
       ))}
       {free.map((channel, at) =>
         channel === null ? <div key={at} className="unused" /> : <Unused key={channel} channel={channel} dims={dims} scope={scope} view={view} moves={moves} />,
@@ -205,9 +205,9 @@ interface Shown {
 }
 
 function Card({ dim, scope, view, moves, isNext, isPulled, isOpen }: Shown) {
-  const { turn, left } = moves
+  const { turn, remembered } = moves
   const channel = channelOf(view, dim)
-  const text = said(view, scope, dim)
+  const text = wordsOf(view, scope, dim)
   const now = useRef<HTMLDivElement>(null)
   const was = useRef(text)
   useLayoutEffect(() => {
@@ -246,7 +246,7 @@ function Card({ dim, scope, view, moves, isNext, isPulled, isOpen }: Shown) {
           </span>
         )}
         {channel && !isAlone(view, dim) && (
-          <button className="off" aria-label={`Take ${dim} off the chart`} title={`Take ${dim} off the chart`} onClick={() => turn(without(view, dim, scope, left))}>
+          <button className="off" aria-label={`Take ${dim} off the chart`} title={`Take ${dim} off the chart`} onClick={() => turn(without(view, dim, scope, remembered))}>
             ×
           </button>
         )}
@@ -270,36 +270,36 @@ function Card({ dim, scope, view, moves, isNext, isPulled, isOpen }: Shown) {
 }
 
 /** What a move does to the other columns, in the words of their cards. */
-const besides = (view: View, next: View, dim: string, scope: Scope) =>
-  known(view, scope).filter((other) => other !== dim && said(next, scope, other) !== said(view, scope, other)).map((other) => `${other}: ${said(next, scope, other)}`).join(', ') // prettier-ignore
+const changesIn = (view: View, next: View, dim: string, scope: Scope) =>
+  columnsOf(view, scope).filter((other) => other !== dim && wordsOf(next, scope, other) !== wordsOf(view, scope, other)).map((other) => `${other}: ${wordsOf(next, scope, other)}`).join(', ') // prettier-ignore
 
 /**
- * All that can be decided about a column: which of its values, what shows them, and how they are put together. A row is
+ * All that can be decided about a column: which of its values, what shows them, and how they are aggregated. A row is
  * there only where it has something to decide, so one value alone has none but the first.
  */
 function Ways({ dim, scope, view, moves }: { dim: string; scope: Scope; view: View; moves: Moves }) {
-  const { turn, left, wanted } = moves
-  const { known: cases } = useWorkspace()
+  const { turn, remembered, wanted } = moves
+  const { allCases } = useWorkspace()
   const channel = channelOf(view, dim)
   const some = labels(scope, dim)
-  const every = dim === scope.by ? cases.filter((one) => isAnswered(one) && one.name !== view.against).map((one) => one.name) : scope.dims[dim]!.labels.map(String)
+  const every = dim === scope.compared ? allCases.filter((one) => one.answered && one.name !== view.against).map((one) => one.name) : scope.dims[dim]!.labels.map(String)
   const isOne = channel === null && (dim in view.at || some.length === 1)
-  const off = together(view, dim, scope, left)
-  const other = (next: View) => besides(view, again(next, wanted, scope), dim, scope)
-  const heir = isAlone(view, dim) ? (off ?? held(view, dim, usual(scope, dim), scope, left)).x : dim
+  const off = aggregated(view, dim, scope, remembered)
+  const other = (next: View) => changesIn(view, again(next, wanted, scope), dim, scope)
+  const heir = isAlone(view, dim) ? (off ?? held(view, dim, usualLabel(scope, dim), scope, remembered)).x : dim
   return (
     <div className="ways">
       <Way title="Values" name={`Which ${dim}`}>
         <Values
           dim={dim} every={every} scope={scope} view={view}
-          choose={(some) => turn(...chosen(view, dim, some, scope, left, left.place[dim]))}
-          cut={(next) => turn(several(view, dim, next, left, left.place[dim]), next)}
+          choose={(some) => turn(...chosen(view, dim, some, scope, remembered, remembered.place[dim]))}
+          cut={(next) => turn(several(view, dim, next, remembered, remembered.place[dim]), next)}
         />
       </Way>
       {!isOne && (
-        <Way title="As" name={`${dim} as`} note={off ? undefined : `${dim === scope.by ? 'Cases' : 'Terms'} are never put together. Choose one alone to take them off the chart.`}>
+        <Way title="As" name={`${dim} as`} note={off ? undefined : `${dim === scope.compared ? 'Cases' : 'Terms'} are never aggregated. Choose one alone to take them off the chart.`}>
           {CHANNELS.map((one) => {
-            const next = channel === one ? view : moved(view, dim, one, scope, left)
+            const next = channel === one ? view : moved(view, dim, one, scope, remembered)
             return <Option key={one} words={feature(view, one)} on={channel === one} pick={() => turn(next)} small={channel === one ? '' : other(next)} icon />
           })}
           {off && <Option words="Not on the chart" on={channel === null} pick={() => channel && turn(off)} small={channel ? other(off) : ''} />}
@@ -316,22 +316,22 @@ function Ways({ dim, scope, view, moves }: { dim: string; scope: Scope; view: Vi
 }
 
 /** How the values of a column become one number, or on the chart one for each of its steps. */
-function Aggregate({ dim, scope, view, moves: { turn, left } }: { dim: string; scope: Scope; view: View; moves: Moves }) {
+function Aggregate({ dim, scope, view, moves: { turn, remembered } }: { dim: string; scope: Scope; view: View; moves: Moves }) {
   const channel = channelOf(view, dim)
-  const maths = scope.entry.usual[dim]
+  const usual = scope.entry.usual[dim]
   const { on, of, room, whole } = stepping(view, scope, dim)
-  const how = view.over[dim] ?? 'mean'
+  const aggregation = view.over[dim] ?? 'mean'
   const isPut = channel === null || on !== null
   // The page under the chart warns of it too, once it is drawn. A price is what the server leaves out of that.
-  const isOdd = isPut && how === 'sum' && maths?.how === 'mean' && kindOf(scope.entry) !== 'dual'
-  const note = isOdd ? `A sum is unusual here: ${maths.why}, so an average is usually meant.` : channel === null && maths?.why ? `${HOW[maths.how]} is usual: ${maths.why}.` : undefined
+  const isOdd = isPut && aggregation === 'sum' && usual?.aggregation === 'mean' && kindOf(scope.entry) !== 'dual'
+  const note = isOdd ? `A sum is unusual here: ${usual.why}, so an average is usually meant.` : channel === null && usual?.why ? `${AGGREGATION_WORDS[usual.aggregation]} is usual: ${usual.why}.` : undefined
   return (
     <Way title="Aggregate" name={`Aggregate ${dim}`} note={note} isOdd={isOdd}>
       {isPut &&
-        HOWS.map(([one, words]) => (
+        AGGREGATIONS.map(([one, words]) => (
           <Option
-            key={one} words={words} on={how === one} usual={channel === null && maths?.how === one}
-            pick={() => turn(channel === null ? moved(view, dim, one, scope, left) : { ...view, over: { ...view.over, [dim]: one } })}
+            key={one} words={words} on={aggregation === one} usual={channel === null && usual?.aggregation === one}
+            pick={() => turn(channel === null ? moved(view, dim, one, scope, remembered) : { ...view, over: { ...view.over, [dim]: one } })}
           />
         ))}
       {channel && <Steps dim={dim} scope={scope} view={view} turn={turn} of={of} on={on !== null} room={room} whole={whole} />}
@@ -401,8 +401,8 @@ function Unused({ channel, dims, scope, view, moves }: { channel: Channel; dims:
           <>
             <p>{words}: which column?</p>
             {dims.map((dim) => (
-              <button key={dim} disabled={isAlone(view, dim)} onClick={() => (close(), moves.turn(moved(view, dim, channel, scope, moves.left)))}>
-                <code>{dim}</code> <small>{said(view, scope, dim)}</small>
+              <button key={dim} disabled={isAlone(view, dim)} onClick={() => (close(), moves.turn(moved(view, dim, channel, scope, moves.remembered)))}>
+                <code>{dim}</code> <small>{wordsOf(view, scope, dim)}</small>
               </button>
             ))}
           </>

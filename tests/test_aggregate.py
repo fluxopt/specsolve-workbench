@@ -206,7 +206,7 @@ def put(dims: list[str], rows: Rows, tile: dict) -> Rows:
 
 
 def changed(dims: list[str], rows: Rows, tile: dict, rate: bool) -> Rows:
-    """The numbers of *tile* less those of the scenario it is held against, one that is nowhere being a zero but for a price."""
+    """The numbers of *tile* less those of the scenario it is compared with, one that is nowhere being a zero but for a price."""
     apart = tile | {'drawn': ['scenario', *tile['drawn']], 'at': tile['at'] | {'scenario': CASES}}
     numbers = put(dims, rows, apart)
     (other,) = {*CASES} - {tile['against']}
@@ -545,6 +545,8 @@ def test_a_map_has_the_places_and_whether_a_size_says_something(seasons, tile: d
         'and has its numbers all the same'
     )
     assert found['is_rate'] is rate
+    bars = drawn(seasons, mark='bar', x='season', at={'scenario': 'base'}, **tile)
+    assert bars['is_rate'] is False, 'the bars of a price start at zero and have a legend, as all others'
 
 
 @pytest.mark.parametrize(

@@ -21,7 +21,7 @@ sps.solve_over(spec, sources, over, solver_name=…, solver_options=…, start=�
 ```
 
 So you can go on from any archive: copy its `spec.yaml` and its `sources/` into a folder,
-change them, and solve. If it is a sweep, its `axis.json` is what `solve.yaml` has under `over`.
+change them, and solve. If it was solved along an axis, its `axis.json` is what `solve.yaml` has under `over`.
 A scenario is a label of a dimension that the model declares, and you add one as rows of data.
 The rest of this page is about such a folder, and
 [Archives from elsewhere](#archives-from-elsewhere) about one that has none.
@@ -37,7 +37,7 @@ uv run workbench solve                              # the spec with all of its s
 uv run workbench solve scenario=base                # only that label of a dimension
 uv run workbench evaluate "sum(p, over=[day, hour])" # an expression at the solution of every case
 uv run workbench query headline                     # a view over the answers
-uv run workbench compare base cheap_solar           # what two cases ask differently, and what comes of it
+uv run workbench compare base cheap_solar           # what makes two cases differ, and what comes of it
 uv run workbench status                             # which cases a changed file has outdated
 uv run workbench review                             # what has changed since the last commit, and what it does
 uv run workbench draft new cheaper_wind             # change something beside the project, see Drafts
@@ -80,11 +80,11 @@ A server that other machines reach, with `--host`, has the project it was starte
 The cases and everything the model is made
 of are on the left. Tick two cases, and every chart compares them.
 
-- **Boards** are the dashboards of the project, and the page starts on the first of
+- **Dashboards** are charts that are kept, and the page starts on the first of
   them, the overview. It has the key figures of every case side by side. Then, for
-  each case, it says which sources differ from those of the first, and which quantities
-  and prices that moves most. Each of these is a link to its chart.
-  *Add to board* puts a chart of yours on a board.
+  each case, it lists the sources that differ from the reference, and the quantities
+  and prices that differ most. Each of these is a link to its chart.
+  *Add to dashboard* puts a chart of yours on one.
 - **Explore** draws any parameter, variable, expression or dual of the spec, without SQL
   and without a file. Each of its columns is a card, and what a chart has to show
   them with are the blue features: the X axis, colour and panels. Drag a feature to
@@ -93,29 +93,29 @@ of are on the left. Tick two cases, and every chart compares them.
   which of its *Values* are drawn, *As* what, and how to *Aggregate* them. One value
   alone leaves nothing else to ask, and what has a colour or a panel each is not
   aggregated. A line under the chart says what was done to the numbers. Beside it are
-  the entry's maths, what it is made from, and for a parameter the query that made its source.
+  the entry's math, what it is made from, and for a parameter the query that made its source.
   *Shown* takes an expression as well, such as `sum(weight * p, over=day)`, and draws it
   from the answers there are, without another solve.
 - **Review** puts what a change writes beside what it does: the files that differ
   from the last commit or from `main`, and for each case they touch, the
-  results before and after. Of a board it draws each chart that is written otherwise,
-  or whose view is, as it was beside what it is. Two cases compare the same way.
-- **More** has the *Model*, which is the spec as maths and as YAML, and *SQL*, a query over
+  results before and after. Of a dashboard it draws each tile that has changed, or whose
+  view has, before and now. Two cases compare the same way.
+- **More** has the *Model*, which is the spec as math and as YAML, and *SQL*, a query over
   every run for what one entry cannot say. *Files* on the Model page changes `spec.yaml`,
   `solve.yaml` and the CSV files under `sources/` and `data/`.
 
-A board is shaped where it stands. Drag a tile by its head and resize it by its
+A dashboard is changed where it stands. Drag a tile by its head and resize it by its
 corner, or do both from the keyboard: on the grip of a tile, the arrow keys move it
 and with Shift they resize it. A chart takes the size of its tile. *Add* puts a text
-in Markdown, the key figures or the differences on the board. The menu of a tile
+in Markdown, the key figures or the differences on the dashboard. The menu of a tile
 doubles, describes or removes it, and sets the ends of its axis, its unit, and whether
 the largest comes first. *Undo* takes back every step, and nothing is in the file until
 it is saved. A phone has the tiles under each other, in the order of the file.
 
 The same menu gives the numbers of a tile as CSV, with every digit they have, and the
 tile as a PNG for a slide. *Show YAML* has the lines of the file that the tile is, with
-the line they start on, to copy to another board or to hand to an agent. Of a tile that is
-not saved yet it has what a save would write. The menu of the board prints all of it on one
+the line they start on, to copy to another dashboard or to hand to an agent. Of a tile that is
+not saved yet it has what a save would write. The menu of the dashboard prints all of it on one
 sheet, which the browser also saves as a PDF.
 
 *Solve…* is the call of specsolve as a form, with a line for each dimension: which of its labels,
@@ -131,12 +131,12 @@ the pointer says for how many hours a price is at least so high. *Hour by day* h
 hours of a day down and the days across, so a noon in summer and an evening in winter are
 each in one corner. A line over the *Hour of the day* is the average day.
 
-*Equations* on the left are constraints whose two sides are equal. Each opens as a chart of its
+*Balances* on the left are constraints whose two sides are equal. Each opens as a chart of its
 terms: what supplies a region is above zero, and what takes from it is below. The chart
 comes from the constraint, so there is nothing to set up, and both sides are equal at
 every hour. A technology has the colour that it has everywhere else.
 
-*Change from base* draws how far each number is from that of the first case you ticked.
+*Change from base* draws how far each number is from that of the reference, the first case you ticked.
 It works on every kind of chart, and what is alike in both cases disappears. So the hours
 in which dear gas moves the price are seen without comparing two pictures by eye.
 
@@ -168,8 +168,8 @@ editor and the solver both read mathspec 0.5.0a2. The version of the editor is a
 commit in [`page/package.json`](page/package.json).
 
 An edited file shows at once. What the server has drawn it remembers for as long
-as the project's files and the runs are as they were, so a second visit to a board
-is answered at once. A restart loses nothing but the queue of solves. A solve is a
+as the project's files and the runs are as they were, so a second visit to a
+dashboard is answered at once. A restart loses nothing but the queue of solves. A solve is a
 `workbench solve` in a process of its own, one at a time. To work on the page itself,
 run `npm run dev` in `page/` beside the server.
 
@@ -183,7 +183,7 @@ of another site that is open in the same browser can change nothing.
 [`desktop/`](desktop) is the same page in a window of its own, for Linux, macOS and Windows.
 It brings its own Python with specsolve and the solver, so whoever installs it needs neither
 Python nor Node. It starts on the projects of the machine, *Choose…* opens the system's own
-window for a folder, and a board is printed to a PDF as large as the board. The server starts
+window for a folder, and a dashboard is printed to a PDF of its own size. The server starts
 and ends with the window.
 
 ```bash
@@ -219,7 +219,7 @@ machine, and all the rest works without.
 3. *Review* has all that the draft changes, what that does to the results of each
    case it touches, and the charts it changes, before and now.
 4. *Propose* pushes the branch to `origin` and opens a pull request. Below your text it
-   says what the change does to the cost and to the quantities that move most.
+   says what the change does to the cost and to the quantities that differ most.
    *Discard* removes the draft, and first says what is nowhere else.
 
 What is solved already is not solved again. A draft starts with the runs of the project,
@@ -273,7 +273,7 @@ uv run workbench serve --project projects/pathway \
 size: a year of 8,760 hours in ten regions with batteries.
 [`projects/trade`](projects/trade) is a third: nine zones that trade power over 15 lines, a
 year in steps of three hours, with invented numbers. It is made of files alone, and so is
-every chart on its boards.
+every chart on its dashboards.
 
 ```text
 runs/              the archives, outside git
@@ -425,77 +425,41 @@ tiles:
   - {title: Cost over the pathway, view: headline, mark: bar, x: cost, y: scenario}
 ```
 
-- `show` takes a name as a query does: `p`, `emissions`, `dual.balance`. Its
-  number is what is drawn, so a tile does not name it. Every dimension it has is
-  on a channel, held by `at: {day: winter}`, or put together by `over: {hour: sum}`,
-  which may also be `mean`, `max` or `min`. One that is nowhere is refused, by name.
-- `show` also takes any expression that mathspec would take in the model, such as
-  `weight * p`, `dual(balance) / weight` or `sum(p) / sum(avail * total)`. specsolve works
-  it out from the answer of each run, so nothing is solved again. A quotient has no value
+`workbench guide` prints every key of a tile. These are the choices behind them:
+
+- **`show`** takes an entry as a query does, such as `p` or `dual.balance`, or any expression
+  that mathspec would take in the model, such as `sum(p) / sum(avail * total)`. specsolve works an
+  expression out from the answer of each run, so nothing is solved again. A quotient has no value
   where its divisor is zero.
-- `show: terms.balance` takes the constraint `balance` apart. It has the dimensions of the
-  constraint and `term`, which goes on a channel, as in `color: term`. All the terms come
-  to nothing together, so putting them together is refused, and so are the terms of a limit.
-- `against: base` draws the change from the case `base`, which is not drawn itself. It
-  is the change of what the tile makes of the numbers, so with `over: {hour: max}` it is
-  how far the peak moves. An amount that only one case has counts as zero in the other.
-  A price that only one has is left out.
-- `range: {snapshot: [2030-06-01, 2030-06-30]}` keeps a stretch of a scale, both ends
-  and all of the last day included. `every: {snapshot: day}` draws a scale in steps,
-  or `every: {hour: 6}` where its labels are numbers. A step is the average of what is
-  in it, unless `over` says otherwise.
-- A channel may name a part of a time: `x: snapshot.hour` is the average day, and there
-  are `snapshot.weekday` and `snapshot.month`. With `mark: cells`, `x: snapshot`,
-  `every: {snapshot: day}` and `y: snapshot.hour`, each hour of each day is a cell.
-- `duration: [snapshot]` in place of `x` makes a `line` a duration curve. It sorts every
-  number of the dimensions it lists from the highest, over how long each lasts.
-  `lasts: weight` says how long that is, as an entry or an expression. So
-  `duration: [hour, day]` sorts the hours of typical days into a year.
-- `view` is a query under `views/`, for what one entry cannot say. The tile names
-  the columns to draw.
-- `summary` is a tile the page lays out on its own: `figures`, the key figures of each
-  case, or `differences`, what makes each of them differ from the first.
-- `text` is a tile of its own words, in Markdown, with maths as `` $`x^2`$ ``. It needs
-  no title.
-- `place: {left: 6, width: 4, height: 12}` puts a tile of any kind on a board of 12
-  columns. Each part may be left out. The tile then stands beside the one before it
-  where there is room, half as wide as the board or all of it for a table or a facet,
-  and as high as its content. A row is 20 pixels. Each tile goes up as far as the ones
-  before it in the file let it. So a tile that is moved is a few lines that are moved,
-  and one that is resized is one line that is changed.
-- `mark` is `table`, `bar`, `grouped`, `line`, `area`, `cells`, `map` or `sankey`. `bar`
-  stacks what `color` tells apart, and `grouped` puts it side by side.
-- `mark: map` has a circle at the place of each `x`, and `color` cuts it into slices. A pie
-  of what does not add up is refused, such as one of cases, prices or peaks. Give each
-  a map of its own with `facet`.
-- `mark: map` with a `to` has arrows, from the place of each `x` to that of its `to`, such
-  as `x: origin, to: bus`. A flow below zero runs the other way. A change keeps its
-  direction and has a colour for more and one for less.
-- `mark: sankey` has a ribbon from each `x` to its `to`, as wide as its number. All panels
-  of a `facet` share one scale. It is refused for what does not add up, such as prices, and
-  for a change. A view can chain steps, from fuel to region to use, with a row per ribbon.
-  Rows that run in a circle are refused, with the names on it. Of more than 40 names the
-  page draws the largest and says so.
-- `lines: [load]` draws up to three other entries as lines over a bar, a line or an area,
-  on the same axis. A line in another unit is refused, because two axes can be made to say
-  anything, and the chart stays without it. A line is made as the chart is: of the same labels, in the same steps, put
-  together the same way. Where it needs something else it says so, with `over`, `at` and
-  a `title`: over output by technology, `{show: capacity, over: {tech: sum}}` is a level
-  line at all there is. Over bars that each have a name, a line is a piece at each of them.
-  The page has nothing to make a line with. It draws them, keeps them when the tile
-  changes, and can take them away.
-- `axis: [0, 40000]` sets where the axis of the number starts and ends, or the colours of
-  `cells`, and `axis: [null, 40000]` one end alone. The page says how many numbers are
-  beyond it. Bars and areas start at 0, so an axis that cuts them off there is refused.
-- `order: size` puts the names of bars and cells from the largest to the smallest.
-- `color` tells series apart, and `facet` repeats the chart per label. In
-  `cells`, `color` is the number.
-- A filter narrows every tile that has its column, to `one` label or to `many`.
-- Rows that no column tells apart are refused, because five scenarios stacked
-  into one bar look like one that costs five times as much.
-- A label keeps its colour whatever a filter hides. A dimension's labels come in
-  the order of its source, and `colors` in `dashboards/overview.yaml` gives a label a
-  colour of its own: `colors: {generator: {wind: blue}}`.
+- **Every dimension has its place**: on a channel, held by `at`, or aggregated by `over`, as a
+  `sum`, `mean`, `max` or `min`. One that is nowhere is refused, by name. So are the rows of a view
+  that no column tells apart, because five scenarios stacked into one bar look like one that costs
+  five times as much.
+- **`show: terms.balance`** takes the constraint `balance` by its terms. All of them come to
+  nothing together, so adding them up is refused, and so are the terms of a limit.
+- **`against: base`** draws the change of what the tile makes of the numbers. With
+  `over: {hour: max}` it is how far the peak moves. An amount that only one case has counts as zero
+  in the other, and a price that only one has is left out.
+- **Time** has two forms. `every: {snapshot: day}` draws a scale in steps, each the average of
+  what is in it unless `over` says otherwise. `x: snapshot.hour` is the average day. With
+  `mark: cells`, `every: {snapshot: day}` and `y: snapshot.hour`, each hour of each day is a cell.
+- **`duration: [hour, day]`** with `lasts: weight` sorts the hours of typical days into a year.
+- **What does not add up has no total.** A pie of cases, prices or peaks is refused, and so is a
+  ribbon of them. Give each a map of its own with `facet`.
+- **An arrow** of a flow below zero runs the other way. A change keeps its direction, and has a
+  colour for more and one for less.
+- **A `sankey`** of a view can chain steps, from fuel to region to use, with a row per ribbon. Rows
+  that run in a circle are refused. Of more than 40 names the page draws the largest and says so.
+- **A line in another unit** is refused, because two axes can be made to say anything. The page
+  has nothing to make a line with. It draws those of the file, and keeps them when the tile changes.
+- **`axis: [null, 40000]`** sets one end alone, and the page says how many numbers are beyond it.
+  Bars and areas start at 0, so an axis that cuts them off there is refused.
+- **`place: {left: 6, width: 4, height: 12}`** is on 12 columns, in rows of 20 pixels. Without it,
+  a tile stands beside the one before it where there is room, as high as its content. Each goes
+  up as far as those before it in the file let it. So moving a tile moves its lines in the file.
+- **A filter** narrows every tile that has its column, to `one` label or to `many`.
+- **A label keeps its colour** whatever a filter hides. The labels are in the order of their
+  source, and `colors: {generator: {wind: blue}}` in `dashboards/overview.yaml` sets a colour.
 
 A project has a dashboard `overview` before anybody writes one, with both summaries on
 it. Change it in the page, or write `dashboards/overview.yaml`, and it is yours.
@@ -503,16 +467,16 @@ it. Change it in the page, or write `dashboards/overview.yaml`, and it is yours.
 `dashboards/overview.yaml` also says what holds on every page. `compare: scenario` names the
 dimension whose labels are the cases. `figures: headline` names the view with the key figures,
 one row per case. The page puts them beside each case. Without it, the figure is the
-objective. `reference: base` names the case that the others are held against. It comes first
+objective. `reference: base` names the case that the others are compared with. It comes first
 everywhere, and without it the first label does.
 
 `check` finds a dashboard that names an entry, a view or a column there is none of. What a
 chart looks like is the page's affair, so another front end can draw the same
 files from the same server. Its endpoints are listed at `/docs`.
 
-### What is put together, and how
+### How numbers are aggregated
 
-A total is only as good as what it counts. A chart puts together the numbers of what it
+A total is only as good as what it counts. A chart aggregates the numbers of what it
 shows and nothing else, so what a number counts for is part of the expression. `units.yaml`
 says what mathspec has no place for yet:
 
@@ -530,7 +494,7 @@ hour: h      # what one label of a scale counts
 - **Order.** What is added up comes first, then averages, then the highest and the
   lowest. So the peak of a region's output is the peak of its plants together, and not
   the sum of peaks at different hours.
-- **Duration.** A curve is sorted after everything else is put together. With
+- **Duration.** A curve is sorted after everything else is aggregated. With
   `lasts: weight`, 24 hours of three typical days come to 8,760. The page gets
   the points that a chart can tell apart, at most 800 a curve, and each of them is exact.
 - **Units.** Added up over hours, MW become MWh, and EUR/h become EUR. Regions beside
@@ -539,26 +503,26 @@ hour: h      # what one label of a scale counts
 - **Gaps.** A row that a parameter's data leaves to `missing:` counts as the model
   counts it. A decision that does not exist somewhere is no zero: an average leaves it
   out, and says so.
-- **What is usual.** The page reads from the maths what makes sense to add up. It
+- **What is usual.** The page reads from the math what makes sense to add up. It
   averages a price, a rate or a ratio, and the content of a battery over time. Another
-  choice is drawn as well, with a line that says why it is doubtful. Where the maths
-  says nothing, nothing is put together until you choose.
+  choice is drawn as well, with a line that says why it is doubtful. Where the math
+  says nothing, nothing is aggregated until you choose.
 - **Whole numbers.** A solver may leave a `binary` or `integer` variable at 0.9999999. A
   value that is within a millionth of a whole number is drawn as that number.
 - **Never.** The labels of the dimension under `compare` are alternatives, and are not added up.
 
 ### What makes the difference
 
-The overview, the review and `workbench compare` name what moves between two cases,
+The overview, the review and `workbench compare` name what differs between two cases,
 and rank it.
 
-- Each entry is put together as its maths says, each label counted by what the model
-  multiplies it by, and the years of a sweep are averaged. So the number is the one its own
+- Each entry is aggregated as its math says, each label counted by what the model
+  multiplies it by, and the labels of an axis are averaged. So the number is the one its own
   chart has.
 - An entry is named at one label, such as `opex` of gas, where that label has nine tenths
   of the change, or where changes cancel out. Otherwise it is named whole. An entry is
   never named at a label that the model multiplies by a weight, such as a typical day.
-- What moves most comes first. How far something moves is measured against the largest
+- What differs most comes first. How far something differs is measured against the largest
   entry in the same unit, so a trifle that doubles does not come before a large one that
   gains a tenth. An entry without a unit in `units.yaml` is measured against itself.
 - A price of zero that becomes one is named too, and so is a constraint that only one of
@@ -575,22 +539,21 @@ and rank it.
 
 ## Runs
 
-A run is named by its question: the spec, every row of data it was given, the sweep and
+A run is named by its question: the spec, every row of its sources, the axis and
 the solver. Asking the same question again reads the run back. So once every label is
 picked, `scenario=…` is the run of the whole model.
 
 ```text
 runs/afd3bce2b5e3/         the archive, as specsolve writes it
 runs/afd3bce2b5e3.json     a digest of each source, the queries that made them, who asked and at which commit
-runs/theirs/               an archive from elsewhere, by the name you gave its folder
-runs/.terms-1/             the terms of its equations, once a chart has asked for them
-runs/.maths-1/             the expressions that a chart has shown
+runs/theirs/               an imported archive, by the name you gave its folder
+runs/.computed-1/          the terms of balances and the expressions that a chart has shown
 runs/.drafts/<name>/       a draft, which is a git worktree with its own runs in it
 ```
 
-specsolve works out the terms of an equation from an archive. That takes about 1.5 seconds
+specsolve works out the terms of a balance from an archive. That takes about 1.5 seconds
 for a year of hours in 30 regions, once per run, and then they are read from the file.
-`runs/.terms-1/` and `runs/.maths-1/` can be deleted at any time. A draft goes with
+`runs/.computed-1/` can be deleted at any time. A draft goes with
 `workbench draft drop`. Its runs are links to the archives of the project, so they take no
 room twice.
 
@@ -604,20 +567,20 @@ An archive that specsolve wrote anywhere is a case as soon as its folder is in `
 
 ```python
 specsolve.solve(spec, sources, archive='mine/runs/base')
-specsolve.solve_over(spec, sources, sweep, archive='mine/runs/by_year')
+specsolve.solve_over(spec, sources, over, archive='mine/runs/by_year')
 ```
 
 - The case has the name of the folder. A link to a folder does as well as a copy.
 - The page draws, compares and queries it as any other, and a server that is running shows
   it once you reload the page. The archive has its spec, its data and its answer, so there
   is nothing to set up.
-- Archives of one solve, of a sweep and of a rolling horizon go beside each other, and so do
+- Archives of one solve, of an axis and of a rolling horizon go beside each other, and so do
   those of different models. A chart then has the cases that know what it shows.
 - A folder without `spec.yaml` offers nothing that would need one: no solve, and no file to
-  edit. `check` holds its boards and views to the archives instead, and
+  edit. `check` holds its dashboards and views to the archives instead, and
   names only what fits none of them.
 - With `compare`, an archive has a case for each label of that dimension. One without the
-  dimension is a case by the name of its folder. `status` calls it `given`, as nobody knows
+  dimension is a case by the name of its folder. `status` calls it `imported`, as nobody knows
   whether it answers what the files ask now.
 - An archive in another layout than specsolve now reads is left out, and `status` and the
   page say so. So is one of a model with a dimension named `run`, because every table has a
@@ -633,90 +596,47 @@ that is `scenario`, and without `compare` it is `run`. Join on it with `using (s
 | `cases` | case, for the run that answered it last: `archive`, `status`, `answered` for whether it has a solution, `together` for how many cases it answered as one, `select`, `commit`, `asked_at` |
 | `records` | solve, so one per period here: `termination_condition`, `objective`, `solved_at`. Of cases solved as one, nobody knows the objective of each, so it is null |
 | `primal.<variable>`, `dual.<constraint>`, `expression.<name>` | coordinate, with `value` |
-| `terms.<constraint>` | coordinate and term of an equation, by its name in the column `term`, with `value` |
+| `terms.<constraint>` | coordinate and term of a balance, by its name in the column `term`, with `value` |
 | `evaluate."<expression>"` | coordinate of an expression over the entries, with `value` |
 | `source.<name>` | row of a source, as it was solved |
 | a view, by its file's name | whatever it selects |
 
-`total` alone finds `primal.total`; a dual and the terms of an equation need their schema. A query is one
+`total` alone finds `primal.total`; a dual and the terms of a balance need their schema. A query is one
 `SELECT`. It reads `runs/`, writes nothing, and has no network. A query of a table that
 does not exist is answered with the names of those that do.
 
 `check` holds each view to the spec as well, over empty tables, so a view that
 names a column the model no longer has is found before anything is solved.
 
-## What the tests hold
+## Words
 
-`uv run pytest`:
+Each concept has one word, in the files, the commands, the page and the code.
 
-- 134 mistakes in a project folder are each named by their file, before a solve;
-- what a tile puts together is what a plain loop over the archive's rows makes of it,
-  for 320 tiles drawn at random over eight entries, and for 100 duration curves; some of
-  the tiles are the change from another case;
-- an expression has the numbers that specsolve itself works out, and what leaves out what
-  the model counts by says so;
-- a folder of archives is drawn, compared, queried and checked without another file, whichever
-  way each was solved, and one that cannot be read leaves the others alone;
-- a line over a chart has the numbers that a tile of its own would, and leaves the chart as it is;
-- the terms of an equation come to nothing together at every coordinate it has, and nowhere
-  else is there a term;
-- what moves between two cases is the number that its own chart draws;
-- the same question is one run, and another question is another; labels that are solved as one
-  have the numbers that each has alone;
-- any dimension is compared as well as `scenario`, and none is as well;
-- a part of a dimension has one name, however it is typed;
-- a query cannot write, read outside `runs/`, or reach the network;
-- the server remembers no answer beyond a change of the files or the runs behind it;
-- a draft leaves every file of the project as it is, its runs are found and not solved again,
-  and it is not dropped with work that is nowhere else unless you say so;
-- an agent that fails, is stopped, or leaves something running ends with all it has started,
-  and what it did is a commit;
-- requests at the same time do not read each other's answers, a cancelled solve
-  leaves nothing behind, and a query that takes too long is stopped;
-- every example is a project without a problem once it is copied, no folder of another user
-  is opened and none that they have put Python in, and a server that other machines reach opens none.
+| Word | Is |
+|---|---|
+| project | a folder with a model, its data and its dashboards |
+| entry | a variable, constraint, expression or parameter of the spec |
+| balance | a constraint whose two sides are equal, drawn by its *terms* |
+| math | the formulas of an entry |
+| run | the answer to one question, as an archive of specsolve |
+| imported | of an archive that was not solved here |
+| case | what a chart compares: a label of the compared dimension, or a run |
+| reference | the case that the others are compared with, `against` in a tile |
+| differences | what makes a case differ from the reference, and by how much |
+| axis | the dimension that a model is solved along, `over` in `solve.yaml` |
+| aggregation | how the numbers of many labels become one: sum, mean, max or min |
+| dashboard, tile | the charts of a file in `dashboards/`, and one of them |
+| key figures | the numbers that sum up a case |
+| draft | a copy of the project on a git branch, to change something in |
+| edit | a change in the page that is not saved yet |
 
-`npm run test`, in `page/`, drives the built page in a browser, over a copy of each
-project:
+## The tests
 
-- the page opens on what each case costs and why, and each number there opens as its chart;
-- a label that is picked is solved and compared, any dimension is solved label by label, one with
-  an order from one label to another, and one that nothing ties together in windows; the call that
-  the page shows is what `solve.yaml` then says; a row that is added to a data file is one more case; a chart goes on a new board, and the
-  review shows the file; a changed case is beside what it was, and so is a changed chart,
-  each over the results of its time;
-- wherever a dimension is moved, every dimension is in one place, and the server
-  draws a sample of 120 of the charts that this leads to; two that trade places move no
-  third one, and what leaves the chart is put together where its maths says how;
-- a change of the model is saved as it was typed, and what mathspec refuses is marked on
-  its line and not written;
-- an expression is typed, drawn, put on a board and changed there, and one that is refused
-  says why;
-- a folder of archives opens as cases, and nothing on the page asks for the model it lacks;
-- a line that a file has over a chart is on the axis of that chart, and no change of its tile
-  in the page loses it;
-- a board is dragged, resized and written on, by pointer and by keyboard, and its file
-  puts every tile where it was dropped, on 3,000 boards drawn at random; every step is
-  taken back; every tile of every board is as high as its content on three screens;
-- a year of hours opens in steps, a drag looks closer, and what is on screen goes on a
-  board; what the pointer says of a duration curve, and of an hour of a day, is true of
-  the prices behind it;
-- a balance has its supply above zero and its use below, in the colours that both have
-  elsewhere, and a change is on its own side of zero in every hour;
-- a circle on a map is as large as its number and stands where its place is, anywhere on the
-  globe, and the page asks no other server for the borders;
-- an arrow starts and ends at its zones, is as wide as its number in every panel, and covers
-  nothing of the way back; a ribbon is worth the same in every panel; the pointer names the
-  one that it is on;
-- a draft is started, changed, pushed and discarded, and an agent in it is followed, stopped
-  and asked again;
-- a broken answer takes its own tile alone, and the page gets over a server that is away;
-- a new project is made and another folder opened, and each leads back to the list;
-- no page logs an error, or is wider than a phone.
-
-`npm test`, in `desktop/`, drives the app from its start to its end: it makes a project, solves
-it, prints a board, saves numbers, asks before what is not saved is lost, and leaves no server
-behind when it is killed.
+```bash
+uv run pytest              # the package, and the same numbers as a plain loop over the archives
+npm --prefix page test     # the built page in a browser, over a copy of each project
+npm --prefix desktop test  # the app, from its start to its end
+```
 
 ## Not here yet
 

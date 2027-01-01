@@ -16,8 +16,8 @@ const tile = (id: string, place: Partial<Place> = {}, facet: string | null = nul
 const plain = (boxes: LayoutItem[]) => boxes.map(({ i, x, y, w, h }) => [i, x, y, w, h]).sort()
 const places = (tiles: Boxed[]) => tiles.map((one) => [one.id, one.tile.place] as const)
 
-/** A board of up to nine tiles, some of which say where they are. */
-function board(next: (below: number) => number) {
+/** A dashboard of up to nine tiles, some of which say where they are. */
+function dashboard(next: (below: number) => number) {
   const tiles = Array.from({ length: 1 + next(9) }, (_, at) => {
     const width = next(3) ? null : 1 + next(COLUMNS)
     const left = next(3) ? null : next(COLUMNS - (width ?? COLUMNS) + 1)
@@ -45,7 +45,7 @@ test('tiles stand beside each other where there is room, and one that is drawn p
   ]) // prettier-ignore
 })
 
-test('a tile that is only told how far to the right it is stays on the board', () => {
+test('a tile that is only told how far to the right it is stays on the dashboard', () => {
   expect(laid([tile('a', { left: 9 })], {}).map(({ x, w }) => [x, w])).toEqual([[6, 6]])
 })
 
@@ -53,19 +53,19 @@ test('whatever is dragged where, the file puts it there', () => {
   const next = random(7)
   const wrong: string[] = []
   for (let round = 0; round < 3000; round++) {
-    const { tiles, needs } = board(next)
+    const { tiles, needs } = dashboard(next)
     const { id } = tiles[next(tiles.length)]!
     const now = dragged(laid(tiles, needs), id, next)
     const written = settled(tiles, now, id, needs)
     if (JSON.stringify(plain(laid(written, needs))) !== JSON.stringify(plain(now))) wrong.push(JSON.stringify({ tiles: places(tiles), id, now: plain(now), written: places(written) }))
   }
-  expect(wrong.slice(0, 3), `${wrong.length} of 3000 boards come back otherwise`).toEqual([])
+  expect(wrong.slice(0, 3), `${wrong.length} of 3000 dashboards come back otherwise`).toEqual([])
 })
 
 test('what is put back where it was is not written', () => {
   const next = random(11)
   for (let round = 0; round < 500; round++) {
-    const { tiles, needs } = board(next)
+    const { tiles, needs } = dashboard(next)
     expect(settled(tiles, laid(tiles, needs), tiles[next(tiles.length)]!.id, needs)).toEqual(tiles)
   }
 })
@@ -93,7 +93,7 @@ test('a tile that is as wide as usual again does not say so', () => {
 test('the arrow keys bring a tile to the top, to the bottom and to both sides', () => {
   const next = random(3)
   for (let round = 0; round < 300; round++) {
-    const { tiles, needs } = board(next)
+    const { tiles, needs } = dashboard(next)
     const { id } = tiles[next(tiles.length)]!
     let boxes = laid(tiles, needs)
     const its = () => boxes.find((box) => box.i === id)!
@@ -115,12 +115,12 @@ test('the arrow keys bring a tile to the top, to the bottom and to both sides', 
   }
 })
 
-test('Shift and an arrow make a tile larger and smaller by one, within the board', () => {
+test('Shift and an arrow make a tile larger and smaller by one, within the dashboard', () => {
   const boxes = laid([tile('a', { width: 2, height: 4 }), tile('b', { width: 10 })], {})
   const size = (some: LayoutItem[]) => some.slice(0, 1).map(({ w, h }) => [w, h])[0]
   expect(size(nudged(boxes, 'a', [1, 0], true))).toEqual([3, 4])
   expect(size(nudged(boxes, 'a', [0, 1], true))).toEqual([2, 5])
   expect(size(nudged(boxes, 'a', [-1, 0], true)), 'it has the least width there is').toEqual([2, 4])
   expect(size(nudged(boxes, 'a', [0, -1], true)), 'and the least height').toEqual([2, 4])
-  expect(nudged(boxes, 'b', [1, 0], true).find(({ i }) => i === 'b')!.w, 'it ends at the side of the board').toBe(10)
+  expect(nudged(boxes, 'b', [1, 0], true).find(({ i }) => i === 'b')!.w, 'it ends at the side of the dashboard').toBe(10)
 })

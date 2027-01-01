@@ -25,7 +25,7 @@ test('a machine without a project starts with a new one', async ({ page }) => {
   await form.getByLabel(/^trade/).check()
   await form.getByLabel(/^pathway/).check()
   await form.getByRole('button', { name: 'Make the project' }).click()
-  await expect(page).toHaveURL(/\/projects\/My-study-[0-9a-f]{6}\/#\/boards$/)
+  await expect(page).toHaveURL(/\/projects\/My-study-[0-9a-f]{6}\/#\/dashboards$/)
   await expect(switcher(page)).toHaveText(/My study/)
   await expect(page.getByRole('button', { name: /^Solve 5 cases/ })).toBeVisible()
 })

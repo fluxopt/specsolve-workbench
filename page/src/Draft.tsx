@@ -1,26 +1,25 @@
 /** Drafts: a change beside the project, from the first file to the pull request, and the agent that may work in one. */
 import { useState } from 'react'
 
-import { useAsk, useChanges, useCommit, useDraftHere, useDrafts, useDropDraft, usePropose, useSolve, useStartDraft, useStop, type Beside, type Task } from './api'
-import { took, when } from './format'
+import { useChanges, useCommit, useDraft, useDrafts, useDropDraft, usePropose, useSolve, useStartAgent, useStartDraft, useStopAgent, type Draft, type Task } from './api'
+import { plural, took, when } from './format'
 import { Dialog, Menu, Problems, Words } from './parts'
 import { DRAFT, HOME, link, TOP } from './place'
-import { asking, useWorkspace } from './workspace'
+import { selectsOf, useWorkspace } from './workspace'
 
-const counted = (count: number, what: string) => `${count} ${what}${count === 1 ? '' : 's'}`
 /** The same page over a draft, or over the project, with what is on screen as it is. */
-const over = (name: string | null, at = window.location.hash) => `${HOME}${name ? `drafts/${encodeURIComponent(name)}/` : ''}${at}`
+const pageOf = (name: string | null, at = window.location.hash) => `${HOME}${name ? `drafts/${encodeURIComponent(name)}/` : ''}${at}`
 
 /** What this page is over, and the way to the project, to its drafts and to a new one. */
 export function Switcher() {
   const { project } = useWorkspace()
   const { data, error } = useDrafts()
-  const { data: here } = useDraftHere()
+  const { data: here } = useDraft()
   const [starting, setStarting] = useState(false)
   return (
     <>
       <Menu
-        className="over"
+        className="switch"
         name="The project and its drafts"
         button={
           <>
@@ -32,13 +31,13 @@ export function Switcher() {
       >
         {(close) => (
           <>
-            <a href={over(null)} aria-current={DRAFT ? undefined : 'page'}>
+            <a href={pageOf(null)} aria-current={DRAFT ? undefined : 'page'}>
               {project.name} <small>the project{data?.base && `, on ${data.base}`}</small>
             </a>
             {data && data.drafts.length > 0 && <p>Drafts</p>}
             {data?.drafts.map((one) => (
-              <a key={one.name} href={over(one.name)} aria-current={DRAFT === one.name ? 'page' : undefined}>
-                {one.name} <small>{one.busy ? 'an agent is at work' : one.about || counted(one.commits.length, 'commit')}</small>
+              <a key={one.name} href={pageOf(one.name)} aria-current={DRAFT === one.name ? 'page' : undefined}>
+                {one.name} <small>{one.busy ? 'an agent is at work' : one.about || plural(one.commits.length, 'commit')}</small>
               </a>
             ))}
             {error && <Problems error={error} />}
@@ -68,7 +67,7 @@ function NewDraft({ close }: { close: () => void }) {
   const files = data?.files ?? []
   const submit = async () => {
     const made = await start.mutateAsync({ name, about, along: along && files.length > 0, task })
-    window.location.href = over(made.name, link('review'))
+    window.location.href = pageOf(made.name, link('review'))
   }
   return (
     <Dialog title="New draft" close={close}>
@@ -88,7 +87,7 @@ function NewDraft({ close }: { close: () => void }) {
           <label className="check">
             <input type="checkbox" checked={along} onChange={(event) => setAlong(event.target.checked)} />
             <span>
-              Take along the {counted(files.length, 'file')} that changed since then <small>The project keeps the change too.</small>
+              Take along the {plural(files.length, 'file')} that changed since then <small>The project keeps the change too.</small>
             </span>
           </label>
         )}
@@ -111,8 +110,8 @@ function NewDraft({ close }: { close: () => void }) {
 
 /** How the draft stands, on top of its review: what was done, what is left, the agent, and the way out. The project has none. */
 export function Panel() {
-  const { data, error } = useDraftHere()
-  const { data: home } = useDrafts()
+  const { data, error } = useDraft()
+  const { data: drafts } = useDrafts()
   const [open, setOpen] = useState<'propose' | 'drop' | null>(null)
   const commit = useCommit()
   if (error) return <Problems error={error} />
@@ -148,16 +147,16 @@ export function Panel() {
         {files.length > 0 && !busy && (
           <div className="notice">
             <span className="grow" title={files.join('\n')}>
-              <b>{files.length > 2 ? counted(files.length, 'file') : files.join(', ')}</b> {files.length === 1 ? 'is' : 'are'} changed and not committed.
+              <b>{files.length > 2 ? plural(files.length, 'file') : files.join(', ')}</b> {files.length === 1 ? 'is' : 'are'} changed and not committed.
             </span>
-            <button className="btn" disabled={commit.isPending} onClick={() => commit.mutate(`Change ${files.length > 2 ? counted(files.length, 'file') : files.join(' and ')}`)}>
+            <button className="btn" disabled={commit.isPending} onClick={() => commit.mutate(`Change ${files.length > 2 ? plural(files.length, 'file') : files.join(' and ')}`)}>
               Commit
             </button>
             {commit.error && <Problems error={commit.error} />}
           </div>
         )}
-        {home?.agent && <Agent key={data.tasks.length} of={data} />}
-        {!home?.agent && commits.length + files.length === 0 && <p className="note">Change a board or the model in this page, or any file in its folder, by hand or with an agent of yours.</p>}
+        {drafts?.agent && <Agent key={data.tasks.length} of={data} />}
+        {!drafts?.agent && commits.length + files.length === 0 && <p className="note">Change a dashboard or the model in this page, or any file in its folder, by hand or with an agent of yours.</p>}
         {commits.length > 0 && <History of={data} />}
       </section>
       {open === 'propose' && <Propose of={data} close={() => setOpen(null)} />}
@@ -166,10 +165,10 @@ export function Panel() {
   )
 }
 
-function History({ of: { commits } }: { of: Beside }) {
+function History({ of: { commits } }: { of: Draft }) {
   return (
     <details className="file">
-      <summary>{counted(commits.length, 'commit')}</summary>
+      <summary>{plural(commits.length, 'commit')}</summary>
       <ol className="history">
         {commits.map(({ commit, by, at, message }) => {
           const [first, ...rest] = message.split('\n')
@@ -191,17 +190,17 @@ function History({ of: { commits } }: { of: Beside }) {
 
 const STATES: Record<Task['state'], string> = { running: 'At work', done: 'Done', failed: 'Failed', stopped: 'Stopped' }
 
-/** The agent in this draft: what it was asked last, what it says, and what it should do next. */
-function Agent({ of: { tasks, busy } }: { of: Beside }) {
-  const ask = useAsk()
-  const stop = useStop()
+/** The agent in this draft: its last task, what it says, and what it should do next. */
+function Agent({ of: { tasks, busy } }: { of: Draft }) {
+  const start = useStartAgent()
+  const stop = useStopAgent()
   const [text, setText] = useState('')
   const last = tasks.at(-1)
   return (
     <section className="agent" aria-label="Agent">
       {last && (
         <>
-          <p className="asked">{last.asked}</p>
+          <p className="task">{last.text}</p>
           <p className="note" role="status">
             {busy && <span className="busy" aria-hidden="true" />} {STATES[last.state]}
             {busy ? ' for' : ' after'} {took(last.started, last.ended)}
@@ -211,30 +210,30 @@ function Agent({ of: { tasks, busy } }: { of: Beside }) {
               </button>
             )}
           </p>
-          {last.said.trim() && (busy ? <pre className="saying">{last.said.trim().split('\n').slice(-12).join('\n')}</pre> : <Words markdown={last.said} />)}
+          {last.output.trim() && (busy ? <pre className="output">{last.output.trim().split('\n').slice(-12).join('\n')}</pre> : <Words markdown={last.output} />)}
         </>
       )}
       {!busy && (
-        <form onSubmit={(event) => (event.preventDefault(), ask.mutate(text))}>
+        <form onSubmit={(event) => (event.preventDefault(), start.mutate(text))}>
           <textarea rows={2} aria-label="What the agent should do" placeholder={last ? 'What next?' : 'What should an agent change here? It works in this draft alone, and what it does is a commit.'} value={text} onChange={(event) => setText(event.target.value)} />
-          <button className="btn" disabled={text.trim() === '' || ask.isPending}>
+          <button className="btn" disabled={text.trim() === '' || start.isPending}>
             Ask the agent
           </button>
         </form>
       )}
-      {ask.error && <Problems error={ask.error} />}
+      {start.error && <Problems error={start.error} />}
     </section>
   )
 }
 
-function Propose({ of, close }: { of: Beside; close: () => void }) {
-  const { known } = useWorkspace()
+function Propose({ of, close }: { of: Draft; close: () => void }) {
+  const { allCases } = useWorkspace()
   const { data: changes } = useChanges('main')
   const [title, setTitle] = useState(of.about || of.commits.at(-1)?.message.split('\n')[0] || '')
   const [text, setText] = useState('')
   const propose = usePropose()
   const solve = useSolve()
-  const open = known.filter((one) => changes?.cases.some(({ case: name, now }) => name === one.name && now && 'run' in now && now.run === null))
+  const open = allCases.filter((one) => changes?.cases.some(({ case: name, now }) => name === one.name && now && 'run' in now && now.run === null))
   const { data } = propose
   if (data)
     return (
@@ -270,9 +269,9 @@ function Propose({ of, close }: { of: Beside; close: () => void }) {
       {open.length > 0 && (
         <div className="notice">
           <span className="grow">
-            <b>{open.length > 3 ? counted(open.length, 'case') : open.map((one) => one.name).join(', ')}</b> {open.length === 1 ? 'has' : 'have'} no answer yet, so nothing says what the change does there.
+            <b>{open.length > 3 ? plural(open.length, 'case') : open.map((one) => one.name).join(', ')}</b> {open.length === 1 ? 'has' : 'have'} no answer yet, so nothing says what the change does there.
           </span>
-          <button className="btn" onClick={() => (solve.mutate(asking(open)), close())}>
+          <button className="btn" onClick={() => (solve.mutate(selectsOf(open)), close())}>
             Solve first
           </button>
         </div>
@@ -299,15 +298,15 @@ function Propose({ of, close }: { of: Beside; close: () => void }) {
   )
 }
 
-function Drop({ of, close }: { of: Beside; close: () => void }) {
+function Drop({ of, close }: { of: Draft; close: () => void }) {
   const drop = useDropDraft()
-  const lost = [of.unsent > 0 && counted(of.unsent, 'commit'), of.files.length > 0 && counted(of.files.length, 'changed file')].filter(Boolean).join(' and ')
+  const lost = [of.unsent > 0 && plural(of.unsent, 'commit'), of.files.length > 0 && plural(of.files.length, 'changed file')].filter(Boolean).join(' and ')
   return (
     <Dialog title={`Discard ${of.name}`} close={close}>
       <p>{lost ? `Nothing else has its ${lost}. What is discarded is gone for good.` : 'All it has is on origin or in the project, and stays there.'}</p>
       {drop.error && <Problems error={drop.error} />}
       <div className="act">
-        <button className="btn go" disabled={drop.isPending} onClick={() => drop.mutate(undefined, { onSuccess: () => window.location.replace(over(null, link('boards'))) })}>
+        <button className="btn go" disabled={drop.isPending} onClick={() => drop.mutate(undefined, { onSuccess: () => window.location.replace(pageOf(null, link('dashboards'))) })}>
           {lost ? 'Discard it all the same' : 'Discard it'}
         </button>
       </div>

@@ -2,7 +2,7 @@
  * The workbench as an app: a window on the page, and the server that it is from, which starts and ends with it.
  *
  * Everything the workbench does is in the server and the page. What is here is what a browser does not have: the
- * system's own window to choose a folder in, a board as a PDF without a dialog of settings, and the start and the end
+ * system's own window to choose a folder in, a dashboard as a PDF without a dialog of settings, and the start and the end
  * of the server.
  */
 import { spawn, spawnSync } from 'node:child_process'

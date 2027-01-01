@@ -2,7 +2,7 @@
 import type { Arguments, Select } from './api'
 
 /** *value* as Python writes it. */
-export function python(value: unknown): string {
+function python(value: unknown): string {
   if (value === null) return 'None'
   if (typeof value === 'boolean') return value ? 'True' : 'False'
   if (typeof value === 'string') return `'${value.replaceAll('\\', '\\\\').replaceAll("'", "\\'")}'`
@@ -12,7 +12,7 @@ export function python(value: unknown): string {
 }
 
 /** The call that solves with *these*, without what is said by saying nothing. */
-export function called({ over, solver_name, solver_options, start }: Arguments): string {
+export function callOf({ over, solver_name, solver_options, start }: Arguments): string {
   const named = (some: Record<string, unknown>) => Object.entries(some).filter(([, one]) => one !== undefined).map(([key, one]) => `${key}=${python(one)}`)
   const empty = (some: object | null | undefined) => (some && Object.keys(some).length > 0 ? some : undefined)
   const args = ['spec', 'sources']
@@ -25,7 +25,7 @@ export function called({ over, solver_name, solver_options, start }: Arguments):
 }
 
 /** The *labels* that *some* name, each one label, or all from one to another as `first..last`, where a day is all of its times. */
-export function picked(labels: string[], some: string[] | undefined): string[] {
+export function labelsIn(labels: string[], some: string[] | undefined): string[] {
   if (!some) return labels
   const found = new Set(some.flatMap((one) => {
     const [from, to = from] = one.split('..')
@@ -43,11 +43,11 @@ export function windows(sizes: number[], many: number): number | null {
 }
 
 /** The *select* as it is typed on the command line. */
-export const written = (select: Select) =>
+export const selectText = (select: Select) =>
   Object.entries(select).map(([dim, some]) => `${dim}=${some.join(',')}`).join(' ')
 
-/** What a person means by the *text* of an option: a number or a yes or no where it reads as one. */
-export function meant(text: string): string | number | boolean {
+/** The *text* of an option as what it reads as: a number, a yes or no, or itself. */
+export function parsed(text: string): string | number | boolean {
   const word = text.trim()
   if (/^(true|false)$/i.test(word)) return word.toLowerCase() === 'true'
   return word !== '' && Number.isFinite(+word) ? +word : word

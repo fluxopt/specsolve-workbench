@@ -163,8 +163,8 @@ test.describe('places anywhere', () => {
     })
 })
 
-test('a map is on a board, has its numbers as a table, and opens in the explorer', async ({ page }) => {
-  await page.goto('/#/boards/year?case=base&case=dear_gas')
+test('a map is on a dashboard, has its numbers as a table, and opens in the explorer', async ({ page }) => {
+  await page.goto('/#/dashboards/year?case=base&case=dear_gas')
   const region = page.getByRole('region', { name: 'Where the energy comes from', exact: true })
   await region.scrollIntoViewIfNeeded()
   await expect(region.locator('figure.map')).toHaveCount(2)

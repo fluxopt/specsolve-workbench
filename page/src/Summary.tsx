@@ -1,13 +1,13 @@
-/** What a board says of the cases as a whole: their key figures, and what makes each of them differ from the first. */
+/** What a dashboard says of the cases as a whole: their key figures, and what makes each of them differ from the reference. */
 import type { ReactNode } from 'react'
 
-import { useDifferences, type Differing, type Given, type Move } from './api'
+import { useDifferences, type CaseDifferences, type EntryDifference, type InputDifference } from './api'
 import { FigureTable } from './Explore'
 import { change, inUnit, label, short } from './format'
-import { Problems } from './parts'
+import { Loading } from './parts'
 import { link } from './place'
-import { asked, nameOf, viewOf } from './view'
-import { figuresIn, useWorkspace } from './workspace'
+import { nameOf, paramsOf, viewOf } from './view'
+import { figuresIn, useFigureRows, useWorkspace } from './workspace'
 
 /** How many inputs, quantities and prices a case has here. The review has them all. */
 const MOST = { inputs: 4, quantities: 4, prices: 2 }
@@ -15,18 +15,18 @@ const MOST = { inputs: 4, quantities: 4, prices: 2 }
 const TRIFLE = 0.001
 
 export function KeyFigures() {
-  const { cases, known, figures, project } = useWorkspace()
-  const rows = cases.map((name) => known.find((one) => one.name === name)?.figures).filter((row) => row != null)
-  if (!figures || rows.length === 0)
+  const { project } = useWorkspace()
+  const table = useFigureRows()
+  if (!table)
     return (
       <p className="note">
-        Write a view with a row per {project.by}, and name it as <code>figures</code> in <code>dashboards/overview.yaml</code>.
+        Write a view with a row per {project.compared}, and name it as <code>figures</code> in <code>dashboards/overview.yaml</code>.
       </p>
     )
   return (
     <>
-      <FigureTable table={{ columns: figures.columns, rows }} />
-      <p className="note said">{figures.note}</p>
+      <FigureTable table={table} />
+      <p className="note aggregation">{table.note}</p>
     </>
   )
 }
@@ -34,31 +34,30 @@ export function KeyFigures() {
 export function Differences() {
   const { cases } = useWorkspace()
   const { data, error, isPlaceholderData } = useDifferences(cases)
-  if (error) return <Problems error={error} />
-  if (!data) return <p className="note">Comparing every number of the answers…</p>
-  const others = Object.keys(data.others)
-  if (data.first === null || others.length === 0) return <p className="note">Tick another case on the left to see what makes it differ.</p>
+  if (error || !data) return <Loading error={error}>Comparing every number of the answers…</Loading>
+  const others = Object.entries(data.others)
+  if (data.reference === null || others.length === 0) return <p className="note">Tick another case on the left to see what makes it differ.</p>
   return (
     <div className={isPlaceholderData ? 'cards waiting' : 'cards'}>
-      {others.map((name) => (
-        <Different key={name} name={name} first={data.first!} moves={data.others[name]!} />
+      {others.map(([name, differences]) => (
+        <Different key={name} name={name} reference={data.reference!} {...differences} />
       ))}
     </div>
   )
 }
 
-/** One case beside the first: what it was given otherwise, and what that moves most. */
-function Different({ name, first, moves }: { name: string; first: string; moves: Differing }) {
-  const { figures, known, project } = useWorkspace()
+/** One case beside the reference: the inputs that differ, and the results that differ most. */
+function Different({ name, reference, inputs, quantities, prices }: CaseDifferences & { name: string; reference: string }) {
+  const { figures, allCases, project } = useWorkspace()
   const [figure] = figuresIn(figures)
-  const [from, to] = [first, name].map((one) => known.find((other) => other.name === one)?.figures?.[figure ?? ''])
-  const large = { quantities: moves.quantities.filter((one) => one.share >= TRIFLE).slice(0, MOST.quantities), prices: moves.prices.filter((one) => one.share >= TRIFLE).slice(0, MOST.prices) }
-  const open = (move: Move) => {
-    const { view, kept } = viewOf(move.tile, [], project.by)
-    return link('explore', '', asked(view, kept, [first, name]))
+  const [from, to] = [reference, name].map((one) => allCases.find((other) => other.name === one)?.figures?.[figure ?? ''])
+  const largest = (some: EntryDifference[], most: number) => some.filter((one) => one.share >= TRIFLE).slice(0, most)
+  const open = ({ tile }: EntryDifference) => {
+    const { view, kept } = viewOf(tile, [], project.compared)
+    return <a href={link('explore', '', paramsOf(view, kept, [reference, name]))}>{nameOf(tile.title)}</a>
   }
   return (
-    <section className="card" aria-label={`${name} beside ${first}`}>
+    <section className="card" aria-label={`${name} beside ${reference}`}>
       <h3>
         {name}
         {typeof from === 'number' && typeof to === 'number' && (
@@ -67,14 +66,14 @@ function Different({ name, first, moves }: { name: string; first: string; moves:
           </span>
         )}
       </h3>
-      <Inputs of={moves.inputs} />
-      {moves.quantities.length + moves.prices.length === 0 ? (
-        <p>Every number is as in {first}.</p>
+      <Inputs inputs={inputs} />
+      {quantities.length + prices.length === 0 ? (
+        <p>Every number is as in {reference}.</p>
       ) : (
         <>
-          <Moves title="Quantities" moves={large.quantities} name={(move) => <a href={open(move)}>{nameOf(move.tile.title)}</a>} />
-          <Moves title="Prices" moves={large.prices} name={(move) => <a href={open(move)}>{nameOf(move.tile.title)}</a>} />
-          <a className="plain" href={link('review', '', { since: 'cases', one: first, other: name })}>
+          <EntryDifferences title="Quantities" differences={largest(quantities, MOST.quantities)} name={open} />
+          <EntryDifferences title="Prices" differences={largest(prices, MOST.prices)} name={open} />
+          <a className="plain" href={link('review', '', { since: 'cases', one: reference, other: name })}>
             All that differs
           </a>
         </>
@@ -83,22 +82,22 @@ function Different({ name, first, moves }: { name: string; first: string; moves:
   )
 }
 
-/** The inputs that are other ones than those of the first case. */
-function Inputs({ of }: { of: Given[] }) {
-  if (of.length === 0) return null
+/** The inputs that differ from those of the reference. */
+function Inputs({ inputs }: { inputs: InputDifference[] }) {
+  if (inputs.length === 0) return null
   return (
     <p className="sets">
-      {of.slice(0, MOST.inputs).map((one) => (
+      {inputs.slice(0, MOST.inputs).map((one) => (
         <span key={one.name}>
-          {[one.name, ...Object.values(one.at).map((at) => label(at))].join(', ')} <Otherwise of={one} />
+          {[one.name, ...Object.values(one.at).map((at) => label(at))].join(', ')} <InputChange {...one} />
         </span>
       ))}
-      {of.length > MOST.inputs && <span>and {of.length - MOST.inputs} more</span>}
+      {inputs.length > MOST.inputs && <span>and {inputs.length - MOST.inputs} more</span>}
     </p>
   )
 }
 
-function Otherwise({ of: { before, after, times, rows, of } }: { of: Given }) {
+function InputChange({ before, after, times, rows, of }: InputDifference) {
   if (before !== null && after !== null)
     return (
       <>
@@ -108,36 +107,36 @@ function Otherwise({ of: { before, after, times, rows, of } }: { of: Given }) {
   return <b>{times === null ? `in ${rows} of ${of} rows` : `× ${short(times)}`}</b>
 }
 
-interface Moving {
+interface EntryRows {
   title: string
-  moves: Move[]
-  name: (move: Move) => ReactNode
-  picked?: Move | undefined
+  differences: EntryDifference[]
+  name: (one: EntryDifference) => ReactNode
+  picked?: EntryDifference | undefined
 }
-/** A row an entry: where it moves, from what to what, and how its labels were put together. */
-export function Moves({ title, moves, name, picked }: Moving) {
+/** A row an entry: where it differs, from what to what, and how it is aggregated. */
+export function EntryDifferences({ title, differences, name, picked }: EntryRows) {
   const { entries } = useWorkspace()
-  if (moves.length === 0) return null
+  if (differences.length === 0) return null
   return (
     <div className="scroll" tabIndex={0} role="region" aria-label={title}>
-      <table className="moves">
+      <table className="differences">
         <caption>{title}</caption>
         <tbody>
-          {moves.map((move) => (
-            <tr key={move.tile.title} aria-selected={picked && move === picked}>
+          {differences.map((one) => (
+            <tr key={one.tile.title} aria-selected={picked && one === picked}>
               <th scope="row">
-                {name(move)} {Object.values(move.at).map((one) => label(one)).join(', ')}
-                <small>{entries.find((one) => one.table === move.tile.title)?.description}</small>
+                {name(one)} {Object.values(one.at).map((at) => label(at)).join(', ')}
+                <small>{entries.find(({ table }) => table === one.tile.title)?.description}</small>
               </th>
               <td>
-                {told(move.before)} → <b>{told(move.after)}</b> <small>{inUnit(move.unit)}</small>
-                {move.how && (
-                  <small className="how" title={move.said}>
-                    {move.how}
+                {number(one.before)} → <b>{number(one.after)}</b> <small>{inUnit(one.unit)}</small>
+                {one.words && (
+                  <small className="aggregation" title={one.aggregation}>
+                    {one.words}
                   </small>
                 )}
               </td>
-              <td>{move.before !== null && move.after !== null && change(move.before, move.after)}</td>
+              <td>{one.before !== null && one.after !== null && change(one.before, one.after)}</td>
             </tr>
           ))}
         </tbody>
@@ -146,4 +145,4 @@ export function Moves({ title, moves, name, picked }: Moving) {
   )
 }
 
-const told = (value: number | null) => (value === null ? 'none' : short(value))
+const number = (value: number | null) => (value === null ? 'none' : short(value))

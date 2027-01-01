@@ -66,29 +66,29 @@ test('it solves, with what is packed in it', async () => {
   const runs = join(work, 'Study', 'runs')
   const solved = () => existsSync(runs) && readdirSync(runs).filter((name) => name.endsWith('.json')).length
   await expect.poll(solved, { message: 'every case has a run', timeout: 90_000 }).toBe(5)
-  await expect(page.locator('.board-page svg').first()).toBeVisible()
-  await expect(page.getByRole('link', { name: 'All that differs' }), 'the board grows until each case is compared').toHaveCount(4, { timeout: 60_000 })
-  await expect(page.locator('.board-page .waiting'), 'and until its charts have each of them').toHaveCount(0)
+  await expect(page.locator('.dashboard svg').first()).toBeVisible()
+  await expect(page.getByRole('link', { name: 'All that differs' }), 'the dashboard grows until each case is compared').toHaveCount(4, { timeout: 60_000 })
+  await expect(page.locator('.dashboard .waiting'), 'and until its charts have each of them').toHaveCount(0)
 })
 
-test('a board is a PDF of one page, as large as the board', async () => {
-  const file = join(work, 'board.pdf')
+test('a dashboard is a PDF of one page, as large as the dashboard', async () => {
+  const file = join(work, 'dashboard.pdf')
   await answer(file)
-  await page.getByRole('button', { name: 'More for this board' }).click()
+  await page.getByRole('button', { name: 'More for this dashboard' }).click()
   await page.getByRole('button', { name: /^Print/ }).click()
   await expect.poll(() => existsSync(file) && readFileSync(file, 'latin1').endsWith('%%EOF\n')).toBe(true)
   const pdf = readFileSync(file, 'latin1')
   expect(pdf.match(/\/Type\s*\/Page\b/g), 'one page').toHaveLength(1)
   const [width, height] = /\/MediaBox\s*\[0 0 ([\d.]+) ([\d.]+)\]/.exec(pdf).slice(1).map(Number)
-  const board = await page.locator('.board-page').evaluate((board) => [board.offsetWidth, board.offsetHeight])
-  expect(Math.abs(width / 0.75 - board[0] - 48), 'the sheet is as wide as the board and its margins').toBeLessThan(2)
-  expect(Math.abs(height / 0.75 - board[1] - 56), 'and as high').toBeLessThan(2)
+  const dashboard = await page.locator('.dashboard').evaluate((dashboard) => [dashboard.offsetWidth, dashboard.offsetHeight])
+  expect(Math.abs(width / 0.75 - dashboard[0] - 48), 'the sheet is as wide as the dashboard and its margins').toBeLessThan(2)
+  expect(Math.abs(height / 0.75 - dashboard[1] - 56), 'and as high').toBeLessThan(2)
 })
 
 test('a PDF that cannot be written says why', async () => {
-  await answer(join(work, 'nowhere', 'board.pdf'))
+  await answer(join(work, 'nowhere', 'dashboard.pdf'))
   await app.evaluate(({ dialog }) => (dialog.showErrorBox = (...said) => (globalThis.said = said)))
-  await page.getByRole('button', { name: 'More for this board' }).click()
+  await page.getByRole('button', { name: 'More for this dashboard' }).click()
   await page.getByRole('button', { name: /^Print/ }).click()
   await expect.poll(() => app.evaluate(() => globalThis.said)).toEqual(['The file is not written', expect.stringContaining('nowhere')])
 })
@@ -115,7 +115,7 @@ test('to start it again brings its window back', async () => {
 
 test('what is not saved is asked for before the window goes', async () => {
   const [window] = await app.windows()
-  await page.getByLabel('Description of the board').fill('Something else')
+  await page.getByLabel('Description of the dashboard').fill('Something else')
   const asked = (answer) =>
     app.evaluate(async ({ BrowserWindow, dialog }, answer) => {
       const said = []
@@ -126,7 +126,7 @@ test('what is not saved is asked for before the window goes', async () => {
     }, answer)
   expect(await asked(1)).toEqual(['Leave without saving?'])
   expect(window.isClosed(), 'Stay keeps the window').toBe(false)
-  await expect(page.locator('.board-page')).toBeVisible()
+  await expect(page.locator('.dashboard')).toBeVisible()
 })
 
 test('the server ends with the app, also when the app is killed', async () => {

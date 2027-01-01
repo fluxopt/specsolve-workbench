@@ -14,7 +14,7 @@ import shutil
 import subprocess
 import sys
 import threading
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from pathlib import Path
 from uuid import uuid4
 
@@ -47,7 +47,6 @@ class Job:
     state: str = 'queued'
     run: str | None = None
     error: str | None = None
-    submitted: str = field(default_factory=now)
     started: str | None = None
     ended: str | None = None
 

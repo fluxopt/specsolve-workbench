@@ -241,7 +241,7 @@ class Line(_File):
 
 
 class Tile(_File):
-    """One view, or one entry of the spec, as a table or a chart, a summary of what tells the cases apart, or a text.
+    """One view, or one entry of the spec, as a table or a chart, a summary of the cases, or a text.
 
     ``mark`` is what is drawn: a ``table`` where it is left out, or a ``bar``,
     ``grouped`` bars, a ``line``, an ``area``, ``cells``, a ``map`` or a
@@ -272,8 +272,8 @@ class Tile(_File):
     right. In a view, a name in both columns is one, so rows make a chain.
 
     With ``summary``, it is one the page knows how to make: ``figures``, the key
-    figures of every case side by side, or ``differences``, what each of the
-    others is given and does otherwise than the first.
+    figures of every case side by side, or ``differences``, what makes
+    each of the others differ from the reference.
 
     A channel may name a part of a time, as ``snapshot.hour``, and also
     ``weekday`` and ``month``. Its labels are then aggregated by it, all the
@@ -288,8 +288,8 @@ class Tile(_File):
     and ``term``, which goes on a channel. What goes in is above zero, and what
     goes out below it.
 
-    ``against`` names the case that the others are held against: what is
-    drawn is the change from it, and it is not drawn itself.
+    ``against`` names the reference, the case that the others are compared with:
+    what is drawn is the change from it, and it is not drawn itself.
 
     ``lines`` draws up to three other entries or expressions as lines over a bar,
     a line or an area, as ``[load]``. Each is in the unit of the chart, because there is one
@@ -501,7 +501,7 @@ class Overview(Dashboard):
     ``compare`` names the dimension whose labels are alternatives, such as
     ``scenario``. Each of them is a case then, whichever run it is from, and
     the cases are never added up. Without one, every run is a case.
-    ``reference`` names the case that the others are held against, which
+    ``reference`` names the case that the others are compared with, which
     comes first everywhere; without one, it is the first there is. ``figures``
     names a view with one row per case, the numbers the page puts beside
     each; without one, they are the objective. ``colors`` gives labels of a
@@ -597,7 +597,7 @@ class Project:
 
     @property
     def compared(self) -> str:
-        """The column that tells one case from another: the dimension that is compared, or ``run``."""
+        """The dimension that is compared, or ``run``, which is the column of the cases in every table."""
         return self.overview.compare
 
     @cached_property

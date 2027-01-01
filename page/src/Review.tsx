@@ -1,26 +1,27 @@
 /** A change, as the files it is and as what it does to the results. */
 import { useState } from 'react'
 
-import { Panel } from './Beside'
-import { boardFile, useChanges, useCompare, useSolve, useTile, type Asking, type Changes, type Comparison, type Move, type Row, type Table } from './api'
+import { Panel } from './Draft'
+import { dashboardFile, useChanges, useCompare, useSolve, useTile, type CaseAnswer, type Changes, type Comparison, type EntryDifference, type Row, type Since, type Table } from './api'
 import { DataTable } from './DataTable'
 import { Drawing, FigureTable } from './Explore'
-import { Problems, Segment } from './parts'
-import { DRAFT, go, link, said } from './place'
-import { Redrawn } from './Redrawn'
-import { Moves } from './Summary'
-import { arranged, held, nameOf, tileOf, type Scope, type View } from './view'
-import { asking, isAnswered, useWorkspace } from './workspace'
+import { plural } from './format'
+import { Loading, Problems, Segment } from './parts'
+import { DRAFT, go, link, withParam } from './place'
+import { ChangedDashboards } from './ChangedDashboard'
+import { EntryDifferences } from './Summary'
+import { arranged, held, nameOf, tileOf } from './view'
+import { selectsOf, useWorkspace } from './workspace'
 
-type Since = 'HEAD' | 'main' | 'cases'
+type Reviewed = Since | 'cases'
 const MOST = 8
 
 export function Review() {
   const { place } = useWorkspace()
   const { data, error } = useChanges('HEAD')
-  const asked = place.asked.get('since')
+  const asked = place.params.get('since')
   const usual = DRAFT ? 'main' : 'HEAD'
-  const since: Since = asked === 'main' || asked === 'cases' || (asked === 'HEAD' && data) ? asked : data === null ? 'cases' : usual
+  const since: Reviewed = asked === 'main' || asked === 'cases' || (asked === 'HEAD' && data) ? asked : data === null ? 'cases' : usual
   const of = [
     ...(DRAFT ? [['main', 'This draft'] as const] : []),
     ...(data && (!DRAFT || data.files.length > 0 || since === 'HEAD') ? [['HEAD', 'Not committed'] as const] : []),
@@ -33,9 +34,9 @@ export function Review() {
       <div className="head">
         <div>
           <h1>Review</h1>
-          <p className="lede">{since === 'cases' ? 'What two cases ask differently, and what comes of it.' : 'What a change writes, and what it does to the results and the charts.'}</p>
+          <p className="lede">{since === 'cases' ? 'What makes two cases differ, and what comes of it.' : 'What a change writes, and what it does to the results and the charts.'}</p>
         </div>
-        <Segment of={of} on={since} pick={(one) => go(link('review', '', { since: one, case: place.asked.getAll('case') }))} name="What to review" />
+        <Segment of={of} on={since} pick={(one) => go(link('review', '', { since: one, case: place.params.getAll('case') }))} name="What to review" />
       </div>
       {error && <Problems error={error} />}
       {since === 'cases' ? <TwoCases /> : <Changed since={since} />}
@@ -43,11 +44,10 @@ export function Review() {
   )
 }
 
-function Changed({ since }: { since: 'HEAD' | 'main' }) {
+function Changed({ since }: { since: Since }) {
   const { place } = useWorkspace()
   const { data, error } = useChanges(since)
-  if (error) return <Problems error={error} />
-  if (data === undefined) return <p className="note">Asking every case as it was and as it is…</p>
+  if (error || data === undefined) return <Loading error={error}>Asking every case as it was and as it is…</Loading>
   if (data === null) return <p>The project folder is not in a git repository, so there is nothing to compare it with.</p>
   if (data.files.length === 0)
     return (
@@ -55,8 +55,8 @@ function Changed({ since }: { since: 'HEAD' | 'main' }) {
         {DRAFT && since === 'main' ? 'This draft changes nothing yet. Every' : 'Every'} file is as it was at commit <code>{data.commit}</code>.
       </p>
     )
-  const drawn = data.boards.map(boardFile)
-  const picked = data.cases.find((one) => one.case === place.asked.get('of')) ?? data.cases.find((one) => isSolved(one.now)) ?? data.cases[0]
+  const drawn = data.dashboards.map(dashboardFile)
+  const picked = data.cases.find((one) => one.case === place.params.get('of')) ?? data.cases.find((one) => isSolved(one.now)) ?? data.cases[0]
   return (
     <>
       <div className="two">
@@ -70,7 +70,7 @@ function Changed({ since }: { since: 'HEAD' | 'main' }) {
                 <code>{file.path}</code> <small>{file.state}</small>
               </summary>
               <Diff lines={file.diff} />
-              {file.left > 0 && <p className="note">{file.left} more lines.</p>}
+              {file.more > 0 && <p className="note">{file.more} more lines.</p>}
             </details>
           ))}
         </section>
@@ -84,37 +84,36 @@ function Changed({ since }: { since: 'HEAD' | 'main' }) {
                 <Segment
                   of={data.cases.map((one) => [one.case, one.case] as const)}
                   on={picked.case}
-                  pick={(one) => go(link('review', '', said(place.asked, 'of', [one])))}
+                  pick={(one) => go(link('review', '', withParam(place.params, 'of', [one])))}
                   name="Case"
                 />
               )}
-              <Effect key={picked.case} of={picked} />
+              <ChangedCase key={picked.case} {...picked} />
             </>
           )}
         </section>
       </div>
-      <Redrawn boards={data.boards} since={since} />
+      <ChangedDashboards dashboards={data.dashboards} since={since} />
     </>
   )
 }
 
-const isSolved = (asking: Asking | null): asking is { run: string } => asking !== null && 'run' in asking && asking.run !== null
+const isSolved = (answer: CaseAnswer | null): answer is { run: string } => answer !== null && 'run' in answer && answer.run !== null
 
-/** What a changed case comes to: beside what it was, or for a new one, beside the project's first. */
-function Effect({ of }: { of: Changes['cases'][number] }) {
-  const { known } = useWorkspace()
+/** What a changed case comes to: beside what it was, or for a new one, beside another of the project. */
+function ChangedCase({ case: name, state, before, now }: Changes['cases'][number]) {
+  const { allCases } = useWorkspace()
   const solve = useSolve()
-  const { case: name, state, before, now } = of
   if (state === 'removed') return <p>{name} is removed.</p>
   if (now && 'problems' in now) return <Problems error={now.problems.join('\n')} />
-  const base = known.find((one) => one.own && one.name !== name && isAnswered(one))
+  const other = allCases.find((one) => one.own && one.name !== name && one.answered)
   if (!isSolved(now))
     return (
       <div className="notice">
         <span className="grow">
           <b>{name}</b> is {state === 'added' ? 'new' : 'changed'}, and has no answer yet.
         </span>
-        <button className="btn go" onClick={() => solve.mutate(asking(known.filter((one) => one.name === name)))}>
+        <button className="btn go" onClick={() => solve.mutate(selectsOf(allCases.filter((one) => one.name === name)))}>
           Solve {name}
         </button>
       </div>
@@ -124,18 +123,18 @@ function Effect({ of }: { of: Changes['cases'][number] }) {
     <>
       <p className="note">
         {state === 'added' ? `${name} is new` : `${name} was not solved as it was before`}
-        {base ? `, so it is beside ${base.name}.` : ', and there is no other case to put it beside.'}
+        {other ? `, so it is beside ${other.name}.` : ', and there is no other case to put it beside.'}
       </p>
-      {base && <Difference one={base.name} other={now.run} names={[base.name, name]} />}
+      {other && <Difference one={other.name} other={now.run} names={[other.name, name]} />}
     </>
   )
 }
 
 function TwoCases() {
-  const { place, known, cases } = useWorkspace()
-  const names = known.filter((one) => one.run).map((one) => one.name)
-  const one = place.asked.get('one') || cases[0] || names[0] || ''
-  const other = place.asked.get('other') || cases.find((name) => name !== one) || names.find((name) => name !== one) || ''
+  const { place, allCases, cases } = useWorkspace()
+  const names = allCases.filter((one) => one.run).map((one) => one.name)
+  const one = place.params.get('one') || cases[0] || names[0] || ''
+  const other = place.params.get('other') || cases.find((name) => name !== one) || names.find((name) => name !== one) || ''
   if (names.length < 2) return <p>Solve two cases first.</p>
   const pick = (side: 'one' | 'other') => (
     <select aria-label={side === 'one' ? 'From' : 'To'} value={side === 'one' ? one : other} onChange={(event) => go(link('review', '', { since: 'cases', one, other, [side]: event.target.value }))}>
@@ -165,8 +164,7 @@ interface Compared {
 
 function Difference({ one, other, names, wide }: Compared) {
   const { data, error } = useCompare(one, other)
-  if (error) return <Problems error={error} />
-  if (!data) return <p className="note">Comparing the two runs…</p>
+  if (error || !data) return <Loading error={error}>Comparing the two runs…</Loading>
   if (data.runs[0] === data.runs[1]) return <p>Both ask the same question, so they are one run with one answer.</p>
   return (
     <div className={wide ? 'two' : undefined}>
@@ -181,7 +179,7 @@ function Difference({ one, other, names, wide }: Compared) {
         <Answer data={data} names={names} />
         {!wide && Object.keys(data.sources).length > 0 && (
           <>
-            <h3>The sources it moves</h3>
+            <h3>The sources that differ</h3>
             <Inputs data={data} names={names} />
           </>
         )}
@@ -191,47 +189,47 @@ function Difference({ one, other, names, wide }: Compared) {
 }
 
 function Answer({ data, names }: { data: Comparison; names: [string, string] }) {
-  const { project: { by } } = useWorkspace()
+  const { project: { compared } } = useWorkspace()
   const [picked, setPicked] = useState(data.quantities[0] ?? data.prices[0])
   const [all, setAll] = useState(false)
-  const ended = data.records.rows.flatMap((row) => [row.termination_condition, row.termination_condition_other]).filter((how) => how !== undefined && how !== 'optimal')
+  const ended = data.records.rows.flatMap((row) => [row.termination_condition, row.termination_condition_other]).filter((one) => one !== undefined && one !== 'optimal')
   if (!data.answered.every(Boolean)) return <p>One of them has no answer: {String(ended[0])}. Its case on the left says why.</p>
   if (!picked) return <p>Every number of the answer is the same.</p>
-  const some = (moves: Move[]) => (all ? moves : moves.slice(0, MOST))
+  const shown = (some: EntryDifference[]) => (all ? some : some.slice(0, MOST))
   const more = Math.max(data.quantities.length, data.prices.length) > MOST && !all
   const [one, other] = names
-  const name = (move: Move) => (
-    <button className="plain" aria-pressed={move === picked} onClick={() => setPicked(move)}>
-      {nameOf(move.tile.title)}
+  const name = (one: EntryDifference) => (
+    <button className="plain" aria-pressed={one === picked} onClick={() => setPicked(one)}>
+      {nameOf(one.tile.title)}
     </button>
   )
   return (
     <>
-      {data.figures && <FigureTable table={{ ...data.figures, rows: ['one', 'other'].flatMap((side) => data.figures!.rows.filter((row) => row[by] === side)) }} called={{ one, other }} />}
+      {data.figures && <FigureTable table={{ ...data.figures, rows: ['one', 'other'].flatMap((side) => data.figures!.rows.filter((row) => row[compared] === side)) }} names={{ one, other }} />}
       <h3>
-        What moved <small>from {one} to {other}, most first</small>
+        What differs <small>from {one} to {other}, most first</small>
       </h3>
-      <Moves title="Quantities" moves={some(data.quantities)} name={name} picked={picked} />
-      <Moves title="Prices" moves={some(data.prices)} name={name} picked={picked} />
+      <EntryDifferences title="Quantities" differences={shown(data.quantities)} name={name} picked={picked} />
+      <EntryDifferences title="Prices" differences={shown(data.prices)} name={name} picked={picked} />
       {more && (
         <button className="plain" onClick={() => setAll(true)}>
           Show all {data.quantities.length + data.prices.length}
         </button>
       )}
-      <Before move={picked} runs={data.runs} names={names} />
+      <PickedEntry picked={picked} runs={data.runs} names={names} />
     </>
   )
 }
 
-/** The entry that is picked, of both runs, held at the label where it moved. */
-function Before({ move, runs, names }: { move: Move; runs: [string, string]; names: [string, string] }) {
-  const { entries, dims, to, known, project: { by } } = useWorkspace()
-  const entry = entries.find((one) => one.table === move.tile.title)
-  const scope = entry && { entry, dims, by, cases: names, keep: {}, range: {} }
-  const view = scope && alongside(move, scope)
+/** The entry that is picked, of both runs: its usual view, at the label where it differs. */
+function PickedEntry({ picked, runs, names }: { picked: EntryDifference; runs: [string, string]; names: [string, string] }) {
+  const { entries, dims, linkTo, allCases, project: { compared } } = useWorkspace()
+  const entry = entries.find((one) => one.table === picked.tile.title)
+  const scope = entry && { entry, dims, compared, cases: names, keep: {}, range: {} }
+  const view = scope && Object.entries(picked.at).reduce((view, [dim, one]) => held(view, dim, String(one), scope), arranged(scope))
   const { data } = useTile(scope && view ? tileOf(view, scope) : null, { [names[0]]: runs[0], [names[1]]: runs[1] })
   if (!entry || !data) return null
-  const cases = names.every((name) => known.some((one) => one.name === name)) ? names : undefined
+  const areCases = names.every((name) => allCases.some((one) => one.name === name))
   return (
     <>
       <div className="head">
@@ -239,8 +237,8 @@ function Before({ move, runs, names }: { move: Move; runs: [string, string]; nam
           {nameOf(entry.table)}, {entry.description}
           {Object.entries(view!.at).map(([dim, one]) => <small key={dim}> {dim} {one}</small>)}
         </h3>
-        {cases && (
-          <a className="btn" href={to(entry.table, cases)}>
+        {areCases && (
+          <a className="btn" href={linkTo(entry.table, names)}>
             Explore
           </a>
         )}
@@ -248,11 +246,6 @@ function Before({ move, runs, names }: { move: Move; runs: [string, string]; nam
       <Drawing shown={data} labels={data.labels} height={230} />
     </>
   )
-}
-
-/** The usual view of an entry, with the label where it moved in place of its dimension. */
-function alongside(move: Move, scope: Scope): View {
-  return Object.entries(move.at).reduce((view, [dim, one]) => held(view, dim, String(one), scope), arranged(scope))
 }
 
 function Asked({ data, names }: { data: Comparison; names: [string, string] }) {
@@ -274,7 +267,7 @@ function Inputs({ data, names }: { data: Comparison; names: [string, string] }) 
   return Object.entries(data.sources).map(([name, rows]) => (
     <details key={name} className="file">
       <summary>
-        <code>{name}</code> <small>{rows === null ? 'only one of them has it' : `${rows.height} ${rows.height === 1 ? 'row differs' : 'rows differ'}`}</small>
+        <code>{name}</code> <small>{rows === null ? 'only one of them has it' : `${plural(rows.height, 'row')} ${rows.height === 1 ? 'differs' : 'differ'}`}</small>
       </summary>
       {rows && <DataTable table={sideBySide(rows, names)} caption={name} />}
     </details>

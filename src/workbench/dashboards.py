@@ -27,7 +27,7 @@ def check(project: Project, views: Mapping[str, pl.Schema], shapes: Shapes, case
         views: The columns of each view that holds to the spec. A tile of
             another view is left alone, because the view is reported already.
         shapes: The columns of every entry and of every expression.
-        cases: The cases that a tile can hold the others against.
+        cases: The cases that a tile can compare the others with.
     """
     problems = []
     for name, dashboard in project.dashboards.items():
@@ -121,7 +121,7 @@ def _alternatives(tile: Tile, compared: str) -> str | None:
     if tile.duration and compared in tile.over:
         return f"over: a duration curve is of one {compared}. Name '{compared}' as color or facet, or hold it with 'at'"
     if tile.against and compared in tile.over:
-        return f"over: 'against' holds each {compared} against another, so they cannot be aggregated first"
+        return f"over: 'against' compares each {compared} with another, so they cannot be aggregated first"
     if tile.against and _as_list(tile.at.get(compared)) == [tile.against]:
         return f"at: '{tile.against}' is held 'against' itself. Name another one"
     if tile.to and compared in (tile.x, tile.to):
@@ -148,7 +148,7 @@ def _unsettled(
         tile: A tile of an entry. One of a view has nothing to settle.
         schema: The entry's columns.
         held: What a filter holds at one label.
-        compared: The column that tells one case from another.
+        compared: The dimension that is compared, or ``run``.
         lasts: The columns of what says how long a number of a duration curve lasts, or why there are none.
     """
     if tile.show is None:
@@ -205,7 +205,7 @@ def _line_tile(tile: Tile, line: Line, schema: Mapping[str, pl.DataType] | str, 
         line: One of its lines.
         schema: The columns of the entry of the line, or why there are none.
         held: What a filter holds at one label.
-        compared: The column that tells one case from another.
+        compared: The dimension that is compared, or ``run``.
 
     Raises:
         ProjectError: What the line says of a dimension that its entry does not have, or the first it leaves open.

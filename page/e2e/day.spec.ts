@@ -59,8 +59,8 @@ test('an average day is a line of 24 hours, that no drag looks closer at', async
   await expect(page.locator('main figure svg text').filter({ hasText: /^(Mon|Sun)$/ }), 'from Monday to Sunday').toHaveText(['Mon', 'Sun'])
 })
 
-test('a chart of hours and days is on a board, has its numbers as a table, and opens in the explorer', async ({ page }) => {
-  await page.goto('/#/boards/year?case=base&case=dear_gas')
+test('a chart of hours and days is on a dashboard, has its numbers as a table, and opens in the explorer', async ({ page }) => {
+  await page.goto('/#/dashboards/year?case=base&case=dear_gas')
   const region = page.getByRole('region', { name: 'Price, hour by week', exact: true })
   await region.scrollIntoViewIfNeeded()
   await expect(region.locator('figure'), 'a panel each scenario').toHaveCount(2)
