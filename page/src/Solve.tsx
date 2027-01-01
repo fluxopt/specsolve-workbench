@@ -1,10 +1,10 @@
 /** The call of specsolve that solves the project, as a form: which labels of each dimension and how they are solved, and then the solver. */
 import { useState, type ReactNode } from 'react'
 
-import { useSaveSolving, useSolve, useSolving, type Arguments, type Axis, type Choice, type Select, type Solving } from './api'
+import { useSaveSolving, useSolve, useSolving, type Arguments, type Axis, type Select, type SolvedDimension, type Solving } from './api'
 import { label as shown, quantity } from './format'
 import { Dialog, Menu, Problems, Segment } from './parts'
-import { called, meant, picked, windows, written } from './solving'
+import { callOf, labelsIn, parsed, selectText, windows } from './solving'
 import { End, SEEN } from './Values'
 import { useWorkspace } from './workspace'
 
@@ -47,14 +47,14 @@ function Asking({ dimensions, close, ...read }: Solving & { close: () => void })
     solver_options: options.length ? Object.fromEntries(options.map(({ key, value }) => [key, value])) : null,
     start: over ? start : 'previous',
   }
-  const changed = called(now) !== called(before)
-  const some = ({ name: dim, labels }: Choice) => picked(labels, select[dim])
+  const changed = callOf(now) !== callOf(before)
+  const some = ({ name: dim, labels }: SolvedDimension) => labelsIn(labels, select[dim])
   const along = dimensions.find((one) => one.name === over?.dim)
   const steps = !along ? 1 : over!.each === 'label' ? some(along).length : windows(sizes, some(along).length)
 
-  const way = ({ name: dim }: Choice): Way => (over?.dim === dim ? over.each : 'together')
-  const words = (dim: Choice) => ({ together: 'together', label: 'one by one', window: steps ? `in ${quantity(steps)} windows` : 'in windows' })[way(dim)]
-  const go = ({ name: dim, ahead }: Choice, to: Way) => {
+  const way = ({ name: dim }: SolvedDimension): Way => (over?.dim === dim ? over.each : 'together')
+  const words = (dim: SolvedDimension) => ({ together: 'together', label: 'one by one', window: steps ? `in ${quantity(steps)} windows` : 'in windows' })[way(dim)]
+  const go = ({ name: dim, ahead }: SolvedDimension, to: Way) => {
     const own = over?.dim === dim ? over : null
     if (to === 'together') return own && setOver(null)
     const [was, carry] = [before.over, own?.carry && { carry: own.carry }]
@@ -69,7 +69,7 @@ function Asking({ dimensions, close, ...read }: Solving & { close: () => void })
   }
 
   const fold = (part: string) => ({ open: open === part, toggle: () => setOpen(open === part ? null : part) })
-  const line = (dim: Choice, within: string | null = null) => {
+  const line = (dim: SolvedDimension, within: string | null = null) => {
     const on = way(dim)
     const { open: isOpen } = fold(how(dim.name))
     const others = ({ [dim.name]: _, ...rest }: Select) => rest
@@ -84,7 +84,7 @@ function Asking({ dimensions, close, ...read }: Solving & { close: () => void })
       </Dimension>
     ) // prettier-ignore
   }
-  const isFront = (one: Choice) => one.apart || one.ordered
+  const isFront = (one: SolvedDimension) => one.independent || one.ordered
   const others = dimensions.filter((one) => !isFront(one))
   const isOther = others.some((one) => open === how(one.name))
   const said = others.filter((one) => select[one.name] || way(one) !== 'together').map((one) => [one.name, select[one.name] ? part(one, select[one.name]) : null, way(one) === 'together' ? null : words(one)].filter(Boolean).join(' '))
@@ -105,7 +105,7 @@ function Asking({ dimensions, close, ...read }: Solving & { close: () => void })
           ))}
         </select>
         {options.map(({ key, text }, at) => {
-          const put = (key: string, text: string) => setOptions(options.map((one, i) => (i === at ? { key, text, value: meant(text) } : one)))
+          const put = (key: string, text: string) => setOptions(options.map((one, i) => (i === at ? { key, text, value: parsed(text) } : one)))
           return (
             <div key={at} className="option">
               <input aria-label={`Option ${at + 1}`} placeholder="time_limit" required autoFocus={!key} value={key} onChange={(event) => put(event.target.value, text)} />
@@ -123,8 +123,8 @@ function Asking({ dimensions, close, ...read }: Solving & { close: () => void })
       <div className="foot">
         {isCode && (
           <>
-            <pre aria-label="The call">{called(now)}</pre>
-            {Object.keys(select).length > 0 && <p className="note">The sources have {written(select)} alone.</p>}
+            <pre aria-label="The call">{callOf(now)}</pre>
+            {Object.keys(select).length > 0 && <p className="note">The sources have {selectText(select)} alone.</p>}
           </>
         )}
         {changed && (
@@ -153,7 +153,7 @@ function Asking({ dimensions, close, ...read }: Solving & { close: () => void })
 const how = (dim: string) => `how ${dim}`
 
 /** What *some* are of the labels of a dimension, in a few words. */
-function part({ labels }: Choice, some: string[] | undefined): string {
+function part({ labels }: SolvedDimension, some: string[] | undefined): string {
   if (!some) return `all ${quantity(labels.length)}`
   return some.length < 3 ? some.map((one) => one.split('..').map((end) => shown(end)).join(' to ')).join(', ') : `${some.length} of ${quantity(labels.length)}`
 }
@@ -176,7 +176,7 @@ const Fold = ({ title, words, open, toggle, children }: Folding) => (
 )
 
 interface Dimensioned {
-  of: Choice
+  of: SolvedDimension
   /** What is selected of it, and nothing for all of it. */
   on: string[] | undefined
   choose: (some: string[] | undefined) => void
@@ -259,13 +259,13 @@ function Stretch({ of: { labels }, on, choose }: Chosen) {
     <div className="stretch">
       {end('from', from, (one) => ((next) => keep(next, isPast(next, to) ? last : to))(isTime ? ends.find((day) => day >= one)! : one))}
       {end('to', to, (one) => ((next) => keep(isPast(from, next) ? first : from, next))(isTime ? ends.findLast((day) => day <= one)! : one))}
-      {on && <p>{quantity(picked(labels, on).length)} of {quantity(labels.length)}, solved as if nothing came before or after.</p>}
+      {on && <p>{quantity(labelsIn(labels, on).length)} of {quantity(labels.length)}, solved as if nothing came before or after.</p>}
     </div>
   ) // prettier-ignore
 }
 
 /** The ways that a dimension can be solved, where there is a choice. *taken* is the one that a solve goes along already. */
-function Ways({ of: { name, labels, ordered, tied, few, ahead }, on, go, many, taken }: { of: Choice; on: Way; go: (to: Way) => void; many: number; taken: string | null }) {
+function Ways({ of: { name, labels, ordered, tied, few, ahead }, on, go, many, taken }: { of: SolvedDimension; on: Way; go: (to: Way) => void; many: number; taken: string | null }) {
   const why = on !== 'together' ? null : taken ? `a solve goes along one dimension, and that is ${taken}` : tied
   const ways: [Way, string][] = [['together', 'Together']]
   if (on === 'label' || (!why && few && !ahead)) ways.push(['label', 'One by one'])
@@ -282,7 +282,7 @@ function Ways({ of: { name, labels, ordered, tied, few, ahead }, on, go, many, t
 }
 
 interface Going {
-  of: Choice
+  of: SolvedDimension
   over: Axis
   set: (over: Axis) => void
   horizon: string

@@ -8,6 +8,7 @@ another.
 from __future__ import annotations
 
 import json
+from collections.abc import Iterable
 from pathlib import Path
 from typing import Any
 
@@ -35,6 +36,16 @@ def quoted(text: str) -> str:
 def name(text: str) -> str:
     """*text* as an SQL identifier."""
     return '"' + text.replace('"', '""') + '"'
+
+
+def names(columns: Iterable[str]) -> str:
+    """*columns* as a list of SQL identifiers."""
+    return ', '.join(map(name, columns))
+
+
+def among(column: str, labels: Iterable[object]) -> str:
+    """The condition that *column* is one of *labels*, as SQL."""
+    return f'{name(column)} in ({", ".join(quoted(str(label)) for label in labels) or "null"})'
 
 
 def table(text: str) -> str:

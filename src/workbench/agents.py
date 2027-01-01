@@ -19,16 +19,16 @@ import threading
 from collections.abc import Sequence
 from contextlib import suppress
 from dataclasses import dataclass, field
-from datetime import UTC, datetime
 from pathlib import Path
 
 from workbench import drafts
 from workbench.drafts import Draft
 from workbench.processes import Group
 from workbench.project import ProjectError
+from workbench.runs import now
 
 #: How much of what an agent prints is kept, from the end.
-SAID = 20_000
+MOST = 20_000
 #: How much of it goes into a commit, and to the agent that is asked next.
 LAST = 2_000
 #: How long an agent that is stopped may take to end, in seconds.
@@ -49,15 +49,15 @@ class Task:
     """What an agent was asked in a draft.
 
     Attributes:
-        asked: The task, as it was typed.
+        text: The task, as it was typed.
         state: ``running``, ``done``, ``failed`` or ``stopped``.
-        said: What the agent has printed, or the end of it.
+        output: What the agent has printed, or the end of it.
     """
 
-    asked: str
+    text: str
     state: str = 'running'
-    said: str = ''
-    started: str = field(default_factory=lambda: _now())
+    output: str = ''
+    started: str = field(default_factory=now)
     ended: str | None = None
 
 
@@ -83,7 +83,7 @@ class Agents:
         """Whether an agent is at work in *draft*."""
         return draft.root in self._groups
 
-    def ask(self, draft: Draft, asked: str) -> Task:
+    def start(self, draft: Draft, text: str) -> Task:
         """Start an agent on a task in *draft*, and return at once.
 
         Raises:
@@ -91,12 +91,12 @@ class Agents:
         """
         if not self.command:
             raise ProjectError("This server has no agent. Start it with workbench serve --agent 'claude -p'")
-        if not asked.strip():
+        if not text.strip():
             raise ProjectError('Say what the agent should do')
         with self._changing:
             if self.busy(draft):
                 raise ProjectError(f"An agent is at work in '{draft.name}' already. Stop it, or wait until it is done")
-            brief = self._brief(draft, asked)
+            brief = self._brief(draft, text)
             here = os.pathsep.join([str(Path(sys.executable).parent), os.environ.get('PATH', '')])
             try:
                 group = Group(
@@ -105,7 +105,7 @@ class Agents:
                 )  # fmt: skip
             except OSError as error:
                 raise ProjectError(f"The agent '{self.command[0]}' does not start: {error.strerror}") from error
-            task = Task(asked.strip())
+            task = Task(text.strip())
             self._tasks.setdefault(draft.root, []).append(task)
             self._groups[draft.root] = group
             following = threading.Thread(target=self._follow, args=(draft, task, group, brief), daemon=True)
@@ -137,13 +137,13 @@ class Agents:
         for root in list(self._groups):
             self.stop(root)
 
-    def _brief(self, draft: Draft, asked: str) -> str:
+    def _brief(self, draft: Draft, text: str) -> str:
         """What the agent is told, with what the one before it was asked and said."""
-        brief = BRIEF.format(task=asked.strip())
+        brief = BRIEF.format(task=text.strip())
         before = self.tasks(draft)
         if not before:
             return brief
-        return f'{brief}\nBefore this, the task was:\n\n{before[-1].asked}\n\nand the answer:\n\n{before[-1].said[-LAST:]}\n'
+        return f'{brief}\nBefore this, the task was:\n\n{before[-1].text}\n\nand the answer:\n\n{before[-1].output[-LAST:]}\n'
 
     def _follow(self, draft: Draft, task: Task, group: Group, brief: str) -> None:
         process = group.process
@@ -159,18 +159,18 @@ class Agents:
         try:
             drafts.commit(draft, _message(task))
         except ProjectError as error:
-            task.said += f'\n{error}'
+            task.output += f'\n{error}'
         with self._changing:
             if task.state == 'running':
                 task.state = 'failed' if ended else 'done'
-            task.ended = _now()
+            task.ended = now()
             del self._groups[draft.root]
 
 
 def _listen(task: Task, process: subprocess.Popen[bytes]) -> None:
     decoder = codecs.getincrementaldecoder('utf-8')('replace')
     while chunk := os.read(process.stdout.fileno(), 65_536):
-        task.said = (task.said + decoder.decode(chunk))[-SAID:]
+        task.output = (task.output + decoder.decode(chunk))[-MOST:]
 
 
 def _message(task: Task) -> str:
@@ -178,12 +178,8 @@ def _message(task: Task) -> str:
 
     Each is cut to what a commit takes, as Linux has a limit for the arguments of a command.
     """
-    first, _, rest = task.asked.partition('\n')
-    said = task.said.strip()[-LAST:]
+    first, _, rest = task.text.partition('\n')
+    output = task.output.strip()[-LAST:]
     return '\n\n'.join(
-        part for part in (first.strip()[:LAST], rest.strip()[:LAST], said and f'The agent said:\n\n{said}') if part
+        part for part in (first.strip()[:LAST], rest.strip()[:LAST], output and f'The agent said:\n\n{output}') if part
     )
-
-
-def _now() -> str:
-    return datetime.now(UTC).isoformat(timespec='milliseconds')

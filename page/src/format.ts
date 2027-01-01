@@ -59,11 +59,14 @@ export function printer(rows: Row[], column: string, kind: Kind): (cell: Cell) =
   return (cell) => (typeof cell === 'number' ? format.format(cell) : label(cell))
 }
 
-const seconds = (from: string, to: string | null) => (Date.parse(to ?? new Date().toISOString()) - Date.parse(from)) / 1000
-
 export function took(from: string, to: string | null): string {
-  const time = Math.max(0, seconds(from, to))
+  const time = Math.max(0, ((to === null ? Date.now() : Date.parse(to)) - Date.parse(from)) / 1000)
   return time < 60 ? `${time.toFixed(0)} s` : `${Math.floor(time / 60)} min ${(time % 60).toFixed(0)} s`
 }
 
 export const when = (at: string) => new Date(at).toLocaleString('en-GB', { dateStyle: 'medium', timeStyle: 'short' })
+
+export const plural = (count: number, what: string) => `${count.toLocaleString('en')} ${what}${count === 1 ? '' : 's'}`
+
+/** *title* as the name of a file. */
+export const slug = (title: string) => title.normalize('NFKC').toLowerCase().replace(/[^\p{L}\p{N}]+/gu, '-').replace(/^-|-$/g, '')

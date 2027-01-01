@@ -1,9 +1,9 @@
 import { expect, test, type APIRequestContext } from '@playwright/test'
 
-import type { Dimension, Entry, How } from '../src/api'
+import type { Dimension, Entry, Aggregation } from '../src/api'
 import { moment, stepOf } from '../src/steps'
-import { again, arranged, asked, CHANNELS, choices, chosen, closer, drawnAs, isJoined, labels, lasting, marks, moved, onBoard, ranged, settled, stacks, stepping, tileOf, traded, viewIn, viewOf, withTerms, without, type Scope, type View } from '../src/view'
-import { params } from '../src/place'
+import { again, arranged, paramsOf, CHANNELS, choices, chosen, closer, drawnAs, isAggregable, labels, asDuration, marks, moved, followingFilters, ranged, settled, stacks, stepping, tileOf, traded, viewIn, viewOf, withTerms, without, type Scope, type View } from '../src/view'
+import { toParams } from '../src/place'
 
 /** The same numbers on every run, so that a failure can be repeated. */
 function random(seed: number) {
@@ -18,10 +18,10 @@ const placesOf = (view: View, dim: string) => {
   const drawn = [...CHANNELS.filter((one) => view[one] === dim), ...view.sorted.filter((one) => one === dim).map(() => 'x')]
   return [...drawn, ...(dim in view.at ? ['at'] : []), ...(dim in view.over && !drawn.length ? ['over'] : [])]
 }
-const HOWS: How[] = ['sum', 'mean', 'max', 'min']
+const HOWS: Aggregation[] = ['sum', 'mean', 'max', 'min']
 const knownIn = ({ entry, cases }: Scope) => [...entry.dims, ...(cases.length > 1 ? ['scenario'] : [])]
 
-/** What is wrong with *view*, each in a sentence. It asserts nothing itself, because it is asked of thousands. */
+/** What is wrong with *view*, each in a sentence. It asserts nothing itself, because it is paramsOf of thousands. */
 function faults(view: View, scope: Scope): string[] {
   const said = JSON.stringify(view)
   const known = knownIn(scope)
@@ -50,7 +50,7 @@ async function wander(request: APIRequestContext): Promise<{ wrong: string[]; ti
     const dims = withTerms(declared, entry)
     for (const cases of [['base'], ['base', 'carbon_cap']]) {
       const range: Scope['range'] = next(3) ? {} : { hour: ['6', '17'] }
-      const scope: Scope = { entry, dims, by: 'scenario', cases, range, keep: next(2) ? { generator: ['wind', 'gas'], year: ['2030'] } : {} }
+      const scope: Scope = { entry, dims, compared: 'scenario', cases, range, keep: next(2) ? { generator: ['wind', 'gas'], year: ['2030'] } : {} }
       const known = knownIn(scope)
       let view = { ...arranged(scope), against: next(3) ? null : 'cheap_solar' }
       const look = () => (wrong.push(...faults(view, scope)), tiles.add(JSON.stringify(tileOf(view, scope))))
@@ -75,8 +75,8 @@ async function wander(request: APIRequestContext): Promise<{ wrong: string[]; ti
         if (others && placesOf(view, dim)[0] !== place) wrong.push(`${dim} did not go to ${to} from ${JSON.stringify(before)}`)
         const mark = one([view.mark!, ...choices(view, scope)])
         const drawn = drawnAs(view, mark, scope)
-        /** Held at one label, though it was on the chart, nobody asked for that, and its maths says how to put it together. */
-        const lost = (was: View, now: View) => entry.dims.filter((dim) => !['over', 'at'].includes(placesOf(was, dim)[0]!) && placesOf(now, dim)[0] === 'at' && !dims[dim]!.swept && isJoined(scope, dim) && entry.usual[dim])
+        /** Held at one label, though it was on the chart, nobody paramsOf for that, and its math says how to put it together. */
+        const lost = (was: View, now: View) => entry.dims.filter((dim) => !['over', 'at'].includes(placesOf(was, dim)[0]!) && placesOf(now, dim)[0] === 'at' && !dims[dim]!.is_axis && isAggregable(scope, dim) && entry.usual[dim])
         const shrunk = [...lost(before, view).filter((other) => other !== dim || to !== 'at'), ...lost(before, swapped), ...lost(view, drawn)]
         if (shrunk.length) wrong.push(`only one ${shrunk} is left of ${JSON.stringify([before, view, swapped, drawn])}`)
         view = drawn
@@ -112,15 +112,15 @@ for (const part of [0, 1, 2])
   })
 
 const DIMS: Record<string, Dimension> = {
-  year: { name: 'year', kind: 'number', swept: true, description: '', labels: [2030, 2045], counted: null, placed: false },
-  generator: { name: 'generator', kind: 'text', swept: false, description: '', labels: ['solar', 'wind', 'gas'], counted: null, placed: false },
-  hour: { name: 'hour', kind: 'number', swept: false, description: '', labels: Array.from({ length: 24 }, (_, at) => at), counted: null, placed: false },
-  snapshot: { name: 'snapshot', kind: 'time', swept: false, description: '', labels: Array.from({ length: 8760 }, (_, at) => new Date(Date.UTC(2030, 0, 1, at)).toISOString().slice(0, 19)), counted: 'hours', placed: false },
-  bus: { name: 'bus', kind: 'text', swept: false, description: '', labels: Array.from({ length: 30 }, (_, at) => `region ${at}`), counted: null, placed: false },
+  year: { name: 'year', kind: 'number', is_axis: true, description: '', labels: [2030, 2045], counted_by: null, has_places: false },
+  generator: { name: 'generator', kind: 'text', is_axis: false, description: '', labels: ['solar', 'wind', 'gas'], counted_by: null, has_places: false },
+  hour: { name: 'hour', kind: 'number', is_axis: false, description: '', labels: Array.from({ length: 24 }, (_, at) => at), counted_by: null, has_places: false },
+  snapshot: { name: 'snapshot', kind: 'time', is_axis: false, description: '', labels: Array.from({ length: 8760 }, (_, at) => new Date(Date.UTC(2030, 0, 1, at)).toISOString().slice(0, 19)), counted_by: 'hours', has_places: false },
+  bus: { name: 'bus', kind: 'text', is_axis: false, description: '', labels: Array.from({ length: 30 }, (_, at) => `region ${at}`), counted_by: null, has_places: false },
 }
-const entryOf = (table: string, dims: string[], how: How | null = 'sum') =>
-  ({ table, dims, description: '', tex: null, uses: [], file: null, text: null, only: [], whole: false, unit: null, terms: null, usual: how ? Object.fromEntries(dims.map((dim) => [dim, { how, why: '' }])) : {} }) as Entry
-const P: Scope = { entry: entryOf('primal.p', ['year', 'hour', 'generator']), dims: DIMS, by: 'scenario', cases: ['base', 'other'], keep: {}, range: {} }
+const entryOf = (table: string, dims: string[], aggregation: Aggregation | null = 'sum') =>
+  ({ table, dims, description: '', tex: null, uses: [], file: null, text: null, only: [], is_shared: false, unit: null, terms: null, usual: aggregation ? Object.fromEntries(dims.map((dim) => [dim, { aggregation, why: '' }])) : {} }) as Entry
+const P: Scope = { entry: entryOf('primal.p', ['year', 'hour', 'generator']), dims: DIMS, compared: 'scenario', cases: ['base', 'other'], keep: {}, range: {} }
 
 test('a quantity is first drawn over its longest scale, stacked by technology, a panel a case', () => {
   expect(arranged(P)).toEqual({ show: 'primal.p', mark: 'area', x: 'hour', color: 'generator', facet: 'scenario', sorted: [], at: { year: '2045' }, over: {}, every: {}, against: null })
@@ -147,7 +147,7 @@ test('what leaves the chart shows all of it, or what it did before', () => {
   const left = { at: { generator: 'gas' }, over: {} }
   expect(moved(arranged(P), 'year', 'color', P, left).at).toEqual({ generator: 'gas' })
   expect(without(coloured, 'year', P).at, 'a sweep is a solve each, the last one first').toEqual({ year: '2045' })
-  expect(without(arranged(P), 'generator', { ...P, entry: entryOf('source.avail', P.entry.dims, null) }).at, 'no maths says how').toMatchObject({ generator: 'solar' })
+  expect(without(arranged(P), 'generator', { ...P, entry: entryOf('source.avail', P.entry.dims, null) }).at, 'no math says how').toMatchObject({ generator: 'solar' })
 })
 
 test('what leaves the chart takes nothing with it of the steps it was drawn in', () => {
@@ -157,7 +157,7 @@ test('what leaves the chart takes nothing with it of the steps it was drawn in',
   expect([next.at, next.over]).toEqual([{ hour: '6' }, {}])
 })
 
-test('the chart that was asked for is back once the steps that did not suit it are gone', () => {
+test('the chart that was paramsOf for is back once the steps that did not suit it are gone', () => {
   const peaks = settled({ ...arranged(P), over: { hour: 'max' }, every: { hour: '6' } }, P)
   expect([peaks.mark, again(peaks, 'area', P).mark], 'peaks do not stack').toEqual(['line', 'line'])
   expect(again({ ...peaks, every: { hour: '1' } }, 'area', P)).toMatchObject({ mark: 'area', over: {} })
@@ -188,24 +188,24 @@ test('two dimensions trade places, on the chart and off it', () => {
   const across = traded(start, 'hour', 'year', P)
   expect(across, 'the other way round is the same').toEqual(traded(start, 'year', 'hour', P))
   expect(across).toMatchObject({ x: 'year', color: 'generator', facet: 'scenario', over: { hour: 'sum' }, at: {} })
-  const curve = settled(lasting(arranged(DAYS), DAYS), DAYS)
+  const curve = settled(asDuration(arranged(DAYS), DAYS), DAYS)
   expect(traded(curve, 'day', 'scenario', DAYS), 'cases are not sorted, so one is held').toMatchObject({ mark: 'duration', x: 'hour', color: 'day', sorted: [], facet: null, at: { scenario: 'base' } })
   expect(traded(curve, 'hour', 'scenario', DAYS), 'whichever of the two it is').toMatchObject({ mark: 'duration', x: 'day', color: 'hour', sorted: [], facet: null, at: { scenario: 'base' } })
 })
 
 test('a curve that is no longer one averages the days that it sorted', () => {
-  const curve = settled(lasting(arranged(DAYS), DAYS), DAYS)
+  const curve = settled(asDuration(arranged(DAYS), DAYS), DAYS)
   expect(curve.sorted).toEqual(['day'])
   for (const next of [drawnAs(curve, 'line', DAYS), moved(curve, 'year', 'x', DAYS)]) expect([next.mark, next.over.day, next.at.day]).toEqual(['line', 'mean', undefined])
 })
 
 const BALANCE: Entry = {
   ...entryOf('terms.balance', ['snapshot', 'bus', 'term']),
-  terms: { wind: { of: 'generator', given: false }, gas: { of: 'generator', given: false }, load: { of: null, given: true } },
+  terms: { wind: { dim: 'generator', is_data: false }, gas: { dim: 'generator', is_data: false }, load: { dim: null, is_data: true } },
 }
 const BALANCED: Scope = { ...P, entry: BALANCE, dims: withTerms(DIMS, BALANCE) }
 
-test('an equation is first drawn as its terms on top of each other, and they are never put together', () => {
+test('a balance is first drawn as its terms on top of each other, and they are never aggregated', () => {
   const view = arranged(BALANCED)
   expect([view.mark, view.x, view.color, view.facet, view.over, view.at]).toEqual(['area', 'snapshot', 'term', 'scenario', { bus: 'sum' }, {}])
   expect(labels(BALANCED, 'term')).toEqual(['wind', 'gas', 'load'])
@@ -214,7 +214,7 @@ test('an equation is first drawn as its terms on top of each other, and they are
 })
 
 test('more terms than there are colours are still what the first look tells apart', () => {
-  const many: Entry = { ...BALANCE, terms: Object.fromEntries(Array.from({ length: 12 }, (_, at) => [`term ${at}`, { of: null, given: false }])) }
+  const many: Entry = { ...BALANCE, terms: Object.fromEntries(Array.from({ length: 12 }, (_, at) => [`term ${at}`, { dim: null, is_data: false }])) }
   expect(arranged({ ...BALANCED, entry: many, dims: withTerms(DIMS, many) }).color).toBe('term')
 })
 
@@ -230,11 +230,11 @@ test('cases side by side are never stacked, because they do not add up', () => {
   expect(marks(view, P)).not.toContain('area')
 })
 
-test('a view comes back from its address, and from the tile that a board has of it', () => {
+test('a view comes back from its address, and from the tile that a dashboard has of it', () => {
   const kept = { keep: { generator: ['wind', 'gas'] }, range: { hour: ['6', '17'] as [string, string] } }
   const stepped = settled({ ...arranged(P), every: { hour: '6' }, over: { hour: 'max' } }, P)
-  for (const change of [arranged(P), { ...arranged(P), against: 'low' }, moved(arranged(P), 'hour', 'sum', P), settled({ ...arranged(P), mark: 'cells' }, P), settled(lasting({ ...arranged(P), sorted: [] }, P), P), stepped]) {
-    const back = viewIn(params(asked(change, kept, P.cases)))
+  for (const change of [arranged(P), { ...arranged(P), against: 'low' }, moved(arranged(P), 'hour', 'sum', P), settled({ ...arranged(P), mark: 'cells' }, P), settled(asDuration({ ...arranged(P), sorted: [] }, P), P), stepped]) {
+    const back = viewIn(toParams(paramsOf(change, kept, P.cases)))
     expect(back).toEqual({ view: change, kept })
     const scope = { ...P, ...kept }
     const tile = viewOf(tileOf(change, scope), [], 'scenario')
@@ -253,7 +253,7 @@ test('a year of hours is first drawn by the day, with its regions added up', () 
   expect(every(settled({ ...view, mark: 'bar' }, YEAR), YEAR), 'bars need more room').toEqual({ snapshot: 'week' })
 })
 
-test('what the maths does not say how to put together is held', () => {
+test('what the math does not say how to put together is held', () => {
   const scope = { ...YEAR, entry: entryOf('source.avail', ['snapshot', 'bus', 'generator'], null) }
   expect([arranged(scope).at, arranged(scope).over]).toEqual([{ bus: 'region 0' }, {}])
 })
@@ -263,7 +263,7 @@ test('the steps get longer with everything else that is drawn, so that the serve
   const scope = { ...YEAR, entry: entryOf('primal.p', ['snapshot', 'bus']), cases }
   const view = settled({ ...arranged(scope), x: 'snapshot', color: 'bus', facet: 'scenario' }, scope)
   expect(every(view, scope), '600 lines of 12 points').toEqual({ snapshot: 'month' })
-  expect(every(settled({ ...view, every: { snapshot: '1' } }, scope), scope), 'five million points are not asked for').toEqual({ snapshot: 'month' })
+  expect(every(settled({ ...view, every: { snapshot: '1' } }, scope), scope), 'five million points are not paramsOf for').toEqual({ snapshot: 'month' })
 })
 
 for (const [step, first, last, from, to] of [
@@ -287,12 +287,12 @@ for (const [step, first, last, from, to] of [
 const DAYS: Scope = {
   ...P,
   entry: entryOf('dual.balance', ['year', 'day', 'hour'], 'mean'),
-  dims: { ...DIMS, day: { name: 'day', kind: 'text', swept: false, description: '', labels: ['winter', 'spring', 'summer'], counted: 'weight', placed: false } },
+  dims: { ...DIMS, day: { name: 'day', kind: 'text', is_axis: false, description: '', labels: ['winter', 'spring', 'summer'], counted_by: 'weight', has_places: false } },
 }
 const PLACED: Scope = {
   ...P,
   entry: entryOf('primal.p', ['snapshot', 'bus', 'generator']),
-  dims: { ...DIMS, bus: { ...DIMS.bus!, placed: true } },
+  dims: { ...DIMS, bus: { ...DIMS.bus!, has_places: true } },
 }
 for (const [name, scope, against] of [
   ['a change', PLACED, 'low'],
@@ -303,7 +303,7 @@ for (const [name, scope, against] of [
     expect([view.mark, view.x, view.color]).toEqual(['map', 'bus', null])
     expect(marks({ ...view, color: arranged(scope).color, facet: null }, scope)).not.toContain('map')
   })
-const PRICED: Scope = { ...PLACED, entry: { ...entryOf('dual.balance', ['snapshot', 'bus']), usual: { snapshot: { how: 'mean', why: 'a price' }, bus: { how: 'mean', why: 'a price' } } } }
+const PRICED: Scope = { ...PLACED, entry: { ...entryOf('dual.balance', ['snapshot', 'bus']), usual: { snapshot: { aggregation: 'mean', why: 'a price' }, bus: { aggregation: 'mean', why: 'a price' } } } }
 const PLACE = { show: 'primal.p', mark: 'line', x: 'snapshot', color: null, facet: null, sorted: [], at: {}, over: {}, every: {}, against: null } as View
 for (const [name, before, scope, after] of [
   ['a year of output becomes a pie a region', arranged(PLACED), PLACED, { x: 'bus', color: 'generator', facet: 'scenario', over: { snapshot: 'sum' }, at: {} }],
@@ -319,8 +319,8 @@ for (const [name, before, scope, after] of [
   ['the cases have the panels, whatever had them', { ...PLACE, show: 'dual.balance', x: 'bus', color: 'scenario', facet: 'snapshot', every: { snapshot: 'quarter' } }, PRICED, { x: 'bus', color: null, facet: 'scenario', over: { snapshot: 'mean' }, at: {} }],
   ['all that a duration curve sorted is put together', { ...PLACE, mark: 'duration', x: 'hour', sorted: ['snapshot'], color: 'bus', at: { scenario: 'base' } }, { ...PLACED, entry: entryOf('primal.p', ['snapshot', 'hour', 'bus']) }, { x: 'bus', color: null, facet: null, over: { snapshot: 'sum', hour: 'sum' }, at: { scenario: 'base' } }],
   ['a panel keeps the mean that a reader chose', { ...PLACE, x: 'bus', color: 'snapshot', over: { snapshot: 'mean' }, at: { scenario: 'base', generator: 'wind' }, every: { snapshot: 'quarter' } }, PLACED, { x: 'bus', color: null, facet: 'snapshot', over: { snapshot: 'mean' }, at: { scenario: 'base', generator: 'wind' } }],
-  ['what no maths says how to put together is held', { ...PLACE, x: 'hour', color: 'bus' }, { ...PLACED, entry: entryOf('source.load', ['hour', 'bus'], null) }, { x: 'bus', color: null, facet: 'scenario', over: {}, at: { hour: '0' } }],
-  ['of two dimensions with places, the one across stays there', { ...PLACE, x: 'generator', mark: 'bar', facet: 'scenario', over: { snapshot: 'sum', bus: 'sum' } }, { ...PLACED, dims: { ...PLACED.dims, generator: { ...DIMS.generator!, placed: true } } }, { x: 'generator', color: null, facet: 'scenario', over: { snapshot: 'sum', bus: 'sum' }, at: {} }],
+  ['what no math says how to put together is held', { ...PLACE, x: 'hour', color: 'bus' }, { ...PLACED, entry: entryOf('source.load', ['hour', 'bus'], null) }, { x: 'bus', color: null, facet: 'scenario', over: {}, at: { hour: '0' } }],
+  ['of two dimensions with places, the one across stays there', { ...PLACE, x: 'generator', mark: 'bar', facet: 'scenario', over: { snapshot: 'sum', bus: 'sum' } }, { ...PLACED, dims: { ...PLACED.dims, generator: { ...DIMS.generator!, has_places: true } } }, { x: 'generator', color: null, facet: 'scenario', over: { snapshot: 'sum', bus: 'sum' }, at: {} }],
 ] as [string, View, Scope, Partial<View>][])
   test(`on a map, ${name}`, () => {
     expect(choices(before, scope), 'it is offered').toContain('map')
@@ -330,7 +330,7 @@ for (const [name, before, scope, after] of [
     expect(tile).toMatchObject({ mark: 'map', x: after.x, y: null, color: after.color, facet: after.facet })
     const opened = viewOf(tile, [], 'scenario')
     const of = { ...scope, cases: opened.cases }
-    expect(tileOf(settled({ ...opened.view, show: view.show }, of), of), 'and a tile of a board is opened as it was').toEqual(tile)
+    expect(tileOf(settled({ ...opened.view, show: view.show }, of), of), 'and a tile of a dashboard is opened as it was').toEqual(tile)
   })
 
 test('no map without places, nor of parts that do not add up', () => {
@@ -351,19 +351,19 @@ test('the means of months are no parts of a year, and their sums are', () => {
 })
 
 test('a duration curve is of all the time there is, and of one solve', () => {
-  const view = settled(lasting(arranged(DAYS), DAYS), DAYS)
+  const view = settled(asDuration(arranged(DAYS), DAYS), DAYS)
   expect([view.x, view.sorted, view.at], 'the days were held, and are sorted with their hours').toEqual(['hour', ['day'], { year: '2045' }])
   expect(tileOf(view, DAYS)).toMatchObject({ mark: 'line', duration: ['hour', 'day'], x: null, color: 'scenario', every: {} })
   const panels = settled({ ...arranged(DAYS), x: 'hour', color: 'day', facet: 'scenario' }, DAYS)
-  expect(settled(lasting(panels, DAYS), DAYS), 'and so are the days that had a line each').toMatchObject({ sorted: ['day'], color: null, facet: 'scenario' })
+  expect(settled(asDuration(panels, DAYS), DAYS), 'and so are the days that had a line each').toMatchObject({ sorted: ['day'], color: null, facet: 'scenario' })
   const averaged = moved(arranged(DAYS), 'day', 'mean', DAYS)
-  expect(settled(lasting(averaged, DAYS), DAYS), 'but not where they were put together').toMatchObject({ sorted: [], over: { day: 'mean' } })
+  expect(settled(asDuration(averaged, DAYS), DAYS), 'but not where they were put together').toMatchObject({ sorted: [], over: { day: 'mean' } })
   const line = settled({ ...view, mark: 'line' }, DAYS)
   expect([line.sorted, line.at], 'as a line it has one day at a time again').toEqual([[], { year: '2045', day: 'winter' }])
 })
 
 test('a dimension is put beside what is sorted, or taken out of it', () => {
-  const start = settled(lasting(arranged(DAYS), DAYS), DAYS)
+  const start = settled(asDuration(arranged(DAYS), DAYS), DAYS)
   const coloured = moved(start, 'day', 'color', DAYS)
   expect([coloured.sorted, coloured.x, coloured.color]).toEqual([[], 'hour', 'day'])
   expect(moved(coloured, 'day', 'x', DAYS).sorted, 'and back').toEqual(['day'])
@@ -376,7 +376,7 @@ test('what does not last is not sorted', () => {
   const across = settled({ ...arranged(YEAR), x: 'bus', color: null }, YEAR)
   expect(marks(across, YEAR), 'a region is no stretch of time').not.toContain('duration')
   expect(marks(settled({ ...arranged(P), x: 'year' }, P), P), 'and no more is a solve').not.toContain('duration')
-  const long = settled({ ...lasting(arranged(YEAR), YEAR), sorted: ['bus'] }, YEAR)
+  const long = settled({ ...asDuration(arranged(YEAR), YEAR), sorted: ['bus'] }, YEAR)
   expect([long.sorted, every(long, YEAR)], 'a long scale is sorted hour by hour, and not in steps').toEqual([[], {}])
 })
 
@@ -389,7 +389,7 @@ test('the hours of a day run down in place of a colour, which gets a panel each'
   expect(every(drawnAs(arranged(alone), 'days', alone), alone), 'one panel has room for each day').toEqual({ snapshot: 'day' })
   expect(drawnAs(arranged(YEAR), 'days', YEAR), 'the panels are taken, so technologies are added up').toMatchObject({ facet: 'scenario', over: { bus: 'sum', generator: 'sum' }, at: {} })
   const daily = (cases: string[]) => every(settled({ ...days, every: { snapshot: 'day' } }, { ...price, cases }), { ...price, cases })
-  expect([daily(['a', 'b']), daily(['a', 'b', 'c'])], '17,520 numbers can be asked for, and 26,280 cannot').toEqual([{ snapshot: 'day' }, { snapshot: 'week' }])
+  expect([daily(['a', 'b']), daily(['a', 'b', 'c'])], '17,520 numbers can be paramsOf for, and 26,280 cannot').toEqual([{ snapshot: 'day' }, { snapshot: 'week' }])
   const single = { ...YEAR, cases: ['base'] }
   expect(drawnAs(arranged(single), 'days', single), 'and beside each other where they are free').toMatchObject({ facet: 'generator', at: {} })
   const beside = settled({ ...arranged(YEAR), color: 'scenario', facet: 'generator' }, YEAR)
@@ -405,7 +405,7 @@ test('hours run down only where there are days that have some', () => {
   expect(choices(arranged(day), day), 'one day is a column').not.toContain('days')
   const weekly = { ...YEAR, dims: { ...DIMS, snapshot: { ...DIMS.snapshot!, labels: DIMS.snapshot!.labels.filter((_, at) => at % 168 === 0) } } }
   expect(choices(arranged(weekly), weekly), 'and a week has no hours').not.toContain('days')
-  const solves = { ...YEAR, dims: { ...DIMS, snapshot: { ...DIMS.snapshot!, swept: true } } }
+  const solves = { ...YEAR, dims: { ...DIMS, snapshot: { ...DIMS.snapshot!, is_axis: true } } }
   expect(choices(settled({ ...arranged(solves), x: 'snapshot' }, solves), solves), 'nor has a time that is solved one by one').not.toContain('days')
   expect(settled({ ...arranged(weekly), mark: 'days', color: null }, weekly).mark, 'so an address that asks for it gets a line').toBe('line')
 })
@@ -436,7 +436,7 @@ test('a time is drawn by a part of it once a reader says so, and never by itself
   expect(tileOf(coloured, decade), 'though ten years are too many colours, and seven weekdays are not').toMatchObject({ color: 'snapshot', every: { snapshot: 'year' } })
 })
 
-test('a tile of parts comes back from its address and from its board', () => {
+test('a tile of parts comes back from its address and from its dashboard', () => {
   const [year, price] = [YEAR, { ...YEAR, entry: entryOf('dual.balance', ['snapshot', 'bus'], 'mean') }]
   const some: [View, Scope][] = [
     [drawnAs(arranged(price), 'days', price), price],
@@ -445,11 +445,11 @@ test('a tile of parts comes back from its address and from its board', () => {
     [settled({ ...arranged(price), x: 'bus', color: 'snapshot', facet: 'scenario', mark: 'cells', every: { snapshot: '.hour' }, over: {} }, price), price],
   ]
   for (const [view, scope] of some) {
-    expect(viewIn(params(asked(view, scope, scope.cases))).view, 'the address').toEqual(view)
+    expect(viewIn(toParams(paramsOf(view, scope, scope.cases))).view, 'the address').toEqual(view)
     const back = viewOf(tileOf(view, scope), [], 'scenario').view
-    expect(tileOf(settled({ ...back, show: view.show }, scope), scope), 'the board').toEqual(tileOf(view, scope))
+    expect(tileOf(settled({ ...back, show: view.show }, scope), scope), 'the dashboard').toEqual(tileOf(view, scope))
   }
-  expect(onBoard({ ...tileOf(some[2]![0], year), at: { snapshot: ['a'], scenario: ['base'] } }, [{ column: 'snapshot', pick: 'many' }]).at, 'a filter of the time it is part of').toEqual({ scenario: ['base'] })
+  expect(followingFilters({ ...tileOf(some[2]![0], year), at: { snapshot: ['a'], scenario: ['base'] } }, [{ column: 'snapshot', pick: 'many' }]).at, 'a filter of the time it is part of').toEqual({ scenario: ['base'] })
 })
 
 test('a column of a view that ends in .hour is a column like any other', () => {

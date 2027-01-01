@@ -14,7 +14,7 @@ from fastapi.testclient import TestClient
 
 from workbench import Project, solve
 from workbench.cli import main
-from workbench.runs import asks
+from workbench.runs import own_cases
 
 #: An agent that writes down what it is told, does what the first word of it says, and speaks.
 AGENT = """
@@ -112,9 +112,9 @@ def test_every_save_in_a_draft_is_a_commit_that_says_what_it_is_of(server, home)
     client = server()
     root = Path(client.post('/api/drafts', json={'name': 'one'}).json()['path'])
     draft = '/drafts/one/api'
-    board = {'digest': None, 'title': 'Mine', 'tiles': [{'tile': {'text': 'Hello'}}]}
-    saved = client.put(f'{draft}/dashboards/mine', json=board).json()
-    client.put(f'{draft}/dashboards/mine', json=board | saved | {'title': 'Ours'})
+    dashboard = {'digest': None, 'title': 'Mine', 'tiles': [{'tile': {'text': 'Hello'}}]}
+    saved = client.put(f'{draft}/dashboards/mine', json=dashboard).json()
+    client.put(f'{draft}/dashboards/mine', json=dashboard | saved | {'title': 'Ours'})
     model = client.get(f'{draft}/files/spec.yaml').json()
     client.put(f'{draft}/files/spec.yaml', json=model | {'text': model['text'] + '\n# mine\n'})
     assert git(root, 'log', '--format=%s', 'main..').splitlines() == [
@@ -132,7 +132,7 @@ def test_a_save_that_git_refuses_is_a_save_all_the_same(server, home):
     hook.write_text('#!/bin/sh\necho "the hook says no" >&2\nexit 1\n')
     hook.chmod(0o755)
     scenario(client, '/drafts/one/api', 'new', 0.5)
-    assert 'new' in asks(Project(root))
+    assert 'new' in own_cases(Project(root))
     assert client.get('/api/drafts/one').json()['files'] == ['data/scenario.csv'], 'the page says that it is open'
     refused = client.post('/api/drafts/one/commit', json={'text': 'mine'})
     assert (refused.status_code, refused.json()) == (422, {'problems': ['git says: the hook says no']})
@@ -232,8 +232,8 @@ def test_an_agent_works_in_a_draft_and_what_it_does_is_a_commit(server, home):
     assert made['busy'] and made['tasks'][0]['state'] == 'running'
     now = rested(client)
     (task,) = now['tasks']
-    assert (task['asked'], task['state']) == ('Add a scenario\nwith less demand', 'done')
-    assert task['said'].splitlines()[-1] == 'Done: ä' and task['ended']
+    assert (task['text'], task['state']) == ('Add a scenario\nwith less demand', 'done')
+    assert task['output'].splitlines()[-1] == 'Done: ä' and task['ended']
     root = Path(made['path'])
     told = (root / 'told.txt').read_text()
     assert told.startswith('Add a scenario\nwith less demand\n') and 'workbench guide' in told
@@ -247,13 +247,13 @@ def test_an_agent_works_in_a_draft_and_what_it_does_is_a_commit(server, home):
         'the task was:\n\nAdd a scenario\nwith less demand\n\nand the answer:\n\nI read'
         in (root / 'told.txt').read_text()
     )
-    assert [one['asked'] for one in client.get('/api/drafts/one').json()['tasks']][-1] == 'And another'
+    assert [one['text'] for one in client.get('/api/drafts/one').json()['tasks']][-1] == 'And another'
 
 
 def test_an_agent_is_stopped_and_what_it_has_done_is_kept(server):
     client = server()
     root = Path(client.post('/api/drafts', json={'name': 'one', 'task': 'Wait'}).json()['path'])
-    until(lambda: (root / 'told.txt').is_file() and client.get('/api/drafts/one').json()['tasks'][0]['said'])
+    until(lambda: (root / 'told.txt').is_file() and client.get('/api/drafts/one').json()['tasks'][0]['output'])
     for path in ('agent', 'propose'):
         refused = client.post(f'/api/drafts/one/{path}', json={'text': 'more', 'title': 'x'})
         assert refused.status_code == 422 and "at work in 'one'" in refused.json()['problems'][0]
@@ -268,7 +268,7 @@ def test_an_agent_that_does_not_end_when_told_is_ended(server, monkeypatch: pyte
         'import signal, time\nsignal.signal(signal.SIGTERM, signal.SIG_IGN)\nprint("deaf", flush=True)\ntime.sleep(60)'
     )
     client.post('/api/drafts', json={'name': 'one', 'task': 'x'})
-    until(lambda: client.get('/api/drafts/one').json()['tasks'][0]['said'])
+    until(lambda: client.get('/api/drafts/one').json()['tasks'][0]['output'])
     since = time.monotonic()
     client.delete('/api/drafts/one/agent')
     assert client.get('/api/drafts/one').json()['tasks'][0]['state'] == 'stopped'
@@ -290,7 +290,7 @@ def test_what_goes_wrong_for_an_agent_is_among_what_it_says(server, home):
     client = server()
     client.post('/api/drafts', json={'name': 'one', 'task': 'Fail'})
     now = rested(client)
-    assert now['tasks'][0]['said'].splitlines()[1:] == ['I cannot', '', 'git says: the hook says no']
+    assert now['tasks'][0]['output'].splitlines()[1:] == ['I cannot', '', 'git says: the hook says no']
     assert now['files'] == ['told.txt'], 'what it did is there to commit'
 
 
@@ -307,7 +307,7 @@ def test_an_agent_that_does_not_read_a_long_task_is_done_with_it(server, task: s
 def test_an_agent_ends_with_the_server(server):
     client = server('import os, time; print(os.getpid(), flush=True); time.sleep(60)')
     client.post('/api/drafts', json={'name': 'one', 'task': 'x'})
-    process = until(lambda: client.get('/api/drafts/one').json()['tasks'][0]['said'])
+    process = until(lambda: client.get('/api/drafts/one').json()['tasks'][0]['output'])
     client.__exit__(None, None, None)
     with pytest.raises(ProcessLookupError):
         os.kill(int(process), 0)
@@ -347,10 +347,10 @@ def test_an_agent_that_is_not_asked(server, agent: str | None, task: str, messag
 
 
 def test_what_an_agent_says_is_kept_from_the_end(server, monkeypatch: pytest.MonkeyPatch):
-    monkeypatch.setattr('workbench.agents.SAID', 10)
+    monkeypatch.setattr('workbench.agents.MOST', 10)
     client = server('print("x" * 200_000 + "the last")')
     client.post('/api/drafts', json={'name': 'one', 'task': 'x'})
-    assert rested(client)['tasks'][0]['said'] == f'xthe last{os.linesep}'[-10:]
+    assert rested(client)['tasks'][0]['output'] == f'xthe last{os.linesep}'[-10:]
 
 
 def test_an_agent_that_does_not_start_says_so(home):
@@ -367,7 +367,7 @@ def test_an_agent_finds_the_command_that_the_guide_is_about(server, monkeypatch:
     monkeypatch.setenv('PATH', os.pathsep.join(paths))
     client = server('import shutil; print(shutil.which("workbench"))')
     client.post('/api/drafts', json={'name': 'one', 'task': 'x'})
-    said = Path(rested(client)['tasks'][0]['said'].strip())
+    said = Path(rested(client)['tasks'][0]['output'].strip())
     assert said.with_suffix('') == Path(sys.executable).parent / 'workbench'
 
 

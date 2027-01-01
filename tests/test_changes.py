@@ -47,7 +47,7 @@ def test_a_number_that_one_scenario_has_reaches_it_alone(committed, tmp_path: Pa
 
 def test_what_only_draws_reaches_no_case(committed, tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     """And no source is made to find that out, which would take a second."""
-    monkeypatch.setattr(changes, 'named', None)
+    monkeypatch.setattr(changes, 'name_of', None)
     (committed / 'views' / 'headline.sql').write_text('select scenario from cases')
     found = changes.read(Project(committed), tmp_path / 'runs')
     assert ([file['path'] for file in found['files']], found['cases']) == (['views/headline.sql'], [])

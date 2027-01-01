@@ -21,7 +21,7 @@ test('the address with the key opens every page, and no address has the key from
   const asked: string[] = []
   page.on('request', (request) => asked.push(request.url()))
   await page.goto(`/#key=${KEY}`)
-  await expect(page.locator('.board-page')).toBeVisible()
+  await expect(page.locator('.dashboard')).toBeVisible()
   expect(page.url()).not.toContain('key')
   for (const tab of ['explore', 'review', 'model', 'sql']) {
     await page.goto(`/#/${tab}`)
@@ -31,7 +31,7 @@ test('the address with the key opens every page, and no address has the key from
   expect(asked.filter((url) => url.includes(KEY)), 'the server is told in a header').toEqual([])
   const other = await context.newPage()
   await other.goto('/')
-  await expect(other.locator('.board-page'), 'another tab has it too').toBeVisible()
+  await expect(other.locator('.dashboard'), 'another tab has it too').toBeVisible()
   expect(await context.cookies(), 'a cookie would go to other servers of this machine').toEqual([])
 })
 
@@ -43,8 +43,8 @@ test('the list of projects opens with the key too', async ({ page }) => {
 
 test('a page that is open when the server gets another key keeps what is on it, and goes on once any tab has the key', async ({ page, context }) => {
   await page.goto(`/#key=${KEY}`)
-  await page.goto('/#/boards/dispatch')
-  const title = page.getByRole('textbox', { name: 'Title of the board' })
+  await page.goto('/#/dashboards/dispatch')
+  const title = page.getByRole('textbox', { name: 'Title of the dashboard' })
   await title.fill('Not saved yet')
   await forget(page)
   await page.getByRole('button', { name: 'Save', exact: true }).click()
@@ -55,7 +55,7 @@ test('a page that is open when the server gets another key keeps what is on it, 
   await other.goto(`/#key=${KEY}`)
   await expect(locked(page)).toHaveCount(0)
   await expect(title).toHaveValue('Not saved yet')
-  expect(page.url()).toContain('/#/boards/dispatch')
+  expect(page.url()).toContain('/#/dashboards/dispatch')
 })
 
 test('the address with the key can be opened over a page that waits for it, which stays where it is', async ({ page }) => {

@@ -1,6 +1,7 @@
 /** A tile as a file for somewhere else: its numbers as CSV, and what is on screen as a picture. */
 import type { Cell, Table } from './api'
 import { desktop } from './desktop'
+import { slug } from './format'
 
 const quoted = (cell: Cell | undefined) => {
   const text = cell === null || cell === undefined ? '' : String(cell)
@@ -12,8 +13,7 @@ export const csv = ({ columns, rows }: Table) => {
   return [names.map(quoted), ...rows.map((row) => names.map((name) => quoted(row[name])))].map((line) => `${line.join(',')}\r\n`).join('')
 }
 
-/** What *title* is called as a file. */
-const named = (title: string, kind: string) => `${title.normalize('NFKC').toLowerCase().replace(/[^\p{L}\p{N}]+/gu, '-').replace(/^-|-$/g, '') || 'tile'}.${kind}`
+const fileName = (title: string, kind: string) => `${slug(title) || 'tile'}.${kind}`
 
 function offer(blob: Blob, name: string) {
   const url = URL.createObjectURL(blob)
@@ -21,21 +21,21 @@ function offer(blob: Blob, name: string) {
   setTimeout(() => URL.revokeObjectURL(url), 10_000)
 }
 
-export const saveNumbers = (title: string, table: Table) => offer(new Blob(['\ufeff', csv(table)], { type: 'text/csv' }), named(title, 'csv'))
+export const saveNumbers = (title: string, table: Table) => offer(new Blob(['\ufeff', csv(table)], { type: 'text/csv' }), fileName(title, 'csv'))
 
 /** The tile as it is on screen, at twice its size, without what is only there to change it. */
 export async function savePicture(title: string, tile: HTMLElement) {
   const { domToBlob } = await import('modern-screenshot')
   const filter = (node: Node) => !(node instanceof Element && node.matches('.tile header > :not(.title), .ts-chart-tooltip'))
-  offer(await domToBlob(tile, { scale: 2, filter }), named(title, 'png'))
+  offer(await domToBlob(tile, { scale: 2, filter }), fileName(title, 'png'))
 }
 
 /** Print *part* of the page as it is on screen, on one sheet that is as large as it, and 8 px longer, since a browser that rounds would start a second. */
 export function printPage(title: string, part: HTMLElement) {
   const sheet = document.createElement('style')
-  sheet.textContent = `@page { size: ${part.offsetWidth + 48}px ${part.offsetHeight + 56}px; margin: 24px; } @media print { .board-page { width: ${part.offsetWidth}px; } }`
+  sheet.textContent = `@page { size: ${part.offsetWidth + 48}px ${part.offsetHeight + 56}px; margin: 24px; } @media print { .dashboard { width: ${part.offsetWidth}px; } }`
   document.head.append(sheet)
-  if (desktop) return void desktop.pdf(named(title, 'pdf')).finally(() => sheet.remove())
+  if (desktop) return void desktop.pdf(fileName(title, 'pdf')).finally(() => sheet.remove())
   window.addEventListener('afterprint', () => sheet.remove(), { once: true })
   window.print()
 }

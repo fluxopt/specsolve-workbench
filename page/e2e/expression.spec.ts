@@ -2,13 +2,13 @@ import { expect, test, type Page } from '@playwright/test'
 
 import { column } from './columns'
 
-/** What the model has no name for is typed as its maths, and is drawn, looked at and kept as any entry is. */
+/** What the model has no name for is typed as its math, and is drawn, looked at and kept as any entry is. */
 test.beforeEach(({ page }) => {
   page.on('pageerror', (error) => expect.soft(error.message, 'an uncaught error on the page').toBe(''))
 })
 
 const shown = (page: Page) => page.getByLabel('Shown, an entry or an expression')
-const mind = (page: Page) => page.locator('main .mind')
+const mind = (page: Page) => page.locator('main .note.warning')
 const OUTPUT = '/#/explore?show=p&mark=bar&x=year&color=generator&facet=scenario&over.day=sum&over.hour=sum&case=base&case=cheap_solar'
 
 test('a sum that leaves out what the model counts by says so, and one click draws what the model counts', async ({ page, request }) => {
@@ -22,10 +22,10 @@ test('a sum that leaves out what the model counts by says so, and one click draw
   await expect(page.getByRole('complementary', { name: 'Details' })).toContainText('How it is worked out')
   await expect(page.getByRole('complementary', { name: 'Details' }).getByRole('link')).toHaveText(['weight', 'p'])
 
-  await page.getByRole('button', { name: 'Add to board' }).click()
-  await page.getByLabel('Title of a new board').fill('Counted')
+  await page.getByRole('button', { name: 'Add to dashboard' }).click()
+  await page.getByLabel('Title of a new dashboard').fill('Counted')
   await page.getByRole('button', { name: 'Create' }).click()
-  await expect(page).toHaveURL(/boards\/counted/)
+  await expect(page).toHaveURL(/dashboards\/counted/)
   await expect(page.locator('.tile figure').first()).toBeVisible()
   const { tiles } = await (await request.get('/api/dashboards/counted')).json()
   expect(tiles.map((tile: { show: string }) => tile.show)).toEqual(['weight * p'])
@@ -37,7 +37,7 @@ test('a sum that leaves out what the model counts by says so, and one click draw
   await shown(page).press('Enter')
   await expect(page.locator('main figure').first()).toBeVisible()
   await page.getByRole('button', { name: /^Update / }).click()
-  await expect(page).toHaveURL(/boards\/counted/)
+  await expect(page).toHaveURL(/dashboards\/counted/)
   const { tiles: after } = await (await request.get('/api/dashboards/counted')).json()
   expect(after.map((tile: { show: string }) => tile.show), 'the tile it came from has the new one').toEqual(['weight * p / 1000'])
 })

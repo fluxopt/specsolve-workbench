@@ -5,14 +5,14 @@ import { createRoot } from 'react-dom/client'
 import '@fontsource-variable/instrument-sans'
 
 import { client, useChanges, useCheck, useJobs, useSilent, waiting } from './api'
-import { Boards, Stale } from './Boards'
-import { Named } from './chart'
-import { Switcher } from './Beside'
+import { Dashboards, Stale } from './Dashboards'
+import { ProjectContext } from './chart'
+import { Switcher } from './Draft'
 import { Details, Explore } from './Explore'
-import { took } from './format'
+import { plural, took } from './format'
 import { Model } from './Model'
 import { Menu, Problems, Whole } from './parts'
-import { back, DRAFT, go, link, LIST, TABS, type Tab } from './place'
+import { DRAFT, go, link, linkBack, LIST, TABS, type Tab } from './place'
 import { Projects } from './Projects'
 import { Review } from './Review'
 import { Sql } from './Sql'
@@ -20,7 +20,7 @@ import { SolveAll, Tree } from './Tree'
 import { useWorkspace, WorkspaceProvider } from './workspace'
 import './style.css'
 
-const PAGES: Record<Tab, () => React.ReactNode> = { explore: Explore, boards: Boards, review: Review, model: Model, sql: Sql }
+const PAGES: Record<Tab, () => React.ReactNode> = { explore: Explore, dashboards: Dashboards, review: Review, model: Model, sql: Sql }
 
 function App() {
   const { place, project } = useWorkspace()
@@ -28,7 +28,7 @@ function App() {
   const [open, setOpen] = useState(false)
   const middle = useRef<HTMLElement>(null)
   const { tab, name } = place
-  const at = `${name}?${place.asked}`
+  const at = `${name}?${place.params}`
   useEffect(() => {
     middle.current?.scrollTo(0, 0)
     document.title = [TABS[tab], DRAFT, project.name].filter(Boolean).join(' · ')
@@ -36,7 +36,7 @@ function App() {
   const Page = PAGES[tab]
   const done = () => (setFind(''), setOpen(false))
   return (
-    <Named value={project}>
+    <ProjectContext value={project}>
       <Top find={find} setFind={(text) => (setFind(text), setOpen(text !== '' || open))} toggle={() => setOpen(!open)} open={open} done={done} />
       <div className={tab === 'explore' ? 'app' : 'app plainly'}>
         <aside id="left" className={open ? 'left open' : 'left'} aria-label="Cases and model">
@@ -47,7 +47,7 @@ function App() {
         <main className="middle" ref={middle}>
           <Tabs />
           <Checked />
-          {(tab === 'explore' || tab === 'boards' || tab === 'model') && <Stale />}
+          {(tab === 'explore' || tab === 'dashboards' || tab === 'model') && <Stale />}
           <Whole key={tab} of={at} what="This page">
             <Page />
           </Whole>
@@ -60,7 +60,7 @@ function App() {
           </aside>
         )}
       </div>
-    </Named>
+    </ProjectContext>
   )
 }
 
@@ -101,7 +101,7 @@ function Top({ find, setFind, toggle, open, done }: TopProps) {
       <SolveAll />
       {files > 0 && (
         <a className="btn count" href={link('review')}>
-          {files} {files === 1 ? 'file' : 'files'} changed
+          {plural(files, 'file')} changed
         </a>
       )}
     </header>
@@ -112,10 +112,10 @@ function Top({ find, setFind, toggle, open, done }: TopProps) {
 const REST: Tab[] = ['model', 'sql']
 
 function Tabs() {
-  const { place, chosen } = useWorkspace()
+  const { place, ticked } = useWorkspace()
   const rest = REST.includes(place.tab)
   const to = (tab: Tab, more: object = {}) => (
-    <a key={tab} href={back(tab, chosen)} aria-current={place.tab === tab ? 'page' : undefined} {...more}>
+    <a key={tab} href={linkBack(tab, ticked)} aria-current={place.tab === tab ? 'page' : undefined} {...more}>
       {TABS[tab]}
     </a>
   )
@@ -170,7 +170,7 @@ function Checked() {
 }
 
 if (LIST) document.title = 'Projects · workbench'
-else if (!window.location.hash) go(link('boards'), true)
+else if (!window.location.hash) go(link('dashboards'), true)
 createRoot(document.getElementById('root')!).render(
   <StrictMode>
     <QueryClientProvider client={client}>

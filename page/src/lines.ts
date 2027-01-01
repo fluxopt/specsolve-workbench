@@ -1,5 +1,5 @@
-/** The lines over a chart, which a board file asks for: what the chart, its legend and its table share of them. */
-import type { Cell, Crossed, Row, Table } from './api'
+/** The lines over a chart, which a dashboard file asks for: what the chart, its legend and its table share of them. */
+import type { Cell, DrawnLine, Row, Table } from './api'
 
 /** A line over a chart, with a number at every step it has. */
 export interface Line {
@@ -12,13 +12,13 @@ export interface Line {
 const DASHES = [undefined, '7 4', '2 3']
 
 /** The lines that have numbers, and no problem. */
-const numbered = (crossed: Crossed[]) => crossed.filter((line) => 'rows' in line)
+const numbered = (drawn: DrawnLine[]) => drawn.filter((line) => 'rows' in line)
 
 /** The lines over a chart with *steps* of the column *along*. One without that column is level, so it has its number at each of them. */
-export function linesOver(along: string | null, steps: Cell[], crossed: Crossed[] = []): Line[] {
+export function linesOver(along: string | null, steps: Cell[], drawn: DrawnLine[] = []): Line[] {
   const place = new Map(steps.map((step, at) => [step, at]))
   const at = (row: Row) => place.get(row[along!] ?? null) ?? -1
-  return numbered(crossed).map(({ name, columns, rows }, nth) => {
+  return numbered(drawn).map(({ name, columns, rows }, nth) => {
     const finite = rows.filter((row) => typeof row.value === 'number')
     const placed =
       along === null ? finite
@@ -29,14 +29,14 @@ export function linesOver(along: string | null, steps: Cell[], crossed: Crossed[
 }
 
 /** *rows* and those of the lines that have the column *along*, as a line may have a number where the chart has none. */
-export const withSteps = (along: string | null, rows: Row[], crossed: Crossed[] = []) => (along === null ? rows : rows.concat(...numbered(crossed).map((line) => (along in line.columns ? line.rows : []))))
+export const withSteps = (along: string | null, rows: Row[], drawn: DrawnLine[] = []) => (along === null ? rows : rows.concat(...numbered(drawn).map((line) => (along in line.columns ? line.rows : []))))
 
 /** Whether *row* of a line is in the panel of one label of *facet*. One that has no such column is in all of them. */
 export const isIn = (row: Row, facet: string | null, panel: Cell) => facet === null || !(facet in row) || row[facet] === panel
 
-/** What a file of numbers has a line of a tile under. No spec can have a dimension of that name. */
+/** The column that names the line in a file of numbers. No spec can have a dimension of that name. */
 const OVER = 'drawn over it'
 
 /** The rows of a tile, and under them those of each line over it, by its name. */
-export const withLines = ({ columns, rows, crossed = [] }: Table & { crossed?: Crossed[] }): Table =>
-  crossed.length === 0 ? { columns, rows } : { columns: { ...columns, [OVER]: 'text' }, rows: [...rows, ...numbered(crossed).flatMap(({ name, rows }) => rows.map((row) => ({ ...row, [OVER]: name })))] }
+export const withLines = ({ columns, rows, drawn_lines = [] }: Table & { drawn_lines?: DrawnLine[] }): Table =>
+  drawn_lines.length === 0 ? { columns, rows } : { columns: { ...columns, [OVER]: 'text' }, rows: [...rows, ...numbered(drawn_lines).flatMap(({ name, rows }) => rows.map((row) => ({ ...row, [OVER]: name })))] }

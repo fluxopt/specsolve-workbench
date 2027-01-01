@@ -53,7 +53,7 @@ test('the model is the one that an archive was solved with, and there is no file
   go()
   await expect(page.locator('main')).toContainText('The spec that this archive was solved with.')
   await expect(page.locator('main')).toContainText('what to take along')
-  await expect(page.getByRole('group', { name: 'Show the model as' }).getByRole('button')).toHaveText(['Maths', 'YAML'])
+  await expect(page.getByRole('group', { name: 'Show the model as' }).getByRole('button')).toHaveText(['Math', 'YAML'])
   await page.getByLabel('Whose model').selectOption('small')
   await expect(page).toHaveURL(/of=small/)
 })

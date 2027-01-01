@@ -1,4 +1,4 @@
-/** What a change makes of the boards: each chart that is written otherwise, as it was beside what it is. Each test has a draft of its own. */
+/** What a change makes of the dashboards: each chart that is written otherwise, as it was beside what it is. Each test has a draft of its own. */
 import { readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 
@@ -69,24 +69,24 @@ test('a changed chart is drawn as it was beside what it is, and the text is one 
   await expect.poll(async () => (await side(page, 'Standing capacity', 'Now').boundingBox())!.y, 'on a phone they are under each other').toBeGreaterThan((await side(page, 'Standing capacity', 'Before').boundingBox())!.y + 100)
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390)
 
-  await shows(page).getByRole('link', { name: 'Open the board' }).click()
-  await expect(page).toHaveURL(/charts\/#\/boards\/pathway/)
+  await shows(page).getByRole('link', { name: 'Open the dashboard' }).click()
+  await expect(page).toHaveURL(/charts\/#\/dashboards\/pathway/)
 })
 
-test('a view that is another query changes the charts of it, on each board that has one', async ({ page, request }) => {
+test('a view that is another query changes the charts of it, on each dashboard that has one', async ({ page, request }) => {
   const write = await drafted(request, 'queries')
   write('views/power_price.sql', (text) => text.replace('balance.value / weight.value', '2 * balance.value / weight.value'))
   write('dashboards/pathway.yaml', (text) => text.replace('title: Pathway', 'title: The way').replace('title: Emissions', 'title: CO2'))
   await review(page, 'queries')
-  const boards = shows(page).getByRole('group', { name: 'Board' })
-  await expect(boards.getByRole('button')).toHaveText(['Dispatch', 'The way'])
+  const dashboards = shows(page).getByRole('group', { name: 'Dashboard' })
+  await expect(dashboards.getByRole('button')).toHaveText(['Dispatch', 'The way'])
   await expect(shows(page).getByRole('heading', { level: 4 })).toHaveText(['Power price changed: views/power_price.sql'])
   await expect(side(page, 'Power price', 'Now').locator('figure')).toBeVisible()
-  await boards.getByRole('button', { name: 'The way' }).click()
+  await dashboards.getByRole('button', { name: 'The way' }).click()
   await expect(shows(page).getByRole('heading', { level: 3 })).toHaveText('The way changed: title')
   await expect(side(page, 'CO2', 'Before')).toContainText('Before Emissions')
   await expect(side(page, 'CO2', 'Now')).toContainText('Now CO2')
-  await expect(page).toHaveURL(/board=pathway/)
+  await expect(page).toHaveURL(/dashboard=pathway/)
 })
 
 test('each side is over the results of its time, and says so', async ({ page, request }) => {
@@ -94,14 +94,14 @@ test('each side is over the results of its time, and says so', async ({ page, re
   write('data/scenario.csv', (text) => text.replace('cheap_solar,reference,0.6', 'cheap_solar,reference,0.2'))
   await review(page, 'results')
   await region(page, 'What it does').getByRole('button', { name: 'Solve cheap_solar' }).click()
-  await expect(region(page, 'What it does')).toContainText('What moved', { timeout: 60_000 })
-  await expect(shows(page), 'the boards are as they were').toHaveCount(0)
+  await expect(region(page, 'What it does')).toContainText('What differs', { timeout: 60_000 })
+  await expect(shows(page), 'the dashboards are as they were').toHaveCount(0)
   write('dashboards/pathway.yaml', (text) => text.replace('unit: MW', 'unit: megawatts'))
   await page.reload()
   await expect(shows(page)).toContainText('Before is over the results as they were, and now over those as they are.')
   const { tiles } = await (await request.get('/drafts/results/api/changes/main/pathway?scenario=cheap_solar')).json()
   const solar = (rows: { generator: string; value: number }[]) => rows.filter((row) => row.generator === 'solar').reduce((all, row) => all + row.value, 0)
-  expect(solar(tiles[0].now.rows), 'the cheaper, the more').toBeGreaterThan(solar(tiles[0].was.rows))
+  expect(solar(tiles[0].now.rows), 'the cheaper, the more').toBeGreaterThan(solar(tiles[0].before.rows))
   const ends = (name: 'Before' | 'Now') => side(page, 'Standing capacity', name).locator('figure').last().locator('text').allTextContents()
   expect(await ends('Now'), 'the panel of the other case').toContain('megawatts')
   expect(await ends('Before')).toContain('MW')
@@ -115,12 +115,12 @@ test('tiles that only moved are not drawn again', async ({ page, request }) => {
   await expect(shows(page).locator('figure')).toHaveCount(0)
 })
 
-test('what could not be read before is said, and the board is drawn as it is', async ({ page, request }) => {
+test('what could not be read before is said, and the dashboard is drawn as it is', async ({ page, request }) => {
   await drafted(request, 'unread')
-  await page.route('**/api/changes?*', (route) => route.fulfill({ json: { commit: 'abc', branch: true, files: [{ path: 'dashboards/pathway.yaml', state: 'changed', diff: [], left: 0 }], cases: [], boards: ['pathway'] } }))
+  await page.route('**/api/changes?*', (route) => route.fulfill({ json: { commit: 'abc', branch: true, files: [{ path: 'dashboards/pathway.yaml', state: 'changed', diff: [], more: 0 }], cases: [], dashboards: ['pathway'] } }))
   await page.route('**/api/changes/*/pathway?*', async (route) => {
-    const board = await (await request.get('/drafts/unread/api/dashboards/pathway?scenario=base')).json()
-    await route.fulfill({ json: { title: 'Pathway', by: [], tiles: board.tiles.map((now: object) => ({ by: [], was: null, now })), same: 0, moved: 0, labels: board.labels, apart: false, unread: 'dashboards/pathway.yaml: tiles.0.shows: Extra inputs are not permitted' } })
+    const dashboard = await (await request.get('/drafts/unread/api/dashboards/pathway?scenario=base')).json()
+    await route.fulfill({ json: { title: 'Pathway', keys: [], tiles: dashboard.tiles.map((now: object) => ({ keys: [], before: null, now })), same: 0, moved: 0, labels: dashboard.labels, other_results: false, unread: 'dashboards/pathway.yaml: tiles.0.shows: Extra inputs are not permitted' } })
   })
   await review(page, 'unread')
   await expect(shows(page).getByRole('alert')).toContainText('tiles.0.shows')

@@ -11,10 +11,9 @@
     data/*             raw tables for those to read, csv or parquet
     solve.yaml         the other arguments of the solve, where it is not one by highs
 
-The second group is one call, ``specsolve.solve_over(spec, sources, over, …)``,
-and ``runs/`` is where its ``archive`` goes. Each file is there only where it is
-needed: a folder of runs is a project, and so is one with a spec alone. All
-but the runs is a text file or a table, so the folder is what a team versions.
+The second group is the arguments of ``specsolve.solve_over``, and ``runs/`` is
+where its ``archive`` goes. Each file is there only where it is needed: a folder
+of runs is a project, and so is one with a spec alone.
 """
 
 from __future__ import annotations
@@ -31,6 +30,7 @@ from typing import Annotated, Any, Literal, Self
 from uuid import uuid4
 
 import mathspec
+import polars as pl
 import specsolve as sps
 import yaml
 from mathspec.errors import MathSpecError
@@ -39,14 +39,12 @@ from pydantic import (
     BaseModel,
     BeforeValidator,
     ConfigDict,
-    Discriminator,
     Field,
     StrictBool,
     StrictFloat,
     StrictInt,
     StrictStr,
     StringConstraints,
-    Tag,
     ValidationError,
     field_validator,
     model_validator,
@@ -57,8 +55,10 @@ from workbench.units import Units
 type Value = StrictBool | StrictInt | StrictFloat | StrictStr
 #: A label of a dimension. YAML reads one such as 2030-06-01 as a date, and here it is the text again.
 type Label = Annotated[Value, BeforeValidator(lambda one: one.isoformat() if isinstance(one, date) else one)]
-#: A step of time that hours, or anything finer than the step, are put together to.
+#: A step of time that finer labels are aggregated to.
 type Period = Literal['hour', 'day', 'week', 'month', 'quarter', 'year']
+#: How labels become one number.
+type Aggregation = Literal['sum', 'mean', 'max', 'min']
 #: An entry by name, or an expression over some.
 type Shown = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1)]
 #: What a label may be drawn in, in the order a chart hands them out.
@@ -113,28 +113,23 @@ def _put(part: Path, file: Path) -> None:
 RUN = 'run'
 
 
-def parsed(named: str, read: Callable[[], Spec]) -> Spec:
-    """What mathspec has *read*, one spec at a time.
+def parsed(where: str, read: Callable[[], Spec]) -> Spec:
+    """The spec that mathspec makes of the file *where*, by *read*.
 
     Raises:
-        ProjectError: What it refuses, as a problem of *named*, or a dimension with the name ``RUN``.
+        ProjectError: What it refuses, or a dimension with the name ``RUN``.
     """
     try:
         spec = read()
     except yaml.YAMLError as error:
-        raise ProjectError(f'{named}: this is not YAML: {error}') from error
+        raise ProjectError(f'{where}: this is not YAML: {error}') from error
     except (MathSpecError, FileNotFoundError) as error:
-        raise ProjectError(f'{named}: {error}') from error
+        raise ProjectError(f'{where}: {error}') from error
     if taken := [name for name in spec.dimensions if name.lower() == RUN]:
         raise ProjectError(
-            f"{named}: dimension '{taken[0]}' has the name of the column that tells one run from another, so rename it"
+            f"{where}: dimension '{taken[0]}' has the name of the column that tells one run from another, so rename it"
         )
     return spec
-
-
-def _key(loc: tuple[str | int, ...]) -> tuple[str | int, ...]:
-    """The key of a file that pydantic has a problem with at *loc*, without the types it tried there."""
-    return (*loc[:4], *loc[5:6]) if loc[2:3] == ('lines',) else loc[:4]
 
 
 class _File(BaseModel):
@@ -180,7 +175,7 @@ Finite = Annotated[StrictFloat, Field(allow_inf_nan=False)]
 
 
 class Place(_File):
-    """Where a tile is on its board, which is 12 columns wide.
+    """Where a tile is on its dashboard, which is 12 columns wide.
 
     A tile left out of it stands beside the one before it where there is room,
     and is as high as what is in it. How far down it is follows from the tiles
@@ -205,45 +200,48 @@ class Place(_File):
         return self
 
 
+def is_scale(dtype: pl.DataType) -> bool:
+    """Whether labels of *dtype* are numbers or times, which have an order of size, and no names."""
+    return dtype.is_numeric() or dtype.is_temporal()
+
+
 def is_name(show: str) -> bool:
     """Whether *show* is an entry, as ``p`` or ``dual.balance``, and no expression over some."""
     return re.fullmatch(r'\w+(\.\w+)*', show) is not None
 
 
-def called(show: str) -> str:
-    """*show* without its schema, as ``balance`` for ``dual.balance``. An expression is called what it is."""
+def short_name(show: str) -> str:
+    """*show* without its schema, as ``balance`` for ``dual.balance``. An expression is its own name."""
     return show.rpartition('.')[2] if is_name(show) else show
 
 
 class Line(_File):
-    """An entry as a line over the chart of another, and what to do with a dimension where that is not what the chart does.
+    """An entry as a line over the chart of another. A file may have the name of the entry alone.
 
     Attributes:
         show: The entry, or an expression over some.
         title: What the line is called, by default as the entry is.
         at: The labels it is of.
-        over: How it puts a dimension together.
+        over: How it aggregates a dimension.
     """
 
     show: Shown
     title: str = ''
     at: dict[str, Label | Annotated[list[Label], Field(min_length=1)]] = {}
-    over: dict[str, Literal['sum', 'mean', 'max', 'min']] = {}
+    over: dict[str, Aggregation] = {}
+
+    @model_validator(mode='before')
+    @classmethod
+    def _by_name(cls, file: Any) -> Any:
+        return {'show': file} if isinstance(file, str) else file
 
     @property
     def name(self) -> str:
-        return self.title or called(self.show)
-
-
-#: A line as a file has it: the name of an entry, or more than that.
-type Lined = Annotated[
-    Annotated[str, Tag('entry')] | Annotated[Line, Tag('line')],
-    Discriminator(lambda one: 'entry' if isinstance(one, str) else 'line'),
-]
+        return self.title or short_name(self.show)
 
 
 class Tile(_File):
-    """One view, or one entry of the spec, as a table or a chart, a summary of what tells the cases apart, or a text.
+    """One view, or one entry of the spec, as a table or a chart, a summary of the cases, or a text.
 
     ``mark`` is what is drawn: a ``table`` where it is left out, or a ``bar``,
     ``grouped`` bars, a ``line``, an ``area``, ``cells``, a ``map`` or a
@@ -259,7 +257,7 @@ class Tile(_File):
     expression over the entries, as the model itself would write it:
     ``sum(weight * p, over=day)`` for the energy of a year of typical days, and
     ``dual(balance) / weight`` for the price in one of them. Every dimension is
-    then on a channel, held at a label by ``at``, or put together by ``over``.
+    then on a channel, held at a label by ``at``, or aggregated by ``over``.
     ``at`` with a list keeps those labels, and ``range`` all from the first to
     the last it names. ``every`` cuts a long scale on a channel into steps, as
     ``{snapshot: day}`` or ``{hour: 24}``, and draws the average of each, or
@@ -274,11 +272,11 @@ class Tile(_File):
     right. In a view, a name in both columns is one, so rows make a chain.
 
     With ``summary``, it is one the page knows how to make: ``figures``, the key
-    figures of every case side by side, or ``differences``, what each of the
-    others is given and does otherwise than the first.
+    figures of every case side by side, or ``differences``, what makes
+    each of the others differ from the reference.
 
     A channel may name a part of a time, as ``snapshot.hour``, and also
-    ``weekday`` and ``month``. Its labels are then put together by it, all the
+    ``weekday`` and ``month``. Its labels are then aggregated by it, all the
     hours at six for one, or those of one step where ``every`` cuts the time on
     another channel. That is an average too, or what ``over`` says of the time.
 
@@ -286,20 +284,20 @@ class Tile(_File):
     it lists, sorted from the highest, over how long each lasts. A label counts
     as one, or as ``lasts`` says, a parameter or an expression such as ``hours``.
 
-    ``terms.balance`` is the constraint ``balance`` taken apart: its dimensions
+    ``terms.balance`` is the constraint ``balance`` by its terms: its dimensions
     and ``term``, which goes on a channel. What goes in is above zero, and what
     goes out below it.
 
-    ``against`` names the case that the others are held against: what is
-    drawn is the change from it, and it is not drawn itself.
+    ``against`` names the reference, the case that the others are compared with:
+    what is drawn is the change from it, and it is not drawn itself.
 
     ``lines`` draws up to three other entries or expressions as lines over a bar,
     a line or an area, as ``[load]``. Each is in the unit of the chart, because there is one
     axis. It has one number at each ``x`` of a panel, and is made as the chart
-    is: of the same labels, in the same steps, put together the same way. Where
+    is: of the same labels, in the same steps, aggregated the same way. Where
     it needs something else it says so, as ``{show: capacity, over: {tech: sum}}``
     does over output by technology, with ``at`` and with a ``title`` if it likes.
-    A line that has no ``x``, or that puts it together itself, is level.
+    A line that has no ``x``, or that aggregates it itself, is level.
 
     ``axis`` sets the first and the last number of the axis, or of the colours
     of ``cells``, with null for an end that the rows decide. ``order: size``
@@ -325,18 +323,18 @@ class Tile(_File):
     at: dict[str, Label | Annotated[list[Label], Field(min_length=1)]] = {}
     range: dict[str, Annotated[list[Label], Field(min_length=2, max_length=2)]] = {}
     every: dict[str, Period | Annotated[StrictInt, Field(gt=1)]] = {}
-    over: dict[str, Literal['sum', 'mean', 'max', 'min']] = {}
+    over: dict[str, Aggregation] = {}
     duration: Annotated[list[str], Field(min_length=1)] | None = None
     lasts: Shown | None = None
     against: str | None = None
-    lines: Annotated[list[Lined], Field(max_length=3)] = []
+    lines: Annotated[list[Line], Field(max_length=3)] = []
     axis: Annotated[list[StrictInt | Finite | None], Field(min_length=2, max_length=2)] | None = None
     order: Literal['size'] | None = None
     unit: str = ''
     description: str = ''
     place: Place = Field(default_factory=Place)
 
-    def _lasting(self) -> None:
+    def _check_duration(self) -> None:
         """Refuse a duration curve that is no line, that says what x is, or that sorts what is somewhere else."""
         if self.duration is None:
             if self.lasts is not None:
@@ -349,14 +347,7 @@ class Tile(_File):
         if twice := {self.color, self.facet, *self.over, *self.parts.values()} & set(self.duration):
             raise ValueError(f"'{min(twice)}' is sorted along 'duration', so it is on no channel and not in 'over'")
 
-    def _changing(self) -> None:
-        """Refuse a change that is drawn as the parts of a whole."""
-        if self.against is None:
-            return
-        if self.mark == 'map' and self.color is not None:
-            raise ValueError('a pie has the parts of a whole, and a change can be below zero, so leave color out')
-
-    def _flowing(self) -> None:
+    def _check_to(self) -> None:
         """Refuse an end of a flow on a chart that has none, or one that nothing can run to."""
         if self.to is None:
             return
@@ -371,7 +362,7 @@ class Tile(_File):
                 "a sankey has the parts of a whole, and a change can be below zero. Draw 'against' on a map"
             )
 
-    def _crossing(self) -> None:
+    def _check_lines(self) -> None:
         """Refuse a line over a chart that has no axis to share with it, and two that a legend would not tell apart."""
         if not self.lines:
             return
@@ -381,12 +372,12 @@ class Tile(_File):
             raise ValueError(f"a {self.mark} has no 'lines': only a bar, a line and an area can have some over them")
         if self.duration is not None:
             raise ValueError('a duration curve is sorted, so nothing runs along it. Leave lines out')
-        names = [line.name for line in self.crossing]
+        names = [line.name for line in self.lines]
         if twice := [name for at, name in enumerate(names) if name in names[:at]]:
             raise ValueError(f"lines: two are called '{twice[0]}'. Give one of them a title")
 
     @model_validator(mode='after')
-    def _reaching(self) -> Self:
+    def _check_axis(self) -> Self:
         if self.axis is None:
             return self
         if self.mark in ('table', 'map', 'sankey'):
@@ -405,11 +396,6 @@ class Tile(_File):
         named = self.channels if self.show else []
         return {column: column.partition('.')[0] for column in named if '.' in column}
 
-    @property
-    def crossing(self) -> list[Line]:
-        """The lines over the chart, each in full."""
-        return [Line(show=one) if isinstance(one, str) else one for one in self.lines]
-
     def under(self, line: Line, dims: Collection[str]) -> Tile:
         """The numbers of *line*, which has *dims*, as a tile that does what this one does unless the line says otherwise.
 
@@ -418,24 +404,24 @@ class Tile(_File):
         """
         own = line.at.keys() | line.over.keys()
 
-        def left(said: Mapping[str, Any]) -> dict[str, Any]:
-            return {dim: one for dim, one in said.items() if dim in dims and dim not in own}
+        def inherited(mine: Mapping[str, Any]) -> dict[str, Any]:
+            return {dim: one for dim, one in mine.items() if dim in dims and dim not in own}
 
-        def runs(column: str | None) -> bool:
+        def is_shared(column: str | None) -> bool:
             dim = self.parts.get(column, column)
             stepped = column != dim or dim in self.every
             return dim in dims and dim not in line.at and (stepped or dim not in line.over)
 
-        x, facet = (column if runs(column) else None for column in (self.x, self.facet))
+        x, facet = (column if is_shared(column) else None for column in (self.x, self.facet))
         return Tile(
             title=line.name or line.show or 'A line',
             show=line.show,
             x=x,
             facet=facet,
-            at=left(self.at) | line.at,
+            at=inherited(self.at) | line.at,
             range={dim: ends for dim, ends in self.range.items() if dim in dims and dim not in line.at},
             every={dim: step for dim, step in self.every.items() if dim in (x, facet)},
-            over=left(self.over) | line.over,
+            over=inherited(self.over) | line.over,
             against=self.against,
         )
 
@@ -445,7 +431,7 @@ class Tile(_File):
         return [column for column in (getattr(self, one) for one in CHANNELS) if column is not None]
 
     @property
-    def drawn(self) -> Self:
+    def explicit(self) -> Self:
         """The tile with every channel named: an entry's value is the height of a chart, or the colour of its cells."""
         if self.show is None or self.mark == 'table':
             return self
@@ -456,17 +442,17 @@ class Tile(_File):
         return 'color' if self.mark == 'cells' else 'y'
 
     @model_validator(mode='after')
-    def _named(self) -> Self:
+    def _check_keys(self) -> Self:
         if [self.text, self.summary, self.view, self.show].count(None) != 3:
             raise ValueError(
                 "a tile names a view, an entry of the spec as 'show', a 'summary' or a 'text', and one of them alone"
             )
         if not self.title and self.text is None:
             raise ValueError('a tile has a title, unless it is a text')
-        if made := next((kind for kind in ('summary', 'text') if getattr(self, kind) is not None), None):
-            more = self.model_dump(exclude_defaults=True).keys() - {'title', 'description', 'place', made}
+        if kind := next((one for one in ('summary', 'text') if getattr(self, one) is not None), None):
+            more = self.model_dump(exclude_defaults=True).keys() - {'title', 'description', 'place', kind}
             if more:
-                raise ValueError(f"a {made} is laid out by the page, so leave '{min(more)}' out")
+                raise ValueError(f"a {kind} is laid out by the page, so leave '{min(more)}' out")
         if self.order and self.mark not in ('bar', 'grouped', 'cells'):
             raise ValueError(f"a {self.mark} has no 'order': only bars and cells can stand by their size")
         if self.show is None and (self.at or self.over or self.range or self.every or self.duration or self.against):
@@ -475,17 +461,18 @@ class Tile(_File):
             )
         if self.show is not None and getattr(self, self._implied) is not None:
             raise ValueError(f"the value of '{self.show}' is drawn as {self._implied}, so leave {self._implied} out")
-        self._lasting()
-        self._changing()
-        self._flowing()
-        self._crossing()
+        self._check_duration()
+        if self.against is not None and self.mark == 'map' and self.color is not None:
+            raise ValueError('a pie has the parts of a whole, and a change can be below zero, so leave color out')
+        self._check_to()
+        self._check_lines()
         needed = {'table': [], 'cells': ['x', 'y', 'color'], 'sankey': ['x', 'to', 'y']}.get(self.mark, ['x', 'y'])
-        if missing := [channel for channel in needed if getattr(self.drawn, channel) is None]:
+        if missing := [channel for channel in needed if getattr(self.explicit, channel) is None]:
             raise ValueError(f"a tile with mark '{self.mark}' names a column as {' and '.join(missing)}")
         channels = {*self.channels}
         if twice := (self.over.keys() & channels) - self.every.keys():
             raise ValueError(
-                f"'{min(twice)}' is on a channel, so 'over' cannot put it together, unless 'every' cuts it into steps"
+                f"'{min(twice)}' is on a channel, so 'over' cannot aggregate it, unless 'every' cuts it into steps"
             )
         if whole := (set(self.parts.values()) & channels) - self.every.keys():
             raise ValueError(
@@ -509,12 +496,12 @@ class Dashboard(_File):
 
 
 class Overview(Dashboard):
-    """``dashboards/overview.yaml``: the page to start on, and what every other one shares with it.
+    """``dashboards/overview.yaml``: the dashboard to start on, and what every other one shares with it.
 
     ``compare`` names the dimension whose labels are alternatives, such as
     ``scenario``. Each of them is a case then, whichever run it is from, and
     the cases are never added up. Without one, every run is a case.
-    ``reference`` names the case that the others are held against, which
+    ``reference`` names the case that the others are compared with, which
     comes first everywhere; without one, it is the first there is. ``figures``
     names a view with one row per case, the numbers the page puts beside
     each; without one, they are the objective. ``colors`` gives labels of a
@@ -530,8 +517,8 @@ class Overview(Dashboard):
 
     @model_validator(mode='before')
     @classmethod
-    def _filled(cls, said: dict[str, Any]) -> dict[str, Any]:
-        return said if 'tiles' in said else {**OVERVIEW, 'filters': {said.get('compare', RUN): 'many'}, **said}
+    def _with_tiles(cls, file: dict[str, Any]) -> dict[str, Any]:
+        return file if 'tiles' in file else {**OVERVIEW, 'filters': {file.get('compare', RUN): 'many'}, **file}
 
 
 #: What the overview has where nobody has written its tiles.
@@ -545,22 +532,30 @@ OVERVIEW = {
 }
 
 
-def said[F: BaseModel](where: str, text: str, model: type[F]) -> F:
-    """What the *text* of the file *where* says as *model* has it.
+def load[F: BaseModel](where: str, text: str, kind: type[F]) -> F:
+    """The *text* of the file *where*, as *kind*.
 
     Raises:
-        ProjectError: It is no YAML, or *model* refuses it.
+        ProjectError: It is no YAML, or *kind* refuses it.
     """
     try:
-        return model.model_validate(yaml.safe_load(text) or {})
+        return kind.model_validate(yaml.safe_load(text) or {})
     except yaml.YAMLError as error:
         raise ProjectError(f'{where} is not YAML: {error}') from error
     except ValidationError as error:
-        at = {'.'.join(map(str, _key(e['loc']))): e['msg'].removeprefix('Value error, ') for e in error.errors()}
-        raise ProjectError(*(': '.join(filter(None, [where, *one])) for one in at.items())) from error
+        raise ProjectError(*(f'{where}: {problem}' for problem in problems_of(error))) from error
 
 
-def board(name: str) -> type[Dashboard]:
+def problems_of(error: ValidationError) -> list[str]:
+    """What pydantic refuses, one problem per key of the file, without the types it tried there."""
+    found = {}
+    for one in error.errors():
+        loc = one['loc'][: 5 if one['loc'][2:3] == ('lines',) else 4]
+        found['.'.join(map(str, loc))] = one['msg'].removeprefix('Value error, ')
+    return [': '.join(filter(None, one)) for one in found.items()]
+
+
+def dashboard_type(name: str) -> type[Dashboard]:
     """What ``dashboards/<name>.yaml`` is."""
     return Overview if name == 'overview' else Dashboard
 
@@ -597,12 +592,12 @@ class Project:
 
     @cached_property
     def overview(self) -> Overview:
-        """The page to start on, with the colours, the figures and the reference of all of them."""
+        """The dashboard to start on, with the colours, the figures and the reference of all of them."""
         return self._read(self.root / 'dashboards' / 'overview.yaml', Overview)
 
     @property
-    def by(self) -> str:
-        """The column that tells one case from another: the dimension that is compared, or ``run``."""
+    def compared(self) -> str:
+        """The dimension that is compared, or ``run``, which is the column of the cases in every table."""
         return self.overview.compare
 
     @cached_property
@@ -617,8 +612,7 @@ class Project:
         others = {file.stem: self._read(file, Dashboard) for file in files if file.stem != 'overview'}
         return {'overview': self.overview, **others}
 
-    def _read[F: BaseModel](self, file: Path, model: type[F]) -> F:
-        """What *file* says as *model* has it, a file that is not there saying nothing."""
-        return said(
-            file.relative_to(self.root).as_posix(), file.read_text(encoding='utf-8') if file.is_file() else '', model
-        )
+    def _read[F: BaseModel](self, file: Path, kind: type[F]) -> F:
+        """*file* as *kind*, one that is not there being empty."""
+        text = file.read_text(encoding='utf-8') if file.is_file() else ''
+        return load(file.relative_to(self.root).as_posix(), text, kind)

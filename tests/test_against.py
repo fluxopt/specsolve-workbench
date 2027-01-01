@@ -47,14 +47,14 @@ def test_what_only_one_scenario_has_changed_from_zero(sometimes):
     assert have == pytest.approx({
         'coal': numbers['peak', 'coal'] - numbers['base', 'coal'], 'gas': numbers['peak', 'gas'],
     })  # fmt: skip
-    assert found['mind'] == ['p has no row at some labels in one of the two. That counts as zero.']
-    assert found['said'] == 'Added up over time (2). So MW become MWh. Shown is the change from base.'
+    assert found['notes'] == ['p has no row at some labels in one of the two. That counts as zero.']
+    assert found['aggregation'] == 'Added up over time (2). So MW become MWh. Shown is the change from base.'
 
 
 def test_a_price_that_only_one_scenario_has_is_no_change(sometimes):
     found = drawn(sometimes, show='dual.least', mark='bar', x='unit', color='time', at={'scenario': 'peak'})
     assert found['rows']['unit'].unique().to_list() == ['coal'], 'gas has no price in base, and none is not zero'
-    assert found['mind'] == [
+    assert found['notes'] == [
         'least has no row at some labels in one of the two. Those are left out.',
         'Nothing here differs from base.',
     ]
@@ -77,27 +77,27 @@ def test_the_reference_is_read_and_not_drawn(sometimes, at: list[str] | None, sh
     at = {'at': {'scenario': at}} if at else {}
     found = drawn(sometimes, show='load', mark='line', x='time', color='scenario', **at)
     assert found['rows']['scenario'].unique().sort().to_list() == shown
-    assert found['mind'] == said
+    assert found['notes'] == said
 
 
 @pytest.mark.parametrize('scenario', ['same', pytest.param('close', id='but for the last digit')])
 def test_one_scenario_that_changes_nothing_says_so(sometimes, scenario: str):
     found = drawn(sometimes, show='load', mark='line', x='time', at={'scenario': scenario})
-    assert found['mind'] == ['Nothing here differs from base.']
+    assert found['notes'] == ['Nothing here differs from base.']
 
 
-def test_a_board_without_a_choice_left_says_what_to_choose(sometimes, tmp_path: Path):
+def test_a_dashboard_without_a_choice_left_says_what_to_choose(sometimes, tmp_path: Path):
     project, runs = sometimes
-    board = {
+    dashboard = {
         'dashboards/b.yaml': """
             title: B
             filters: {scenario: many}
             tiles: [{title: T, show: load, mark: line, x: time, color: scenario, against: base}]
             """
     }
-    project = write(project.root, board)
+    project = write(project.root, dashboard)
     (tile,) = dashboards.read(project, 'b', {'scenario': ['base']}, runs=runs)['tiles']
-    assert tile['problem'] == "There is nothing here to hold against 'base'. Choose another case"
+    assert tile['problem'] == "There is nothing here to compare with 'base'. Choose another case"
     (tile,) = dashboards.read(project, 'b', {'scenario': ['peak']}, runs=runs)['tiles']
     assert tile['rows']['scenario'].unique().to_list() == ['peak'], (
         'a filter that leaves the reference out keeps it as one'
@@ -115,7 +115,7 @@ def test_a_reference_without_a_number_or_a_run_is_a_problem(sometimes, dispatch,
 @pytest.mark.parametrize(
     ('tile', 'message'),
     [
-        pytest.param({'over': {'scenario': 'max'}}, 'holds each scenario against another, so they cannot be put together first', id='scenarios put together'),
+        pytest.param({'over': {'scenario': 'max'}}, 'compares each scenario with another, so they cannot be aggregated first', id='scenarios aggregated'),
         pytest.param({'at': {'scenario': 'base'}}, "'base' is held 'against' itself", id='against itself'),
         pytest.param({'at': {'scenario': ['base']}}, "'base' is held 'against' itself", id='against itself, as a list'),
     ],

@@ -5,10 +5,10 @@ from pathlib import Path
 import pytest
 from conftest import only, taken, write
 
-from workbench import Project, dashboards, entries, solve
+from workbench import Project, compare, dashboards, entries, solve
 from workbench.check import check
 from workbench.project import Tile
-from workbench.runs import compare, every
+from workbench.runs import every
 from workbench.warehouse import Warehouse, query
 
 #: Two sites with a unit each, and one link between them, which carries 3 of the 4 that the south needs.
@@ -121,8 +121,8 @@ def test_a_tile_is_drawn_along_a_member(trade):
         pytest.param('leaving', ['south', 'north', 'left'], id='an alias has the labels of its dimension'),
     ],
 )
-def test_an_equation_is_taken_apart_along_a_name(trade, name: str, terms: list[str]):
-    assert [one.name for one in Warehouse(*trade).parts(name)] == terms
+def test_a_balance_has_its_terms_along_a_name(trade, name: str, terms: list[str]):
+    assert [one.name for one in Warehouse(*trade).terms(name)] == terms
 
 
 @pytest.mark.parametrize(
@@ -137,7 +137,7 @@ def test_a_combination_that_is_no_label_counts_for_nothing(trade, show: str, val
     over = {'site': 'mean', 'to_site': 'mean'}
     drawn = dashboards.draw(Warehouse(*trade), Tile(title='t', show=show, mark='bar', x='scenario', over=over))
     assert drawn['rows'].sort('scenario')['value'].to_list() == values
-    minds = [said for said in drawn['mind'] if said.startswith(f'{show} has no row at some labels')]
+    minds = [said for said in drawn['notes'] if said.startswith(f'{show} has no row at some labels')]
     assert len(minds) == left_out, 'north to south is no link, so nothing is missing there'
 
 
@@ -169,7 +169,7 @@ def test_no_link_is_missing_where_there_is_none(three, show: str, tile: dict):
     color = {'color': 'term'} if show.startswith('terms') else {}
     drawn = dashboards.draw(three, Tile(title='t', show=show, mark='bar', x='scenario', **color, **tile))
     assert drawn['rows'].height == (2 if color else 1), drawn
-    assert not [said for said in drawn['mind'] if 'has no row at some labels' in said]
+    assert not [said for said in drawn['notes'] if 'has no row at some labels' in said]
 
 
 def test_a_run_from_before_the_members_were_one_dimension_is_read_beside_the_others(tmp_path: Path):

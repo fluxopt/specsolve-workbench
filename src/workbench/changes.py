@@ -16,9 +16,9 @@ from pathlib import Path
 from typing import Any
 
 from workbench import git
-from workbench.memory import ASKING
+from workbench.memory import QUESTION
 from workbench.project import Project, ProjectError
-from workbench.runs import Asked, Case, Select, asks, cases, every, held, last, named, note, said
+from workbench.runs import Asked, Case, Select, as_text, cases, every, name_of, own_cases, record, solved
 
 #: What the branch of a draft starts with, before the draft's name.
 DRAFT = 'draft/'
@@ -41,43 +41,43 @@ def read(project: Project, runs: Path, since: str = 'HEAD') -> dict[str, Any] | 
         ``cases``, each that asks another question now, with what kept it
         from being asked ``before`` and ``now``, or the ``run`` that answers it,
         as :func:`workbench.runs.find` takes it, or ``None`` where it is not solved; and
-        ``boards``, the dashboards that are written otherwise or draw a view
-        that is, which :func:`workbench.redrawn.read` has with their charts.
+        ``dashboards``, those that are written otherwise or draw a view that
+        is, which :func:`workbench.redrawn.read` has with their charts.
         ``None`` outside a git repository, or before its first commit.
     """
     root = project.root
-    commit = compared(root, since)
+    commit = commit_of(root, since)
     if commit is None:
         return None
     files = _files(root, commit)
     changed = [file['path'] for file in files]
     return {
         'commit': commit[:12],
-        'branch': left(root) is not None,
+        'branch': fork(root) is not None,
         'files': files,
-        'cases': _cases(project, runs, commit) if asking(changed) else [],
-        'boards': _boards(project, changed),
+        'cases': _cases(project, runs, commit) if is_question(changed) else [],
+        'dashboards': _dashboards(project, changed),
     }
 
 
-def compared(root: Path, since: str) -> str | None:
+def commit_of(root: Path, since: str) -> str | None:
     """The commit that *since* stands for, as :func:`read` takes it, or ``None`` where there is none."""
-    head = git.asked(root, 'rev-parse', 'HEAD')
-    return head and ((left(root) if since == 'main' else None) or head).strip()
+    head = git.output(root, 'rev-parse', 'HEAD')
+    return head and ((fork(root) if since == 'main' else None) or head).strip()
 
 
-def asking(changed: list[str]) -> bool:
+def is_question(changed: list[str]) -> bool:
     """Whether a case may ask something else once the files *changed* are other ones."""
-    return any(path.split('/')[0] in ASKING for path in changed)
+    return any(path.split('/')[0] in QUESTION for path in changed)
 
 
-def _boards(project: Project, changed: list[str]) -> list[str]:
+def _dashboards(project: Project, changed: list[str]) -> list[str]:
     """The dashboards whose file is among those *changed*, or a view that one of their tiles draws."""
     views = {Path(path).stem for path in changed if path.startswith('views/')}
     drawing = [
         name
-        for name, board in (project.dashboards if views else {}).items()
-        if any(tile.view and views & reads(project, tile.view) for tile in board.tiles)
+        for name, one in (project.dashboards if views else {}).items()
+        if any(tile.view and views & reads(project, tile.view) for tile in one.tiles)
     ]
     return sorted({*drawing, *(Path(path).stem for path in changed if path.startswith('dashboards/'))})
 
@@ -91,43 +91,42 @@ def reads(project: Project, view: str) -> set[str]:
     return found
 
 
-def left(root: Path) -> str | None:
+def fork(root: Path) -> str | None:
     """The commit where this branch left the one it is a change of, or ``None`` where it has no commit of its own.
 
     That is the branch a draft was started from, and the default branch for any other.
     """
-    base = git.asked(root, 'rev-parse', '--abbrev-ref', '@{upstream}') if _drafted(root) else None
-    default = git.asked(root, 'symbolic-ref', '--short', 'refs/remotes/origin/HEAD')
+    base = git.output(root, 'rev-parse', '--abbrev-ref', '@{upstream}') if _is_draft(root) else None
+    default = git.output(root, 'symbolic-ref', '--short', 'refs/remotes/origin/HEAD')
     for branch in [base, default, 'origin/main', 'origin/master', 'main', 'master']:
-        if branch and (found := git.asked(root, 'merge-base', 'HEAD', branch)):
-            return None if found == git.asked(root, 'rev-parse', 'HEAD') else found
+        if branch and (found := git.output(root, 'merge-base', 'HEAD', branch)):
+            return None if found == git.output(root, 'rev-parse', 'HEAD') else found
     return None
 
 
-def _drafted(root: Path) -> bool:
-    return (git.asked(root, 'symbolic-ref', '--short', 'HEAD') or '').startswith(DRAFT)
+def _is_draft(root: Path) -> bool:
+    return (git.output(root, 'symbolic-ref', '--short', 'HEAD') or '').startswith(DRAFT)
 
 
 def paths(root: Path, commit: str) -> list[str]:
     """The files of the project folder that differ from *commit*, new ones included and its runs aside."""
     which = ('-z', '--', '.', ':(exclude)runs')
-    known = git.names(root, 'diff', '--name-only', '--no-renames', '--relative', commit, *which)
-    new = git.names(root, 'ls-files', '--others', '--exclude-standard', *which)
+    known = git.files(root, 'diff', '--name-only', '--no-renames', '--relative', commit, *which)
+    new = git.files(root, 'ls-files', '--others', '--exclude-standard', *which)
     return sorted({*known, *new})
 
 
 def _files(root: Path, commit: str) -> list[dict[str, str]]:
     found = []
     for path in paths(root, commit):
-        before, after = git.asked(root, 'show', f'{commit}:./{path}'), _text(root / path)
-        lines = list(difflib.unified_diff((before or '').splitlines(), (after or '').splitlines(), lineterm='', n=2))[
-            2:
-        ]
+        before, after = git.output(root, 'show', f'{commit}:./{path}'), _text(root / path)
+        texts = ((text or '').splitlines() for text in (before, after))
+        lines = list(difflib.unified_diff(*texts, lineterm='', n=2))[2:]
         found.append({
             'path': path,
             'state': 'added' if before is None else 'removed' if after is None else 'changed',
             'diff': lines[:LINES],
-            'left': max(0, len(lines) - LINES),
+            'more': max(0, len(lines) - LINES),
         })  # fmt: skip
     return found
 
@@ -138,21 +137,22 @@ def _text(file: Path) -> str | None:
 
 def _cases(project: Project, runs: Path, commit: str) -> list[dict[str, Any]]:
     """Every case whose question is another than it was at *commit*."""
-    beside = {name: one.asked.select for name, one in cases(project, runs).items() if not one.run.given}
-    beside = {name: select for name, select in beside.items() if name not in asks(project)}
-    now = {name: _asked(project, select) for name, select in (asks(project) | beside).items()}
+    solved_cases = {name: one.asked.select for name, one in cases(project, runs).items() if not one.run.is_imported}
+    others = {name: select for name, select in solved_cases.items() if name not in own_cases(project)}
+    now = {name: _run_name(project, select) for name, select in (own_cases(project) | others).items()}
+    before, answers_before = {}, {}
     with committed(project.root, commit) as old:
-        before = {name: _asked(old, select) for name, select in (asks(old) | beside).items()} if old else {}
         if old:
-            _remember(project, old, runs, commit)
-        then = answers(old, runs) if old else {}
-    solved = answers(project, runs)
+            before = {name: _run_name(old, select) for name, select in (own_cases(old) | others).items()}
+            _record_old(project, old, runs, commit)
+            answers_before = answers(old, runs)
+    answers_now = answers(project, runs)
     return [
         {
             'case': name,
             'state': 'added' if name not in before else 'removed' if name not in now else 'changed',
-            'before': _known(before.get(name), then.get(name)),
-            'now': _known(now.get(name), solved.get(name)),
+            'before': _answer(before.get(name), answers_before.get(name)),
+            'now': _answer(now.get(name), answers_now.get(name)),
         }
         for name in [*now, *(name for name in before if name not in now)]
         if before.get(name) != now.get(name)
@@ -161,28 +161,28 @@ def _cases(project: Project, runs: Path, commit: str) -> list[dict[str, Any]]:
 
 def answers(project: Project, runs: Path) -> dict[str, Case]:
     """The cases that the runs have an answer to as the files of *project* ask for them now."""
-    known, found = {one.run: one for one in every(runs) if not one.given}, []
-    for label, select in _asking(project, runs).items():
+    known, found = {run.run: run for run in every(runs) if not run.is_imported}, []
+    for label, select in _selections(project, runs).items():
         with suppress(ProjectError):
-            if one := known.get(named(project, select)):
-                found.append(replace(one, asked={label: one.asked.get(label) or last(one)}))
+            if run := known.get(name_of(project, select)):
+                found.append(replace(run, asked={label: run.asked.get(label) or run.last}))
     return cases(project, runs, found)
 
 
-def _asking(project: Project, runs: Path) -> dict[str, Select]:
+def _selections(project: Project, runs: Path) -> dict[str, Select]:
     """Every selection that may have been asked of *project*, as it is typed: all of it, each case alone, and what anybody asked."""
-    known = {label: asked.select for one in every(runs) if not one.given for label, asked in one.asked.items()}
-    return {said(select): select for select in [{}, *asks(project).values()]} | known
+    known = {label: asked.select for run in every(runs) if not run.is_imported for label, asked in run.asked.items()}
+    return {as_text(select): select for select in [{}, *own_cases(project).values()]} | known
 
 
-def _remember(project: Project, old: Project, runs: Path, commit: str) -> None:
+def _record_old(project: Project, old: Project, runs: Path, commit: str) -> None:
     """Have in *runs* what answers *old*, the project as it was at *commit*, where only the project or another draft has solved it."""
-    at = datetime.fromtimestamp(int(git.asked(project.root, 'show', '-s', '--format=%ct', commit) or 0), UTC)
-    for label, select in _asking(old, runs).items():
+    at = datetime.fromtimestamp(int(git.output(project.root, 'show', '-s', '--format=%ct', commit) or 0), UTC)
+    for label, select in _selections(old, runs).items():
         with suppress(ProjectError):
-            one = held(project, runs, named(old, select))
-            if one and label not in one.asked:
-                note(runs, one, label, Asked({**select}, at.isoformat(timespec='milliseconds'), commit[:12]))
+            run = solved(project, runs, name_of(old, select))
+            if run and label not in run.asked:
+                record(runs, run, Asked({**select}, at.isoformat(timespec='milliseconds'), commit[:12]))
 
 
 @contextmanager
@@ -202,15 +202,15 @@ def committed(root: Path, commit: str) -> Iterator[Project | None]:
         yield old
 
 
-def _asked(project: Project, select: Select) -> str | list[str]:
+def _run_name(project: Project, select: Select) -> str | list[str]:
     """The run that would answer *select*, or the problems that keep it from being asked."""
     try:
-        return named(project, select)
+        return name_of(project, select)
     except ProjectError as error:
         return error.problems
 
 
-def _known(asked: str | list[str] | None, one: Case | None) -> dict[str, Any] | None:
-    if asked is None:
+def _answer(run: str | list[str] | None, case: Case | None) -> dict[str, Any] | None:
+    if run is None:
         return None
-    return {'problems': asked} if isinstance(asked, list) else {'run': one and one.id}
+    return {'problems': run} if isinstance(run, list) else {'run': case and case.id}

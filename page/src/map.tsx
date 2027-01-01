@@ -4,19 +4,18 @@
  * The borders come with the page, so a map asks nobody else for anything. They are most of a megabyte, which a page
  * without a map does not load.
  */
-import { defineChart, type ChartPoint, type SceneNode } from '@tanstack/charts'
+import { defineChart, type SceneNode } from '@tanstack/charts'
 import { createMarkWithScaleValues } from '@tanstack/charts/mark/scale-values'
 import { Chart } from '@tanstack/charts/react'
-import { tooltip } from '@tanstack/charts/tooltip'
 import { geoAzimuthalEqualArea, geoCentroid, geoCircle, geoDistance, geoPath } from 'd3-geo'
 import { useMemo } from 'react'
 import { feature, mesh } from 'topojson-client'
 import type { GeometryCollection, Topology } from 'topojson-specification'
 import atlas from 'world-atlas/countries-50m.json'
 
-import type { Cell, Drawing, Row } from './api'
+import type { Cell, DrawnRows, Row } from './api'
 import { NOISE, shade, shareOf, type Frame } from './chart'
-import { arrow, pointOf, thick, type Found } from './flows'
+import { arrow, BARE, pointOf, thick, type Found } from './flows'
 import { label, quantity } from './format'
 import { stepOf } from './steps'
 import { nameOf } from './view'
@@ -25,12 +24,12 @@ const world = atlas as unknown as Topology<{ countries: GeometryCollection; land
 const LAND = feature(world, world.objects.land)
 const LINES = mesh(world, world.objects.countries)
 
-export type Place = [number, number]
+type Place = [number, number]
 export interface Stop {
   name: string
   at: Place
 }
-type Placed = NonNullable<Drawing['places']>
+type Placed = NonNullable<DrawnRows['places']>
 interface Box {
   x: number
   y: number
@@ -166,22 +165,22 @@ interface Run {
 }
 
 /** A tile whose rows run from one place to another. A number below zero runs the other way, but for a price or a change, whose colour says so. */
-function running(frame: Frame, rows: Row[], places: Placed, said: (some: number) => string): Run[] {
-  const { tile, value, rate } = frame
+function running(frame: Frame, rows: Row[], places: Placed, print: (some: number) => string): Run[] {
+  const { tile, value, isRate } = frame
   const [x, to] = [tile.x!, tile.to!]
   const ends = (row: Row) => `${row[x]}|${row[to]}`
   const both = new Set(rows.map(ends))
   const runs = rows.flatMap((row): Run[] => {
     const amount = row[value] as number
     const [from, end] = [places[x]!.at[String(row[x])], places[to]!.at[String(row[to])]]
-    if (!from || !end || isOne(from, end) || (!rate && shareOf(frame, amount) <= NOISE)) return []
-    const turned = amount < 0 && !rate && !tile.against
+    if (!from || !end || isOne(from, end) || (!isRate && shareOf(frame, amount) <= NOISE)) return []
+    const turned = amount < 0 && !isRate && !tile.against
     const names = [x, to].map((column) => label(row[column], stepOf(tile, column)))
-    const colour = rate ? shade(frame, amount) : amount < 0 && !turned ? 'var(--orange)' : 'var(--blue)'
+    const colour = isRate ? shade(frame, amount) : amount < 0 && !turned ? 'var(--orange)' : 'var(--blue)'
     const wide = thick(frame, amount)
     return [{
-      key: names.join(' to '), from: turned ? end : from, to: turned ? from : end, wide, side: both.has(`${row[to]}|${row[x]}`) ? (turned ? -1 : 1) : 0, colour, shaded: rate,
-      found: { title: (turned ? names.toReversed() : names).join(' to '), rows: [{ label: tile.show === null ? value : nameOf(tile.show), value: said(turned ? -amount : amount), color: colour }] },
+      key: names.join(' to '), from: turned ? end : from, to: turned ? from : end, wide, side: both.has(`${row[to]}|${row[x]}`) ? (turned ? -1 : 1) : 0, colour, shaded: isRate,
+      found: { title: (turned ? names.toReversed() : names).join(' to '), rows: [{ label: tile.show === null ? value : nameOf(tile.show), value: print(turned ? -amount : amount), color: colour }] },
     }] // prettier-ignore
   })
   return runs.sort((a, b) => b.wide - a.wide)
@@ -204,20 +203,20 @@ function arrows(id: string, runs: Run[], stops: Stop[], projection: Ground['proj
   }
 }
 
-function spotted({ tile, value, along, rate, kinds, colour, widest, ...frame }: Frame, rows: Row[], places: Placed[string]['at']): Spot[] {
+function spotted({ tile, value, along, isRate, kinds, colour, widest, ...frame }: Frame, rows: Row[], places: Placed[string]['at']): Spot[] {
   const spots = new Map<Cell, Spot>()
   for (const kind of tile.color === null ? [null] : kinds)
     for (const row of rows) {
       const [one, amount] = [row[along] ?? null, row[value] as number]
       const at = places[String(one)]
       if (!at || (kind !== null && (row[tile.color!] !== kind || amount < 0))) continue
-      const spot = spots.get(one) ?? { name: label(one, stepOf(tile, along)), at, parts: [], together: 0, radius: 0, shaded: rate }
-      const paint = kind !== null ? colour(String(kind)) : rate ? shade(frame, amount) : amount < 0 ? 'var(--orange)' : 'var(--blue)'
+      const spot = spots.get(one) ?? { name: label(one, stepOf(tile, along)), at, parts: [], together: 0, radius: 0, shaded: isRate }
+      const paint = kind !== null ? colour(String(kind)) : isRate ? shade(frame, amount) : amount < 0 ? 'var(--orange)' : 'var(--blue)'
       spot.parts.push({ name: kind === null ? (tile.show === null ? value : nameOf(tile.show)) : label(kind, stepOf(tile, tile.color!)), amount, colour: paint })
       spot.together += amount
       spots.set(one, spot)
     }
-  for (const spot of spots.values()) spot.radius = rate ? Math.min(11, widest) : widest * Math.sqrt(shareOf(frame, spot.together))
+  for (const spot of spots.values()) spot.radius = isRate ? Math.min(11, widest) : widest * Math.sqrt(shareOf(frame, spot.together))
   return [...spots.values()].sort((a, b) => b.radius - a.radius)
 }
 
@@ -235,11 +234,11 @@ interface Mapped {
 export default function Places({ frame, rows, places, stops, around, height, title }: Mapped) {
   const definition = useMemo(() => {
     const { unit, against, x, to } = frame.tile
-    const said = (some: number) => `${against && some > 0 ? '+' : ''}${quantity(some + 0)} ${unit}`.trimEnd()
-    const [spots, runs] = to === null ? [spotted(frame, rows, places[x!]!.at), []] : [[], running(frame, rows, places, said)]
+    const print = (some: number) => `${against && some > 0 ? '+' : ''}${quantity(some + 0)} ${unit}`.trimEnd()
+    const [spots, runs] = to === null ? [spotted(frame, rows, places[x!]!.at), []] : [[], running(frame, rows, places, print)]
     const found = ({ name, parts, together }: Spot): Found => {
-      const each = parts.map((part) => ({ label: part.name, value: said(part.amount), color: part.colour }))
-      return { title: name, rows: parts.length > 1 ? [...each, { label: 'together', value: said(together) }] : each }
+      const each = parts.map((part) => ({ label: part.name, value: print(part.amount), color: part.colour }))
+      return { title: name, rows: parts.length > 1 ? [...each, { label: 'together', value: print(together) }] : each }
     }
     const mark = createMarkWithScaleValues<Found, number, number, never, never>(({ markIndex }) => {
       const id = `map-${markIndex}`
@@ -259,13 +258,7 @@ export default function Places({ frame, rows, places, stops, around, height, tit
         },
       }
     })
-    return defineChart({
-      marks: [mark],
-      scales: { x: null, y: null },
-      margin: 0,
-      focus: 'nearest',
-      tooltip: { use: tooltip, content: ([point]: readonly ChartPoint<Found, number, number>[]) => ({ title: point!.datum.title, rows: point!.datum.rows }) },
-    })
+    return defineChart({ marks: [mark], ...BARE })
   }, [frame, rows, places, stops, around])
   return <Chart definition={definition} height={height} ariaLabel={title} />
 }

@@ -14,7 +14,7 @@ workbench solve                    # solve the spec with its sources in one call
 workbench solve scenario=base      # only this label of a dimension, or several as scenario=base,cheap_solar
 workbench solve snapshot=2030-01-01..2030-01-07 # all from one label to another; a day is all of its times
 workbench review --branch          # what your change does to each case it touches, before and now
-workbench compare base cheap_solar # what two cases were given otherwise, and what comes of it
+workbench compare base cheap_solar # what makes two cases differ, and what comes of it
 workbench evaluate "sum(p, over=hour)" # an expression at the solution of every case; without over= it adds up the cases too
 workbench query headline           # a view, or one SELECT in quotes
 ```
@@ -42,15 +42,15 @@ arguments. The others say what is drawn.
 
 | File | What it is | When to change it |
 |---|---|---|
-| `spec.yaml` | the spec, in the language of mathspec | the maths changes |
+| `spec.yaml` | the spec, in the language of mathspec | the math changes |
 | `sources/<name>` | one for each name that the spec declares: a table, `.csv` or `.parquet`, or `.sql` or `.py`, which makes it from `raw.<file>` | an input is new, has other numbers, or is made in another way |
 | `data/` | raw tables, csv or parquet, for `sources/` to read | other numbers, or one more scenario; say where they are from |
 | `solve.yaml` | the other arguments, by their own names, where the model is not one solve by highs: `over`, `solver_name`, `solver_options`, `start` | another axis, another carry, a solver option |
 | `places/<dimension>.sql` | where its labels are: the label, `lon`, `lat` | a map |
 | `units.yaml` | what each entry is in, and what a label of a scale counts: `{p: MW, hour: h}` | a new quantity |
 | `views/<name>.sql` | a query over the runs | a table that no entry and no expression gives |
-| `dashboards/<name>.yaml` | a board: `title`, `description`, `filters`, `tiles` | a chart somebody should see |
-| `dashboards/overview.yaml` | the board to start on, and for all of them `compare`, the dimension whose labels are the cases, `figures`, the view with the key figures, `colors` and `reference`, the case that the others are held against | another key figure or colour |
+| `dashboards/<name>.yaml` | a dashboard: `title`, `description`, `filters`, `tiles` | a chart somebody should see |
+| `dashboards/overview.yaml` | the dashboard to start on, and for all of them `compare`, the dimension whose labels are the cases, `figures`, the view with the key figures, `colors` and `reference`, the case that the others are compared with | another key figure or colour |
 
 `runs/` is what was solved. Never write there. A folder in it that has no `.json` beside it is an
 archive that somebody else solved and put there. It is a case by the name of its folder, or has one
@@ -70,7 +70,7 @@ Every table has the case it is of in its first column, which is called as what i
 `archive`, whether it has a solution, as `answered`, and how many were solved `together`. `records`
 has one for each solve with its `objective`, which is null where several cases were solved as one.
 An entry of the spec is `primal.<variable>`, `dual.<constraint>`, `expression.<name>`,
-`source.<name>`, `terms.<constraint>` for the terms of an equation, or `evaluate."<expression>"`
+`source.<name>`, `terms.<constraint>` for the terms of a balance, or `evaluate."<expression>"`
 for any expression over them. Each has its dimensions and `value`, so two are joined by the case
 and what else they share, as `using (scenario, year)`. A query that names a table there is none of is answered with those there are.
 

@@ -1,9 +1,10 @@
 import { useState } from 'react'
 
-import { usePin, useSelect, type Mark, type Table, type Tile } from './api'
+import { usePin, useSql, type Mark, type Table, type Tile } from './api'
 import { TileChart } from './chart'
 import { DataTable } from './DataTable'
-import { Menu, Problems, Snippet } from './parts'
+import { AddToDashboard } from './Explore'
+import { Problems, Snippet } from './parts'
 import { go, link } from './place'
 import { BLANK, KINDS, nameOf } from './view'
 import { useWorkspace } from './workspace'
@@ -13,23 +14,23 @@ const MARKS: Mark[] = ['table', 'bar', 'grouped', 'line', 'area', 'cells', 'map'
 const CHANNELS = ['x', 'y', 'color', 'facet', 'to'] as const
 const NONE: Tile = { ...BLANK, title: 'Your chart', view: 'your_view' }
 
-/** What was typed outlives a visit to another tab, and a board's tile can be opened here. */
-let kept = { sql: FIRST, tile: NONE }
-export const keep = (next: typeof kept) => void (kept = next)
+/** What was typed outlives a visit to another tab, and a tile of a dashboard can be opened here. */
+let typed = { sql: FIRST, tile: NONE }
+export const keep = (next: typeof typed) => void (typed = next)
 
 /** A query over the runs, for what one entry on its own cannot say, and the chart it could be. */
 export function Sql() {
   const { project, entries } = useWorkspace()
-  const [sql, setSql] = useState(kept.sql)
-  const [tile, setTile] = useState(kept.tile)
-  const select = useSelect()
+  const [sql, setSql] = useState(typed.sql)
+  const [tile, setTile] = useState(typed.tile)
+  const query = useSql()
   const run = (next: { sql?: string; tile?: Tile }) => {
-    kept = { sql: next.sql ?? sql, tile: next.tile ?? tile }
-    setSql(kept.sql)
-    setTile(kept.tile)
-    select.mutate({ sql: kept.sql, tile: named(kept.tile) ? kept.tile : null })
+    typed = { sql: next.sql ?? sql, tile: next.tile ?? tile }
+    setSql(typed.sql)
+    setTile(typed.tile)
+    query.mutate({ sql: typed.sql, tile: isComplete(typed.tile) ? typed.tile : null })
   }
-  const { data, error } = select
+  const { data, error } = query
   return (
     <>
       <h1>SQL</h1>
@@ -45,8 +46,8 @@ export function Sql() {
         }}
       />
       <div className="act">
-        <button className="btn go" onClick={() => run({})} disabled={select.isPending}>
-          {select.isPending ? 'Running…' : 'Run'}
+        <button className="btn go" onClick={() => run({})} disabled={query.isPending}>
+          {query.isPending ? 'Running…' : 'Run'}
         </button>
         <span className="note">or Ctrl+Enter</span>
       </div>
@@ -66,13 +67,13 @@ export function Sql() {
           <Build table={data} tile={tile} set={(next) => run({ tile: next })} />
           {data.problem ? (
             <Problems error={data.problem} />
-          ) : named(tile) ? (
+          ) : isComplete(tile) ? (
             <TileChart tile={tile} table={data} labels={data.labels} />
           ) : (
             <DataTable table={data} caption="Rows" />
           )}
           {data.more && !data.problem && <p className="note">These are the first 1,000 rows. On the command line, `workbench query --json` returns them all.</p>}
-          {!data.problem && <Keep sql={kept.sql} tile={tile} />}
+          {!data.problem && <Keep sql={typed.sql} tile={tile} />}
         </section>
       )}
     </>
@@ -80,7 +81,7 @@ export function Sql() {
 }
 
 /** Whether every column the mark needs is chosen, as the server asks of a tile in a file. */
-const named = (tile: Tile) => tile.mark !== 'table' && tile.x !== null && tile.y !== null && (tile.mark !== 'cells' || tile.color !== null) && (tile.mark !== 'sankey' || tile.to !== null)
+const isComplete = (tile: Tile) => tile.mark !== 'table' && tile.x !== null && tile.y !== null && (tile.mark !== 'cells' || tile.color !== null) && (tile.mark !== 'sankey' || tile.to !== null)
 
 function Names({ title, names, pick }: { title: string; names: string[]; pick: (name: string) => void }) {
   return (
@@ -124,7 +125,7 @@ function Build({ table, tile, set }: { table: Table; tile: Tile; set: (tile: Til
   )
 }
 
-/** A view goes on a board from here. A query is a file first, because a board names the view it draws. */
+/** A view goes on a dashboard from here. A query is a file first, because a dashboard names the view it draws. */
 function Keep({ sql, tile }: { sql: string; tile: Tile }) {
   const { project } = useWorkspace()
   const pin = usePin()
@@ -132,27 +133,16 @@ function Keep({ sql, tile }: { sql: string; tile: Tile }) {
   if (!view)
     return (
       <details>
-        <summary>Put it on a board</summary>
-        <p className="note">Save the query as a view of the project. Then open the view here, and add it to a board.</p>
+        <summary>Put it on a dashboard</summary>
+        <p className="note">Save the query as a view of the project. Then open the view here, and add it to a dashboard.</p>
         <Snippet file="views/your_view.sql" text={`${sql.trim()}\n`} />
       </details>
     )
-  const chart = named(tile) ? tile : { ...NONE }
+  const chart = isComplete(tile) ? tile : { ...NONE }
   const title = view.charAt(0).toUpperCase() + view.slice(1).replaceAll('_', ' ')
   return (
     <div className="act">
-      <Menu button="Add to board" className="btn">
-        {(close) =>
-          Object.entries(project.dashboards).map(([name, words]) => (
-            <button
-              key={name}
-              onClick={() => (close(), pin.mutate({ name, at: null, of: () => ({ ...chart, view, title }) }, { onSuccess: () => go(link('boards', name)) }))}
-            >
-              {words}
-            </button>
-          ))
-        }
-      </Menu>
+      <AddToDashboard pick={(name) => pin.mutate({ name, tile: () => ({ ...chart, view, title }) }, { onSuccess: () => go(link('dashboards', name)) })} />
       {pin.error && <Problems error={pin.error} />}
     </div>
   )

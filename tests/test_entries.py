@@ -1,4 +1,4 @@
-"""The model tree is the spec: every entry, with its maths, what it is made from, and what runs have of it."""
+"""The model tree is the spec: every entry, with its what it is made from, and what runs have of it."""
 
 import shutil
 from pathlib import Path
@@ -16,16 +16,16 @@ def tree(project, runs: Path) -> tuple[dict, dict]:
     return {one.table: one for one in found['entries']}, {one['name']: one for one in found['dimensions']}
 
 
-def test_an_entry_has_its_maths_and_what_it_is_made_from(solved):
+def test_an_entry_has_its_math_and_what_it_is_made_from(solved):
     found, dims = tree(*solved)
     opex = found['expression.opex']
-    assert opex.uses == ['source.weight', 'source.cost', 'primal.p'], 'in the order the maths names them'
+    assert opex.uses == ['source.weight', 'source.cost', 'primal.p'], 'in the order the math names them'
     assert opex.tex.startswith(r'\mathit{opex}_{g,s,y} = ')
     assert opex.dims == ['year', 'generator'], 'what the sweep goes along is first'
     assert found['source.weight'].dims == ['day'], 'and an input that every year shares has none'
     assert (found['source.load'].file, 'raw.load_shape' in found['source.load'].text) == ('sources/load.sql', True)
     assert dims['year']['labels'] == [2030, 2035, 2040, 2045]
-    assert [name for name, one in dims.items() if one['swept']] == ['year'], 'the sweep goes along that one alone'
+    assert [name for name, one in dims.items() if one['is_axis']] == ['year'], 'the sweep goes along that one alone'
     assert dims['day']['labels'] == ['winter', 'shoulder', 'summer'], 'labels come in the order of their source'
     assert (dims['hour']['kind'], dims['day']['kind']) == ('number', 'text')
 
@@ -63,11 +63,11 @@ def test_what_a_condition_a_bound_and_a_price_name_counts_as_used(dispatch, tmp_
     assert dims['time'] == {
         'name': 'time',
         'kind': 'time',
-        'swept': False,
+        'is_axis': False,
         'description': '',
         'labels': [],
-        'counted': None,
-        'placed': False,
+        'counted_by': None,
+        'has_places': False,
     }, 'nothing has run yet'
 
 
@@ -78,10 +78,10 @@ def test_a_model_that_does_not_load_leaves_the_archives(dispatch, tmp_path: Path
     assert 'primal.p' in found
 
 
-def test_an_entry_is_put_together_as_its_maths_has_it(solved):
-    """What the model multiplies is a rate, what a year hands on is a stock, and where the maths is silent nobody guesses."""
+def test_an_entry_is_aggregated_as_its_math_has_it(solved):
+    """What the model multiplies is a rate, what a year hands on is a stock, and where the math is silent nobody guesses."""
     found, dims = tree(*solved)
-    usual = {table: {dim: one.how for dim, one in entry.usual.items()} for table, entry in found.items()}
+    usual = {table: {dim: one.aggregation for dim, one in entry.usual.items()} for table, entry in found.items()}
     assert usual['primal.p'] == dict.fromkeys(['year', 'day', 'hour', 'generator'], 'sum')
     assert usual['primal.total'] == {'year': 'mean', 'generator': 'sum'}, 'plants of two kinds add up, two years do not'
     assert usual['source.load'] == dict.fromkeys(['year', 'day', 'hour'], 'sum'), 'it stands beside the output'
@@ -91,7 +91,7 @@ def test_an_entry_is_put_together_as_its_maths_has_it(solved):
     assert [found[table].unit for table in ('primal.p', 'dual.balance')] == ['MW', None], (
         'units.yaml has none of the price'
     )
-    assert {name: one['counted'] for name, one in dims.items() if one['counted']} == {'day': 'weight'}
+    assert {name: one['counted_by'] for name, one in dims.items() if one['counted_by']} == {'day': 'weight'}
 
 
 def test_a_product_of_two_inputs_says_nothing_of_either(dispatch, tmp_path: Path):
@@ -113,7 +113,7 @@ def test_what_the_model_only_divides_by_is_a_rate(dispatch, tmp_path: Path):
           fuel: {expression: p / share}
         """
     found, _ = tree(dispatch(added(more)), tmp_path / 'runs')
-    assert found['source.share'].usual['unit'].how == 'mean', 'an efficiency does not add up'
+    assert found['source.share'].usual['unit'].aggregation == 'mean', 'an efficiency does not add up'
 
 
 def test_an_expression_over_the_entries_is_an_entry_too(solved):
@@ -121,13 +121,13 @@ def test_an_expression_over_the_entries_is_an_entry_too(solved):
     assert (one.table, one.dims) == ('evaluate.sum(weight * p, over=day)', ['year', 'generator', 'hour'])
     assert one.uses == ['source.weight', 'primal.p']
     assert one.tex.startswith(r'\sum_{d \in \mathcal{D}}'), 'it has no name, so nothing stands before it'
-    assert {dim: usual.how for dim, usual in one.usual.items()} == dict.fromkeys(one.dims, 'sum')
+    assert {dim: usual.aggregation for dim, usual in one.usual.items()} == dict.fromkeys(one.dims, 'sum')
     assert (one.unit, one.only) == ('MW', []), 'a count of days leaves the unit, and every model can work it out'
 
 
 def test_a_price_by_what_it_is_counted_by_is_a_ratio(solved):
     one = entries.expression(*solved, 'dual(balance) / weight')
-    assert {usual.how for usual in one.usual.values()} == {'mean'}
+    assert {usual.aggregation for usual in one.usual.values()} == {'mean'}
     assert one.uses == ['dual.balance', 'source.weight']
 
 

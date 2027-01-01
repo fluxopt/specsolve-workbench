@@ -1,5 +1,6 @@
 /** What runs from one label to another, as an arrow on a map or a ribbon of a Sankey. */
 import type { ChartPoint } from '@tanstack/charts'
+import { tooltip } from '@tanstack/charts/tooltip'
 
 import type { Labels, Row } from './api'
 import { NOISE, sizeOf, type Frame } from './chart'
@@ -31,9 +32,9 @@ export function flowing({ tile, value }: Frame, rows: Row[], labels: Labels): { 
 }
 
 /** How wide the arrow of *amount* is on a map, in pixels: a price or a share has a shade, and all arrows one width. */
-export const thick = (frame: Frame, amount: number) => (frame.rate ? 5 : Math.max(1.5, (0.6 * frame.widest * Math.abs(amount)) / (sizeOf(frame) || 1)))
+export const thick = (frame: Frame, amount: number) => (frame.isRate ? 5 : Math.max(1.5, (0.6 * frame.widest * Math.abs(amount)) / (sizeOf(frame) || 1)))
 
-/** What is said of a thing that the pointer is on. */
+/** What the tooltip says of a thing that the pointer is on. */
 export interface Found {
   title: string
   rows: { label: string; value: string; color?: string }[]
@@ -42,6 +43,14 @@ export interface Found {
 export const pointOf = (markId: string, datum: Found, datumIndex: number, [x, y]: Spot, color: string): ChartPoint<Found, number, number> => ({
   key: `${datumIndex}|${datum.title}`, markId, group: null, groupLabel: markId, datum, datumIndex, xValue: x, yValue: y, x, y, color,
 }) // prettier-ignore
+
+/** A chart without axes, of which the thing nearest to the pointer says what it is. */
+export const BARE = {
+  scales: { x: null, y: null },
+  margin: 0,
+  focus: 'nearest',
+  tooltip: { use: tooltip, content: ([point]: readonly ChartPoint<Found, number, number>[]) => ({ title: point!.datum.title, rows: point!.datum.rows }) },
+} as const
 
 export type Spot = readonly [number, number]
 

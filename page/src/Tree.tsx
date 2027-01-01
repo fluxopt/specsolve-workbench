@@ -1,24 +1,23 @@
 /** The left side: the cases, and all that the model is made of. A click shows it, a tick compares it. */
-import { use, useState } from 'react'
+import { Fragment, use, useState } from 'react'
 
-import type { Dimension, Entry } from './api'
-import { useCancel, useSolve } from './api'
+import { useCancel, useSolve, type Dimension, type Entry } from './api'
 import { CaseDialog } from './Case'
-import { huesOf, Named, painted } from './chart'
+import { huesOf, painted, ProjectContext } from './chart'
 import { label, short } from './format'
-import { Mark } from './parts'
+import { Mark, toggled } from './parts'
 import { SolveDialog } from './Solve'
-import { KINDS, kindOf, nameOf, type Drawn } from './view'
-import { asking, figuresIn, isAnswered, unsolved, useWorkspace, type Case } from './workspace'
+import { KINDS, kindOf, nameOf, type ViewMark } from './view'
+import { figuresIn, selectsOf, unsolved, useWorkspace, type Case } from './workspace'
 
 /** A dimension with more labels than this is a scale, and is cut on the chart. */
 const LISTED = 12
 
 /** The tree, cut to what *find* is in. *done* says that something was opened from it. */
 export function Tree({ find, done }: { find: string; done: () => void }) {
-  const { known, entries, dims, place } = useWorkspace()
+  const { allCases, entries, dims, place } = useWorkspace()
   const hit = (...texts: string[]) => texts.some((text) => text.toLowerCase().includes(find.trim().toLowerCase()))
-  const cases = known.filter((one) => hit(one.name))
+  const cases = allCases.filter((one) => hit(one.name))
   const groups = Object.entries(KINDS).map(([kind, title]) => [title, entries.filter((one) => kindOf(one) === kind && hit(nameOf(one.table), one.description))] as const)
   const dimensions = Object.values(dims).filter((dim) => hit(dim.name, ...dim.labels.map(String)))
   const none = cases.length + dimensions.length === 0 && groups.every(([, some]) => some.length === 0)
@@ -33,12 +32,10 @@ export function Tree({ find, done }: { find: string; done: () => void }) {
 }
 
 function Cases({ cases, all }: { cases: Case[]; all: boolean }) {
-  const { cases: ticked, setCases, known, project } = useWorkspace()
-  const answered = known.filter(isAnswered).map((one) => one.name)
+  const { cases: ticked, setCases, allCases, project } = useWorkspace()
+  const answered = allCases.filter((one) => one.answered).map((one) => one.name)
   const [solving, setSolving] = useState(false)
-  const own = cases.filter((one) => one.own)
-  const given = cases.filter((one) => one.given)
-  const parts = cases.filter((one) => !one.own && !one.given)
+  const groups = [['', cases.filter((one) => one.own)], ['Parts', cases.filter((one) => !one.own && !one.imported)], ['Imported', cases.filter((one) => one.imported)]] as const
   if (cases.length === 0 && !all) return null
   return (
     <section aria-label="Cases">
@@ -50,16 +47,13 @@ function Cases({ cases, all }: { cases: Case[]; all: boolean }) {
           {project.solves && <button onClick={() => setSolving(true)}>Solve…</button>}
         </span>
       </h2>
-      {own.map((one) => (
-        <CaseRow key={one.name} of={one} />
-      ))}
-      {parts.length > 0 && <h2>Parts</h2>}
-      {parts.map((one) => (
-        <CaseRow key={one.name} of={one} />
-      ))}
-      {own.length > 0 && given.length > 0 && <h2>Archives</h2>}
-      {given.map((one) => (
-        <CaseRow key={one.name} of={one} />
+      {groups.map(([title, some]) => (
+        <Fragment key={title}>
+          {title && some.length > 0 && some.length < cases.length && <h2>{title}</h2>}
+          {some.map((one) => (
+            <CaseRow key={one.name} of={one} />
+          ))}
+        </Fragment>
       ))}
       {solving && <SolveDialog close={() => setSolving(false)} />}
     </section>
@@ -73,14 +67,12 @@ function CaseRow({ of }: { of: Case }) {
   const [first] = figuresIn(figures)
   const figure = first === undefined ? null : of.figures?.[first]
   const ticked = cases.includes(of.name)
-  const answered = isAnswered(of)
-  const known = [...cases.filter((name) => name !== of.name), ...(ticked ? [] : [of.name])]
   return (
     <div className="row">
-      <button className="tick" aria-pressed={ticked} aria-label={`Compare ${of.name}`} disabled={!answered || (ticked && cases.length === 1)} onClick={() => setCases(known)}>
+      <button className="tick" aria-pressed={ticked} aria-label={`Compare ${of.name}`} disabled={!of.answered || (ticked && cases.length === 1)} onClick={() => setCases(toggled(cases, of.name))}>
         {ticked ? '✓' : ''}
       </button>
-      <button className="item" title={of.name} onClick={() => (answered ? setCases([of.name]) : setOpen(true))}>
+      <button className="item" title={of.name} onClick={() => (of.answered ? setCases([of.name]) : setOpen(true))}>
         <span className="grow">{of.name}</span>
         <Mark of={of} />
         {typeof figure === 'number' && <small title={first}>{short(figure)}</small>}
@@ -100,12 +92,12 @@ function CaseRow({ of }: { of: Case }) {
 }
 
 function Entries({ title, entries, done }: { title: string; entries: Entry[]; done: () => void }) {
-  const { place, view, to } = useWorkspace()
+  const { place, view, linkTo } = useWorkspace()
   return (
     <section aria-label={title}>
       <h2>{title}</h2>
       {entries.map((one) => (
-        <a key={one.table} className="item" href={to(one.table)} aria-current={place.tab === 'explore' && view?.show === one.table ? 'page' : undefined} title={one.description} onClick={done}>
+        <a key={one.table} className="item" href={linkTo(one.table)} aria-current={place.tab === 'explore' && view?.show === one.table ? 'page' : undefined} title={one.description} onClick={done}>
           <code>{nameOf(one.table)}</code>
           <small className="grow">{one.description}</small>
         </a>
@@ -115,12 +107,12 @@ function Entries({ title, entries, done }: { title: string; entries: Entry[]; do
 }
 
 /** What has another use for the place of a colour. */
-const UNPAINTED: Drawn[] = ['cells', 'flows', 'sankey']
+const UNPAINTED: ViewMark[] = ['cells', 'flows', 'sankey']
 
 /** The dimensions, whose labels cut every chart of the explorer at once. */
 function Dimensions({ dimensions }: { dimensions: Dimension[] }) {
   const { kept: { keep, range }, setKept, view, scope } = useWorkspace()
-  const { colors } = use(Named)
+  const { colors } = use(ProjectContext)
   const some = Object.values(keep).some((labels) => labels.length) || Object.keys(range).length > 0
   return (
     <section aria-label="Dimensions">
@@ -133,8 +125,10 @@ function Dimensions({ dimensions }: { dimensions: Dimension[] }) {
         const colour = painted(labels, huesOf(dim.name, colors, scope?.entry.terms))
         const listed = labels.length <= LISTED
         const kept = keep[dim.name] ?? []
-        const toggled = (one: string) => (kept.includes(one) ? kept.filter((other) => other !== one) : [...kept, one])
-        const pick = (one: string) => setKept({ range, keep: { ...keep, [dim.name]: toggled(one).length === labels.length ? [] : toggled(one) } })
+        const pick = (one: string) => {
+          const next = toggled(kept, one)
+          setKept({ range, keep: { ...keep, [dim.name]: next.length === labels.length ? [] : next } })
+        }
         return (
           <div key={dim.name}>
             <div className="item" title={dim.description}>
@@ -160,12 +154,12 @@ function Dimensions({ dimensions }: { dimensions: Dimension[] }) {
 
 /** Solve every case whose files ask something that has no answer yet. */
 export function SolveAll() {
-  const { known } = useWorkspace()
+  const { allCases } = useWorkspace()
   const solve = useSolve()
-  const open = unsolved(known)
+  const open = unsolved(allCases)
   if (open.length === 0) return null
   return (
-    <button className="btn go" disabled={solve.isPending} onClick={() => solve.mutate(asking(open))}>
+    <button className="btn go" disabled={solve.isPending} onClick={() => solve.mutate(selectsOf(open))}>
       Solve {open.length === 1 ? open[0]!.name : `${open.length} cases`}
     </button>
   )

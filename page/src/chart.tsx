@@ -28,9 +28,9 @@ import { scaleUtc } from '@tanstack/charts/scales/time'
 import { tooltip } from '@tanstack/charts/tooltip'
 import { createContext, lazy, Suspense, use, useMemo, useRef, useState, type PointerEvent } from 'react'
 
-import type { Cell, Drawing, Labels, Row, Table, Terms, Tile } from './api'
+import type { Cell, DrawnRows, Labels, Row, Table, Terms, Tile } from './api'
 import { flowing, thick, type Flow } from './flows'
-import { label, quantity, tick } from './format'
+import { label, plural, quantity, tick } from './format'
 import { isIn, linesOver, withSteps, type Line } from './lines'
 import { useSize } from './parts'
 import { moment, stepOf } from './steps'
@@ -42,8 +42,8 @@ const Sankey = lazy(() => import('./sankey'))
 const HUES = ['blue', 'orange', 'teal', 'yellow', 'pink', 'green', 'purple', 'red']
 const paint = (hue: string | undefined) => (hue ? `var(--${hue})` : 'var(--dim)')
 
-/** What dashboards/overview.yaml says for every chart: the colours of labels by name, and what tells one case from another. */
-export const Named = createContext<{ colors: Record<string, Record<string, string>>; by: string }>({ colors: {}, by: 'run' })
+/** What the project says for every chart: the colours of labels by name, and the compared dimension. */
+export const ProjectContext = createContext<{ colors: Record<string, Record<string, string>>; compared: string }>({ colors: {}, compared: 'run' })
 
 /**
  * The colour of each of *every* label of a dimension: its own by name, or the next that is free, in order. It goes by
@@ -57,12 +57,12 @@ export function painted(every: string[], named: Record<string, string> = {}): (l
 
 /**
  * The colours that labels of *column* have by name. A term that is one label of a sum has the colour that the label has
- * wherever else it is drawn, and what the data give, such as a load, is grey.
+ * wherever else it is drawn, and the first that is data, such as a load, is grey.
  */
 export function huesOf(column: string, named: Record<string, Record<string, string>>, terms: Terms | null = null): Record<string, string> {
   if (!terms || column !== 'term') return named[column] ?? {}
-  const given = Object.keys(terms).filter((one) => terms[one]!.given).slice(0, 1)
-  return Object.assign({}, ...Object.values(terms).map(({ of }) => named[of ?? '']), ...given.map((one) => ({ [one]: 'field' })))
+  const data = Object.keys(terms).find((one) => terms[one]!.is_data)
+  return Object.assign({}, ...Object.values(terms).map(({ dim }) => named[dim ?? '']), data && { [data]: 'field' })
 }
 
 /** A colour between three, *t* from 0 to 1. The stylesheet picks them for light and dark. */
@@ -127,9 +127,9 @@ export interface Frame {
   /** The colour of one of them, by its place among all there are. */
   colour: (kind: string) => string
   /** What the length of a duration curve is in, or the dimensions whose labels it counts. */
-  lasting: string
+  durationUnit: string
   /** Whether the numbers of a map are prices or shares, which have a shade and no size. */
-  rate: boolean
+  isRate: boolean
   /** The radius of the largest circle on a map, in pixels, which leaves the others some room, whichever of them a filter keeps. */
   widest: number
 }
@@ -190,7 +190,7 @@ function axis(tile: Tile, low: number, high: number): [number, number] {
   return [from ?? (to === null || low < to ? low : to - Math.abs(to || 1)), to ?? (from === null || high > from ? high : from + Math.abs(from || 1))]
 }
 
-function framed(tile: Tile, { columns, lasting, rate = false, crossed }: Charted['table'], every: Row[], labels: Labels, named: Record<string, string>, by: string): { frame: Frame; rows: Row[] } {
+function framed(tile: Tile, { columns, duration_unit, is_rate: isRate = false, drawn_lines }: Charted['table'], every: Row[], labels: Labels, named: Record<string, string>, compared: string): { frame: Frame; rows: Row[] } {
   const sideways = isBar(tile) && columns[tile.y!] !== 'number'
   const value = measure(tile, columns)
   const along = sideways ? tile.y! : tile.x!
@@ -203,14 +203,14 @@ function framed(tile: Tile, { columns, lasting, rate = false, crossed }: Charted
   const totals = new Map<string, number>()
   for (const row of rows) {
     const amount = row[value] as number
-    const stacked = tile.mark === 'bar' || tile.mark === 'area' || (tile.mark === 'map' && !rate && tile.to === null)
+    const stacked = tile.mark === 'bar' || tile.mark === 'area' || (tile.mark === 'map' && !isRate && tile.to === null)
     const bar = stacked ? `${row[along]}|${tile.facet && row[tile.facet]}|${amount < 0}` : String(totals.size)
     totals.set(bar, (totals.get(bar) ?? 0) + amount)
   }
-  const steps = listed && names === along ? listed : sideways && along !== by ? distinct(rows, along) : ordered(withSteps(along, rows, crossed), along, labels)
-  const lines = linesOver(along, steps, crossed)
+  const steps = listed && names === along ? listed : sideways && along !== compared ? distinct(rows, along) : ordered(withSteps(along, rows, drawn_lines), along, labels)
+  const lines = linesOver(along, steps, drawn_lines)
   const amounts = [...totals.values(), ...lines.flatMap((line) => line.rows.map((row) => row.value as number))]
-  const from = rate && !tile.against ? amounts : [0, ...amounts]
+  const from = isRate && !tile.against ? amounts : [0, ...amounts]
   const [least, most] = [from.reduce((a, b) => Math.min(a, b), Infinity), from.reduce((a, b) => Math.max(a, b), -Infinity)]
   const noise = Math.max(most, -least) * NOISE
   const [low, high] = axis(tile, Math.abs(least) < noise ? 0 : least, Math.abs(most) < noise ? 0 : most)
@@ -232,8 +232,8 @@ function framed(tile: Tile, { columns, lasting, rate = false, crossed }: Charted
     lines,
     kinds: coloured ? ordered(rows, tile.color!, labels) : [],
     colour: coloured ? painted(kinds, named) : () => paint('blue'),
-    lasting: lasting || (tile.duration ?? []).join(' × '),
-    rate,
+    durationUnit: duration_unit || (tile.duration ?? []).join(' × '),
+    isRate,
     widest: Math.min(26, Math.max(8, 78 / Math.sqrt((labels[along] ?? distinct(rows, along)).length))),
   }
   return { frame, rows }
@@ -252,8 +252,8 @@ function define(frame: Frame, rows: Row[], panel: Cell, plot: Plot) {
   const { tile, columns, value, along, sideways, steps, down, kinds, low, high } = frame
   const amount = (row: Row) => row[value] as number
   const step = (row: Row) => String(row[along])
-  const called = tile.show === null ? value : nameOf(tile.show)
-  const balanced = tile.show?.startsWith('terms.')
+  const name = tile.show === null ? value : nameOf(tile.show)
+  const isBalance = tile.show?.startsWith('terms.')
   const series = (row: Row) => (tile.color === null ? value : String(row[tile.color]))
   const key = (row: Row) => `${step(row)}|${tile.mark === 'cells' ? row[tile.y!] : series(row)}`
   const names = kinds.map(String)
@@ -279,23 +279,23 @@ function define(frame: Frame, rows: Row[], panel: Cell, plot: Plot) {
     })
 
   const titled = (shown: Row[]) => {
-    if (tile.duration) return `for ${tick(Math.min(...shown.map((row) => row.duration as number)))} ${frame.lasting}, at least`
+    if (tile.duration) return `for ${tick(Math.min(...shown.map((row) => row.duration as number)))} ${frame.durationUnit}, at least`
     return tile.mark === 'cells' ? `${heading(tile.x!, shown[0]!, tile)}, ${heading(tile.y!, shown[0]!, tile)}` : heading(along, shown[0]!, tile)
   }
   const content = (points: readonly Point[]) => {
     const all = [...new Set(points.map((point) => halves.get(point.datum) ?? point.datum))]
-    const [shown, crossed] = [all.filter((row) => !lineOf.has(row)), all.filter((row) => lineOf.has(row))]
-    const together = stacked && !balanced && shown.length > 1 ? [{ label: 'together', value: signed(shown.reduce((sum, row) => sum + amount(row), 0)) }] : []
+    const [shown, over] = [all.filter((row) => !lineOf.has(row)), all.filter((row) => lineOf.has(row))]
+    const together = stacked && !isBalance && shown.length > 1 ? [{ label: 'together', value: signed(shown.reduce((sum, row) => sum + amount(row), 0)) }] : []
     return {
       title: titled(all),
       rows: [
         ...shown.map((datum) => ({
-          label: tile.mark === 'cells' || tile.color === null ? called : label(datum[tile.color], stepOf(tile, tile.color)),
+          label: tile.mark === 'cells' || tile.color === null ? name : label(datum[tile.color], stepOf(tile, tile.color)),
           value: signed(amount(datum)),
           color: tile.mark === 'cells' ? shade(frame, amount(datum)) : frame.colour(series(datum)),
         })),
         ...together,
-        ...crossed.map((row) => ({ label: lineOf.get(row)!, value: signed(amount(row)), color: 'var(--ink)' })),
+        ...over.map((row) => ({ label: lineOf.get(row)!, value: signed(amount(row)), color: 'var(--ink)' })),
       ],
     }
   }
@@ -378,7 +378,7 @@ function define(frame: Frame, rows: Row[], panel: Cell, plot: Plot) {
   if (tile.duration) {
     const starts = rows.filter((row, at) => at === 0 || series(row) !== series(rows[at - 1]!)).map((row) => ({ ...row, duration: 0 }))
     const curves = lineY([...starts, ...rows], { x: (row) => row.duration as number, y: amount, color: series, z: series, key, strokeWidth: 2, curve: LEVEL })
-    const x = { scale: scaleLinear, axis: { label: frame.lasting, ticks: { spacing: 70, format: tick } } }
+    const x = { scale: scaleLinear, axis: { label: frame.durationUnit, ticks: { spacing: 70, format: tick } } }
     return defineChart({ marks: [curves, ...guides], scales: { x, y }, ...rest, focus: holding })
   }
   if (columns[along] === 'time')
@@ -445,7 +445,7 @@ interface Plot {
 
 interface Charted {
   tile: Tile
-  table: Table & Pick<Drawing, 'lasting' | 'rate' | 'places' | 'terms' | 'crossed'>
+  table: Table & Pick<DrawnRows, 'duration_unit' | 'is_rate' | 'places' | 'terms' | 'drawn_lines'>
   labels: Labels
   height?: number
   /** Whether it takes the height that its box has, and how low the box may be: as it *wants* to be, or the *least* that can be read. */
@@ -457,12 +457,12 @@ interface Charted {
 }
 
 /** A tile's rows as its chart: one panel, or one per label of `facet`, every panel on the same scale. */
-export function TileChart({ tile: given, table, labels, height: tall, fills, pick, zoom }: Charted) {
-  const { colors, by } = use(Named)
+export function TileChart({ tile: asked, table, labels, height: tall, fills, pick, zoom }: Charted) {
+  const { colors, compared } = use(ProjectContext)
   const drawing = useMemo(() => {
-    const tile = drawn(given)
+    const tile = drawn(asked)
     const finite = table.rows.filter((row) => typeof row[measure(tile, table.columns)] === 'number')
-    const { frame, rows } = framed(tile, table, finite, labels, huesOf(tile.color ?? '', colors, table.terms), by)
+    const { frame, rows } = framed(tile, table, finite, labels, huesOf(tile.color ?? '', colors, table.terms), compared)
     const sorted = sort(rows, frame)
     const panels = tile.facet === null ? [null] : ordered(rows, tile.facet, labels)
     return {
@@ -476,9 +476,10 @@ export function TileChart({ tile: given, table, labels, height: tall, fills, pic
         return { panel, plot, some, definition: tile.mark === 'map' || tile.mark === 'sankey' ? null : define(frame, some, panel, plot) }
       }),
     }
-  }, [given, table, labels, colors, by])
+  }, [asked, table, labels, colors, compared])
   const { frame, map, sankey, panels, left } = drawing
   const { tile } = frame
+  const below = (map ?? sankey)?.below ?? 0
   if (table.rows.length === 0) return <p className="note">There is no row for this selection.</p>
   if (left === table.rows.length) return <p className="note">None of the {left} rows has a finite number to draw. The table has them.</p>
   if (map?.none) return <p className="note">No {map.none.column} of this selection has a place in {map.none.file}. The table has the numbers.</p>
@@ -486,8 +487,8 @@ export function TileChart({ tile: given, table, labels, height: tall, fills, pic
   const titled = (panel: Cell) => (panel === null ? tile.title : `${tile.title}, ${label(panel, stepOf(tile, tile.facet!))}`)
   return (
     <>
-      {tile.mark === 'cells' || frame.rate ? <Ramp frame={frame} /> : tile.color !== null || frame.lines.length > 0 ? <Legend frame={frame} pick={pick} /> : null}
-      {map && !frame.rate && <Sizes frame={frame} />}
+      {tile.mark === 'cells' || frame.isRate ? <Ramp frame={frame} /> : tile.color !== null || frame.lines.length > 0 ? <Legend frame={frame} pick={pick} /> : null}
+      {map && !frame.isRate && <Sizes frame={frame} />}
       {sankey && tile.unit && <p className="scale">in {tile.unit}</p>}
       <Panels frame={frame} count={panels.length} tall={tall} fills={fills}>
         {(height) =>
@@ -515,23 +516,18 @@ export function TileChart({ tile: given, table, labels, height: tall, fills, pic
       </Panels>
       {frame.of !== null && <p className="note">The {NAMES} largest of {frame.of} are drawn. The table has them all.</p>}
       {frame.beyond > 0 && (
-        <p className="note mind">
-          {frame.beyond} {frame.beyond === 1 ? 'number is' : 'numbers are'} beyond the {tile.mark === 'cells' ? 'colours' : 'axis'}. The table has all of them.
+        <p className="note warning">
+          {plural(frame.beyond, 'number')} {frame.beyond === 1 ? 'is' : 'are'} beyond the {tile.mark === 'cells' ? 'colours' : 'axis'}. The table has all of them.
         </p>
       )}
       {map?.nowhere.map(({ file, names }) => (
-        <p key={file} className="note mind">
+        <p key={file} className="note warning">
           {listing(names)} {names.length === 1 ? 'has' : 'have'} no place in {file}, and {names.length === 1 ? 'is' : 'are'} in the table alone.
         </p>
       ))}
-      {sankey && sankey.below > 0 && (
-        <p className="note mind">
-          {sankey.below} {sankey.below === 1 ? 'number is' : 'numbers are'} below zero, which no ribbon can be. The table has {sankey.below === 1 ? 'it' : 'them'}.
-        </p>
-      )}
-      {map && map.below > 0 && (
-        <p className="note mind">
-          {map.below} {map.below === 1 ? 'number is' : 'numbers are'} below zero, which no part of a pie can be. The table has {map.below === 1 ? 'it' : 'them'}.
+      {below > 0 && (
+        <p className="note warning">
+          {plural(below, 'number')} {below === 1 ? 'is' : 'are'} below zero, which no {sankey ? 'ribbon' : 'part of a pie'} can be. The table has {below === 1 ? 'it' : 'them'}.
         </p>
       )}
       {left > 0 && <p className="note">{left} rows have no finite number, and are in the table alone.</p>}
@@ -540,7 +536,7 @@ export function TileChart({ tile: given, table, labels, height: tall, fills, pic
 }
 
 /** Where a map looks, and what of *rows* it cannot draw: labels without a place, and in a pie a number below zero. */
-function placed({ tile, value }: Frame, rows: Row[], places: NonNullable<Drawing['places']>, labels: Labels) {
+function placed({ tile, value }: Frame, rows: Row[], places: NonNullable<DrawnRows['places']>, labels: Labels) {
   const columns = [...new Set([tile.x!, tile.to ?? tile.x!])].map((column) => {
     const [{ file, at }, present] = [places[column]!, distinct(rows, column)]
     const names = present.filter((one) => !(String(one) in at)).map((one) => label(one))

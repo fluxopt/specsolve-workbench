@@ -1,6 +1,6 @@
 import { expect, test, type Locator, type Page } from '@playwright/test'
 
-import type { Dimension, Entry, How } from '../src/api'
+import type { Dimension, Entry, Aggregation } from '../src/api'
 import { choices, drawnAs, marks, misfit, settled, tileOf, viewOf, type Scope, type View } from '../src/view'
 import { column, feature, list, open, pull, put, row, select, values } from './columns'
 
@@ -327,7 +327,7 @@ test('a ribbon below zero turns around between zones, and is left out of a chain
 })
 
 test('a chain has the colours of the fuels, and a tile with arrows opens in the explorer', async ({ page }) => {
-  await page.goto('/#/boards/lines?case=base')
+  await page.goto('/#/dashboards/lines?case=base')
   const region = (name: string) => page.getByRole('region', { name, exact: true })
   const energy = region('From the fuels to the load')
   await energy.scrollIntoViewIfNeeded()
@@ -363,16 +363,16 @@ test('of more names than there is room for, the largest are drawn', async ({ pag
 
 test('on a phone both fit the page', async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 })
-  await page.goto('/#/boards/lines?case=base')
+  await page.goto('/#/dashboards/lines?case=base')
   await expect(page.locator('figure.map path.arrow').first()).toBeAttached()
   await expect(page.locator('figure.sankey rect').first()).toBeAttached()
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390)
 })
 
-const dim = (name: string, more: Partial<Dimension> = {}): Dimension => ({ name, kind: 'text', swept: false, description: '', labels: ['a', 'b', 'c'], counted: null, placed: false, ...more })
-const DIMS = Object.fromEntries([dim('origin', { placed: true }), dim('zone', { placed: true }), dim('fuel'), dim('snapshot', { kind: 'number', labels: [0, 1, 2] })].map((one) => [one.name, one]))
-const entryOf = (table: string, dims: string[], how: How = 'sum') => ({ table, dims, usual: Object.fromEntries(dims.map((one) => [one, { how, why: null }])), only: [] }) as unknown as Entry
-const SCOPE: Scope = { entry: entryOf('primal.flow', ['origin', 'zone', 'snapshot']), dims: DIMS, by: 'scenario', cases: ['base', 'high'], keep: {}, range: {} }
+const dim = (name: string, more: Partial<Dimension> = {}): Dimension => ({ name, kind: 'text', is_axis: false, description: '', labels: ['a', 'b', 'c'], counted_by: null, has_places: false, ...more })
+const DIMS = Object.fromEntries([dim('origin', { has_places: true }), dim('zone', { has_places: true }), dim('fuel'), dim('snapshot', { kind: 'number', labels: [0, 1, 2] })].map((one) => [one.name, one]))
+const entryOf = (table: string, dims: string[], aggregation: Aggregation = 'sum') => ({ table, dims, usual: Object.fromEntries(dims.map((one) => [one, { aggregation, why: null }])), only: [] }) as unknown as Entry
+const SCOPE: Scope = { entry: entryOf('primal.flow', ['origin', 'zone', 'snapshot']), dims: DIMS, compared: 'scenario', cases: ['base', 'high'], keep: {}, range: {} }
 const OUTPUT: Scope = { ...SCOPE, entry: entryOf('expression.output', ['fuel', 'snapshot', 'zone']) }
 const LINE: View = { show: 'primal.flow', mark: 'line', x: 'snapshot', color: 'scenario', facet: null, sorted: [], at: {}, over: { origin: 'sum', zone: 'sum' }, every: {}, against: null }
 for (const [name, mark, before, scope, after] of [
@@ -391,7 +391,7 @@ for (const [name, mark, before, scope, after] of [
     expect(tile).toMatchObject({ mark: mark === 'flows' ? 'map' : 'sankey', x: after.x, to: after.color, color: null, y: null, facet: after.facet })
     const back = viewOf(tile, [], 'scenario')
     const of = { ...scope, cases: back.cases }
-    expect(tileOf(settled({ ...back.view, show: view.show }, of), of), 'and a tile of a board is opened as it was').toEqual(tile)
+    expect(tileOf(settled({ ...back.view, show: view.show }, of), of), 'and a tile of a dashboard is opened as it was').toEqual(tile)
   })
 
 for (const [name, view, scope, none] of [

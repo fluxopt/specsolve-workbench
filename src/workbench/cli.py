@@ -7,7 +7,7 @@ workbench evaluate "sum(p, over=hour)"       an expression at the solution of ev
 workbench sources cost scenario=base         a source, as a solve gets it
 workbench status                             which cases have changed since they were solved
 workbench query headline                     a view, or one SELECT in quotes
-workbench compare base cheap_solar           what two cases are given otherwise, and what comes of it
+workbench compare base cheap_solar           what makes two cases differ
 workbench review                             what has changed since the last commit, and what it does to the results
 workbench draft new cheaper                  a copy of the project on a branch of its own, to change something in
 workbench draft propose --title "…"          a pull request of it, with what it does to the results
@@ -21,6 +21,7 @@ from __future__ import annotations
 import argparse
 import errno
 import inspect
+import io
 import json
 import os
 import secrets
@@ -31,7 +32,7 @@ import tempfile
 import threading
 import webbrowser
 from collections.abc import Iterator
-from contextlib import contextmanager, nullcontext, suppress
+from contextlib import contextmanager, nullcontext, redirect_stdout, suppress
 from pathlib import Path
 from typing import Any
 from urllib.parse import quote
@@ -40,8 +41,9 @@ import polars as pl
 import uvicorn
 from specsolve.errors import SpecsolveError
 
-from workbench import changes, drafts, effects, maths, projects, runs, sql, warehouse
+from workbench import changes, differences, drafts, projects, runs, sql, warehouse
 from workbench.check import check
+from workbench.nature import EVALUATE
 from workbench.project import Project, ProjectError, Tile
 from workbench.serve import create_app
 
@@ -53,7 +55,8 @@ def main(argv: list[str] | None = None) -> None:
     """Run one command. Exits 1 on a problem, after printing each on a line of its own."""
     args = _parser().parse_args(argv)
     try:
-        found = args.command(*_folders(args), args)
+        with redirect_stdout(io.StringIO()) if args.json else nullcontext():
+            found = args.command(*_folders(args), args)
     except (ProjectError, SpecsolveError) as error:
         sys.exit(str(error))
     if args.json:
@@ -66,11 +69,11 @@ def _folders(args: argparse.Namespace) -> tuple[Project | None, Path | None]:
     """The project and its folder of runs, or neither for a command that can do without one."""
     project = Project(args.project or Path())
     folder = (args.runs or project.root / 'runs').resolve()
-    anywhere = args.command is _serve and not args.project and not projects.there(project.root, folder)
+    anywhere = args.command is _serve and not args.project and not projects.is_project(project.root, folder)
     if args.command is _new or anywhere:
         return None, None
     if args.command is not _guide:
-        projects.held(project.root, folder)
+        projects.require(project.root, folder)
     return project, folder
 
 
@@ -78,13 +81,15 @@ def _parser() -> argparse.ArgumentParser:
     shared = argparse.ArgumentParser(add_help=False)
     shared.add_argument('--project', type=Path, help='the project folder; this folder by default')
     shared.add_argument('--runs', type=Path, help="the folder of runs; the project's runs/ by default")
-    shared.add_argument('--json', action='store_true', help='print the result as JSON, for a program to read')
     parser = argparse.ArgumentParser(prog='workbench', description='Run a specsolve model from a project folder.')
+    parser.set_defaults(json=False)
     commands = parser.add_subparsers(required=True, metavar='command')
 
     def command(name: str, does: Any, text: str, among: Any = commands) -> argparse.ArgumentParser:
         added = among.add_parser(name, help=text, description=text, parents=[shared])
         added.set_defaults(command=does)
+        if does is not _serve:
+            added.add_argument('--json', action='store_true', help='print the result as JSON, for a program to read')
         return added
 
     command('check', _check, 'hold every source, view and dashboard to the spec, and solve nothing')
@@ -99,7 +104,7 @@ def _parser() -> argparse.ArgumentParser:
     evaluate.add_argument('expression', help='any that the spec could have, such as "sum(p * cost, over=[day, hour])"')
     query = command('query', _query, 'select from the cases')
     query.add_argument('sql', help='one SELECT, or the name of a view under views/')
-    compare = command('compare', _compare, 'print what two cases are given otherwise, and what comes of it')
+    compare = command('compare', _compare, 'print what makes two cases differ')
     compare.add_argument('one', help='a case that has run, or a run')
     compare.add_argument('other', help='a case that has run, or a run')
     review = command('review', _review, 'print what a change of the files does to the results, before and now')
@@ -137,22 +142,20 @@ def _parser() -> argparse.ArgumentParser:
 
 def _check(project: Project, folder: Path, args: argparse.Namespace) -> dict[str, Any]:
     problems = check(project, folder)
-    if not args.json:
-        for problem in problems:
-            print(problem, file=sys.stderr)
-        if not problems:
-            print(f'{len(project.views)} views and {len(project.dashboards)} dashboards hold to the spec')
+    if not problems:
+        print(f'{len(project.views)} views and {len(project.dashboards)} dashboards hold to the spec')
+    elif not args.json:
+        print(*problems, sep='\n', file=sys.stderr)
     return {'ok': not problems, 'problems': problems}
 
 
 def _status(project: Project, folder: Path, args: argparse.Namespace) -> list[dict[str, Any]]:
-    found = runs.status(project, folder)
-    if not args.json:
-        wide = {name: max((len(one[name] or '') for one in found), default=0) for name in ('case', 'run', 'status')}
-        for one in found:
-            print('  '.join([*((one[name] or '-').ljust(wide[name]) for name in wide), one['state']]))
-            for problem in one.get('problems', []):
-                print(f'    {problem}')
+    found = runs.states(project, folder)
+    wide = {name: max((len(one[name] or '') for one in found), default=0) for name in ('case', 'run', 'status')}
+    for one in found:
+        print('  '.join([*((one[name] or '-').ljust(wide[name]) for name in wide), one['state']]))
+        for problem in one.get('problems', []):
+            print(f'    {problem}')
     return found
 
 
@@ -168,30 +171,23 @@ def _review(project: Project, folder: Path, args: argparse.Namespace) -> dict[st
 
 def _drafts(project: Project, folder: Path, args: argparse.Namespace) -> list[dict[str, Any]]:
     found = [drafts.state(draft) for draft in drafts.every(project, folder)]
-    if not args.json:
-        for one in found:
-            commits, files = (
-                drafts.counted(*one) for one in ((len(one['commits']), 'commit'), (len(one['files']), 'file'))
-            )
-            print(f'{one["name"]:<20} {commits}, {files} not committed  {one["pull"] or ""}'.rstrip())
-            print(f'    {one["path"]}')
+    for one in found:
+        commits, files = drafts.plural(len(one['commits']), 'commit'), drafts.plural(len(one['files']), 'file')
+        print(f'{one["name"]:<20} {commits}, {files} not committed  {one["pull"] or ""}'.rstrip())
+        print(f'    {one["path"]}')
     return found
 
 
 def _draft(project: Project, folder: Path, args: argparse.Namespace) -> dict[str, Any]:
     found = drafts.state(drafts.start(project, folder, args.name, args.about, along=args.along))
-    if not args.json:
-        print(found['path'])
+    print(found['path'])
     return found
 
 
 def _propose(project: Project, folder: Path, args: argparse.Namespace) -> dict[str, Any]:
     found = drafts.propose(drafts.find(project, folder, args.name), args.title, args.text)
-    if not args.json:
-        print(
-            found['pull']
-            or f'{found["problem"]}\nThe branch is pushed.{found["link"] and f" Open one at {found['link']}"}'
-        )
+    by_hand = f' Open one at {found["link"]}' if found['link'] else ''
+    print(found['pull'] or f'{found["problem"]}\nThe branch is pushed.{by_hand}')
     return found
 
 
@@ -201,8 +197,7 @@ def _drop(project: Project, folder: Path, args: argparse.Namespace) -> None:
 
 def _new(_: None, __: None, args: argparse.Namespace) -> dict[str, str]:
     root = projects.new(args.folder, args.example).root
-    if not args.json:
-        print(root)
+    print(root)
     return {'path': str(root)}
 
 
@@ -290,10 +285,9 @@ def _listening(host: str, port: int) -> list[socket.socket]:
     if problem or not found:
         for one in found:
             one.close()
-        said = problem.strerror if problem else 'this machine has no such address'
+        why = problem.strerror if problem else 'this machine has no such address'
         raise ProjectError(
-            f'Nothing can be served at {host}:{port}: {said}. '
-            'Choose another port with --port, or 0 for one that is free'
+            f'Nothing can be served at {host}:{port}: {why}. Choose another port with --port, or 0 for one that is free'
         )
     return found
 
@@ -323,80 +317,74 @@ def _stopping(server: uvicorn.Server) -> None:
 def _guide(project: Project, _: Path, args: argparse.Namespace) -> str:
     """The guide, with what a tile is as the class that reads one says it."""
     text = f'{Path(__file__).with_name("guide.md").read_text(encoding="utf-8")}{inspect.getdoc(Tile)}'
-    if not args.json:
-        print(text)
+    print(text)
     return text
 
 
 def _solve(project: Project, folder: Path, args: argparse.Namespace) -> dict[str, Any]:
-    select = runs.selected(args.select)
+    select = runs.parse(args.select)
     run, solved = runs.solve(project, select, runs=folder)
-    if not args.json:
-        print(f'{runs.said(select)}  {run.run}  {run.status}{"" if solved else "  (already solved)"}')
-        for line in (run.conflict or '').splitlines()[:8]:
-            print(f'    {line}')
+    print(f'{runs.as_text(select)}  {run.run}  {run.status}{"" if solved else "  (already solved)"}')
+    for line in (run.conflict or '').splitlines()[:8]:
+        print(f'    {line}')
     found = {'select': select, 'run': run.run, 'status': run.status, 'solved': solved}
     return found | ({'conflict': run.conflict} if run.conflict else {})
 
 
 def _sources(project: Project, _: Path, args: argparse.Namespace) -> pl.DataFrame:
-    sources = runs.ask(project, runs.selected(args.select)).sources
+    sources = runs.ask(project, runs.parse(args.select)).sources
     if args.name not in sources:
         raise ProjectError(f"spec.yaml declares no '{args.name}'. It declares: {', '.join(sources)}")
-    return _shown(sources[args.name], args)
+    return _shown(sources[args.name])
 
 
 def _evaluate(project: Project, folder: Path, args: argparse.Namespace) -> pl.DataFrame:
-    here, table = warehouse.Warehouse(project, folder), f'{maths.MATHS}.{args.expression}'
-    found = _shown(here.query(f'from {sql.table(table)}'), args)
-    if together := here.alike(table, here.cases):
-        print(together, file=sys.stderr)
+    here, table = warehouse.Warehouse(project, folder), f'{EVALUATE}.{args.expression}'
+    found = _shown(here.query(f'from {sql.table(table)}'))
+    if note := here.shared_note(table, here.cases):
+        print(note, file=sys.stderr)
     return found
 
 
 def _query(project: Project, folder: Path, args: argparse.Namespace) -> pl.DataFrame:
-    return _shown(warehouse.query(project, args.sql, runs=folder), args)
+    return _shown(warehouse.query(project, args.sql, runs=folder))
 
 
 def _compare(project: Project, folder: Path, args: argparse.Namespace) -> dict[str, Any]:
-    found = runs.compare(project, folder, args.one, args.other) | effects.read(project, folder, args.one, args.other)
-    if not args.json:
-        print(f'{args.one} is run {found["runs"][0]}, {args.other} is run {found["runs"][1]}')
-        for line in found['spec']:
-            print(line)
-        for name, rows in found['sources'].items():
-            print(f'source {name}: ' + ('only one of them has it' if rows is None else f'{rows.height} rows differ'))
-            if rows is not None:
-                _shown(rows.head(5), args)
-        _shown(found['records'], args)
-        if found['figures'] is not None:
-            _shown(found['figures'], args)
-        for of in effects.OF:
-            print(f'{of} that move most:' if found[of] else f'no {of} move')
-            for move in found[of][:8]:
-                print(f'  {effects.said(move)}')
+    found = differences.compare(project, folder, args.one, args.other)
+    print(f'{args.one} is run {found["runs"][0]}, {args.other} is run {found["runs"][1]}', *found['spec'], sep='\n')
+    for name, rows in found['sources'].items():
+        print(f'source {name}: ' + ('only one of them has it' if rows is None else f'{rows.height} rows differ'))
+        if rows is not None:
+            _shown(rows.head(5))
+    _shown(found['records'])
+    if found['figures'] is not None:
+        _shown(found['figures'])
+    for kind in differences.KINDS:
+        print(f'{kind} that differ most:' if found[kind] else f'no {kind} differ')
+        for one in found[kind][:8]:
+            print(f'  {one}')
     return found
 
 
-def _shown(table: pl.DataFrame, args: argparse.Namespace) -> pl.DataFrame:
-    if not args.json:
-        with pl.Config(tbl_rows=40, tbl_cols=-1, tbl_hide_dataframe_shape=True, tbl_hide_column_data_types=True,
-                       tbl_formatting='ASCII_MARKDOWN', fmt_str_lengths=60, float_precision=2):  # fmt: skip
-            print(table)
-        if table.height > 40:
-            print(f'{table.height} rows. --json prints them all')
+def _shown(table: pl.DataFrame) -> pl.DataFrame:
+    with pl.Config(tbl_rows=40, tbl_cols=-1, tbl_hide_dataframe_shape=True, tbl_hide_column_data_types=True,
+                   tbl_formatting='ASCII_MARKDOWN', fmt_str_lengths=60, float_precision=2):  # fmt: skip
+        print(table)
+    if table.height > 40:
+        print(f'{table.height} rows. --json prints them all')
     return table
 
 
 def _plain(found: Any) -> Any:
-    """*found* with every table as a list of rows, and every move as a file would have it."""
+    """*found* with every table as a list of rows, and every tile as a file would have it."""
     if isinstance(found, pl.DataFrame):
         return found.to_dicts()
     if isinstance(found, dict):
         return {key: _plain(value) for key, value in found.items()}
     if isinstance(found, list):
         return [_plain(one) for one in found]
-    if isinstance(found, effects.Move):
+    if isinstance(found, differences.EntryDifference):
         return vars(found) | {'tile': found.tile.model_dump(exclude_defaults=True)}
     return found
 

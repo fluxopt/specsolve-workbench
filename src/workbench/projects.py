@@ -38,25 +38,25 @@ def known() -> list[Path]:
         written = json.loads(_list().read_text(encoding='utf-8'))
     except (FileNotFoundError, json.JSONDecodeError):
         return []
-    return [root for root in map(Path, written) if there(root, root / 'runs')]
+    return [root for root in map(Path, written) if is_project(root, root / 'runs')]
 
 
-def there(root: Path, runs: Path) -> bool:
+def is_project(root: Path, runs: Path) -> bool:
     """Whether *root* is a project: it has a model to solve, or *runs* is a folder of what is solved already."""
     return (root / 'spec.yaml').is_file() or runs.is_dir()
 
 
-def held(root: Path, runs: Path) -> None:
-    """Hold on to a folder that is no project.
+def require(root: Path, runs: Path) -> None:
+    """Refuse a folder that is no project.
 
     Raises:
         ProjectError: There is nothing in it to solve or to show.
     """
-    if not there(root, runs):
+    if not is_project(root, runs):
         raise ProjectError(f'{root} has no spec.yaml to solve, and {runs} is no folder of runs')
 
 
-def opened(root: Path) -> None:
+def remember(root: Path) -> None:
     """Put *root* first among the projects that are known.
 
     Raises:
@@ -76,20 +76,20 @@ def key(root: Path) -> str:
     return f'{name}-{hashlib.sha256(str(root).encode()).hexdigest()[:6]}'
 
 
-def find(named: str) -> Path:
-    """The folder of the known project whose :func:`key` is *named*.
+def find(name: str) -> Path:
+    """The folder of the known project whose :func:`key` is *name*.
 
     Raises:
         ProjectError: None of them is.
     """
     for root in known():
-        if key(root) == named:
+        if key(root) == name:
             return root
-    raise ProjectError(f"No project that was opened here is called '{named}'")
+    raise ProjectError(f"No project that was opened here is called '{name}'")
 
 
-def ours(root: Path) -> None:
-    """Hold on to a folder that somebody else on this machine has made, or has put Python in.
+def require_ours(root: Path) -> None:
+    """Refuse a folder that somebody else on this machine has made, or has put Python in.
 
     To open a project is to run it: its sources may be Python, and git does
     what the settings of its repository say. Whoever opens one need not know
@@ -159,11 +159,11 @@ def new(folder: Path, example: str) -> Project:
         shutil.rmtree(folder, ignore_errors=True)
         raise ProjectError(f'{folder} cannot be written: {_why(error)}') from error
     project = Project(folder)
-    if git.here() and git.asked(project.root, 'rev-parse', '--git-dir') is None:
+    if git.is_installed() and git.output(project.root, 'rev-parse', '--git-dir') is None:
         with suppress(ProjectError):
-            git.told(project.root, 'init', '--quiet', '--initial-branch', 'main')
-            git.told(project.root, 'add', '--all')
-            git.told(project.root, *git.who(project.root), 'commit', '--quiet', '--message', f'Start from {example}')
+            git.run(project.root, 'init', '--quiet', '--initial-branch', 'main')
+            git.run(project.root, 'add', '--all')
+            git.run(project.root, *git.author(project.root), 'commit', '--quiet', '--message', f'Start from {example}')
     return project
 
 
@@ -178,8 +178,8 @@ def _examples() -> Path:
 
 def _about(root: Path) -> str:
     """The first sentence of what the model of *root* says of itself."""
-    said = yaml.safe_load((root / 'spec.yaml').read_text(encoding='utf-8')).get('description', '')
-    return re.split(r'(?<=\.)\s', ' '.join(said.split()), maxsplit=1)[0]
+    text = yaml.safe_load((root / 'spec.yaml').read_text(encoding='utf-8')).get('description', '')
+    return re.split(r'(?<=\.)\s', ' '.join(text.split()), maxsplit=1)[0]
 
 
 def _list() -> Path:

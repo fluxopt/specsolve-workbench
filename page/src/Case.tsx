@@ -3,12 +3,12 @@ import { useSolve } from './api'
 import { short, took, when } from './format'
 import { Badge, Dialog, Problems } from './parts'
 import { link } from './place'
-import { asking, figuresIn, isAnswered, useWorkspace, type Case } from './workspace'
+import { figuresIn, selectsOf, useWorkspace, type Case } from './workspace'
 
 export function CaseDialog({ of, close }: { of: Case; close: () => void }) {
-  const { known, figures } = useWorkspace()
+  const { allCases, figures } = useWorkspace()
   const solve = useSolve()
-  const against = known.find((one) => one.name !== of.name && isAnswered(one))
+  const other = allCases.find((one) => one.name !== of.name && one.answered)
   return (
     <Dialog title={of.name} close={close}>
       <Badge of={of} />
@@ -43,7 +43,7 @@ export function CaseDialog({ of, close }: { of: Case; close: () => void }) {
           ))}
         {of.run && (
           <>
-            <dt>{of.given ? 'Archive' : 'Run'}</dt>
+            <dt>{of.imported ? 'Archive' : 'Run'}</dt>
             <dd>
               <code>{of.run.split('/')[0]}</code> {of.at && when(of.at)}
             </dd>
@@ -58,13 +58,13 @@ export function CaseDialog({ of, close }: { of: Case; close: () => void }) {
       )}
       <div className="act">
         {!of.job && (of.state === 'unsolved' || of.state === 'changed') && (
-          <button className="btn go" onClick={() => (solve.mutate(asking([of])), close())}>
+          <button className="btn go" onClick={() => (solve.mutate(selectsOf([of])), close())}>
             Solve
           </button>
         )}
-        {against && isAnswered(of) && (
-          <a className="btn" href={link('review', '', { since: 'cases', one: against.name, other: of.name })} onClick={close}>
-            Compare with {against.name}
+        {other && of.answered && (
+          <a className="btn" href={link('review', '', { since: 'cases', one: other.name, other: of.name })} onClick={close}>
+            Compare with {other.name}
           </a>
         )}
       </div>

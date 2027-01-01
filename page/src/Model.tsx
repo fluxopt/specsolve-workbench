@@ -1,25 +1,25 @@
 import { lazy, Suspense } from 'react'
 
 import { useCheck, useFiles, useModel, useSaveText, useText, type Text } from './api'
-import { useDraft } from './drafts'
-import { Kept, Problems, Segment } from './parts'
-import { go, link, said } from './place'
+import { useEdit } from './edits'
+import { Loading, Segment, Unsaved } from './parts'
+import { go, link, withParam } from './place'
 import { useWorkspace } from './workspace'
 
 const Math = lazy(() => import('./Math'))
 const Editor = lazy(() => import('./Editor'))
-const AS = [['math', 'Maths'], ['yaml', 'YAML'], ['files', 'Files']] as const
+const AS = [['math', 'Math'], ['yaml', 'YAML'], ['files', 'Files']] as const
 const SPEC = 'spec.yaml'
 
-/** The model as maths and as YAML, or that of an archive, and the files that it is made of, to be changed. */
+/** The model as math and as YAML, or that of an archive, and the files that it is made of, to be changed. */
 export function Model() {
-  const { place, project, known } = useWorkspace()
-  const archives = [...new Map(known.filter((one) => one.given && one.run).map((one) => [one.run!.split('/')[0]!, one.name]))]
+  const { place, project, allCases } = useWorkspace()
+  const archives = [...new Map(allCases.filter((one) => one.imported && one.run).map((one) => [one.run!.split('/')[0]!, one.name]))]
   const models = [...(project.solves ? [['', SPEC]] : []), ...archives.map(([folder, name]) => [name, folder])] as [string, string][]
   const ways = project.solves ? AS : AS.filter(([one]) => one !== 'files')
-  const as = ways.find(([one]) => one === place.asked.get('as'))?.[0] ?? 'math'
-  const [of] = models.find(([name]) => name === place.asked.get('of')) ?? models[0] ?? ['']
-  const say = (key: string, one: string) => go(link('model', '', said(place.asked, key, [one])))
+  const as = ways.find(([one]) => one === place.params.get('as'))?.[0] ?? 'math'
+  const [of] = models.find(([name]) => name === place.params.get('of')) ?? models[0] ?? ['']
+  const pick = (key: string, one: string) => go(link('model', '', withParam(place.params, key, [one])))
   return (
     <>
       <div className="head">
@@ -31,7 +31,7 @@ export function Model() {
         </div>
         <div className="act">
           {as !== 'files' && models.length > 1 && (
-            <select aria-label="Whose model" value={of} onChange={(event) => say('of', event.target.value)}>
+            <select aria-label="Whose model" value={of} onChange={(event) => pick('of', event.target.value)}>
               {models.map(([name, words]) => (
                 <option key={name} value={name}>
                   {words}
@@ -39,25 +39,23 @@ export function Model() {
               ))}
             </select>
           )}
-          <Segment of={ways} on={as} pick={(one) => say('as', one)} name="Show the model as" />
+          <Segment of={ways} on={as} pick={(one) => pick('as', one)} name="Show the model as" />
         </div>
       </div>
-      {as === 'files' ? <Files on={place.asked.get('file')} pick={(one) => say('file', one)} /> : models.length > 0 ? <Solved of={of} as={as} /> : <p className="note">No archive is read yet.</p>}
+      {as === 'files' ? <Files on={place.params.get('file')} pick={(one) => pick('file', one)} /> : models.length > 0 ? <Solved of={of} as={as} /> : <p className="note">No archive is read yet.</p>}
     </>
   )
 }
 
 function Solved({ of, as }: { of: string; as: 'math' | 'yaml' }) {
   const { data, error } = useModel(of)
-  if (error) return <Problems error={error} />
-  if (!data) return <p className="note">Reading the model…</p>
+  if (error || !data) return <Loading error={error}>Reading the model…</Loading>
   return <Suspense fallback={<p className="note">Typesetting…</p>}>{as === 'math' ? <Math markdown={data.markdown} /> : <Editor value={data.yaml} onChange={() => {}} readOnly />}</Suspense>
 }
 
 function Files({ on, pick }: { on: string | null; pick: (file: string) => void }) {
   const { data: files, error } = useFiles()
-  if (error) return <Problems error={error} />
-  if (!files) return <p className="note">Reading the files…</p>
+  if (error || !files) return <Loading error={error}>Reading the files…</Loading>
   const file = files.find((one) => one === on) ?? SPEC
   return (
     <>
@@ -76,12 +74,11 @@ function Files({ on, pick }: { on: string | null; pick: (file: string) => void }
 /** A file in an editor. The server reads it as what it is before it is written, and what is refused in the model is marked on its line. */
 function File({ name }: { name: string }) {
   const { data, error } = useText(name)
-  const { data: found = [] } = useCheck()
-  const [draft, change] = useDraft<Text>(name)
+  const { data: problems = [] } = useCheck()
+  const [edit, change] = useEdit<Text>(name)
   const save = useSaveText(name)
-  if (error) return <Problems error={error} />
-  if (!data) return <p className="note">Reading {name}…</p>
-  const now = draft ?? data
+  if (error || !data) return <Loading error={error}>Reading {name}…</Loading>
+  const now = edit ?? data
   const type = (text: string) => {
     if (save.isError) save.reset()
     change(text === data.text ? null : { digest: now.digest, text })
@@ -90,12 +87,12 @@ function File({ name }: { name: string }) {
   const keys = (event: React.KeyboardEvent) => {
     if (!(event.ctrlKey || event.metaKey) || event.key.toLowerCase() !== 's') return
     event.preventDefault()
-    if (draft && !save.isPending) keep()
+    if (edit && !save.isPending) keep()
   }
-  const refused = draft ? save.error?.message : found.find((problem) => problem.startsWith(`${name}: `))
+  const refused = edit ? save.error?.message : problems.find((problem) => problem.startsWith(`${name}: `))
   return (
     <div onKeyDown={keys}>
-      {draft && <Kept file={name} fits={draft.digest === data.digest} save={save} keep={keep} discard={() => change(null)} />}
+      {edit && <Unsaved file={name} fits={edit.digest === data.digest} save={save} keep={keep} discard={() => change(null)} />}
       {name === SPEC ? (
         <Suspense fallback={<p className="note">Opening the editor…</p>}>
           <Editor value={now.text} onChange={type} readOnly={save.isPending} refused={refused?.replace(`${name}: `, '') ?? null} />

@@ -5,7 +5,7 @@ compare: scenario
 filters: {scenario: many}
 # The view with the key figures: a row per scenario, the first number shown first.
 figures: headline
-# Every board has these colours.
+# Every dashboard has these colours.
 colors:
   generator: {solar: yellow, wind: blue, gas: teal}
   part: {solar built: yellow, wind built: blue, gas built: teal, gas run: orange}

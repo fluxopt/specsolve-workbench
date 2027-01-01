@@ -31,6 +31,9 @@ export function Problems({ error }: { error: unknown }) {
   )
 }
 
+/** What stands where data will be: what is being done, or the error there is instead. */
+export const Loading = ({ error, children }: { error: unknown; children: ReactNode }) => (error ? <Problems error={error} /> : <p className="note">{children}</p>)
+
 interface Keeping {
   file: string
   /** Whether the file is still the one that was changed. */
@@ -39,8 +42,8 @@ interface Keeping {
   keep: () => void
   discard: () => void
 }
-/** That something was changed and is in no file yet, and the way to keep it. */
-export function Kept({ file, fits, save, keep, discard }: Keeping) {
+/** That something was changed and is in no file yet, and the way to save it. */
+export function Unsaved({ file, fits, save, keep, discard }: Keeping) {
   if (!fits && save.isPending) return null
   return (
     <div className="notice" role="status">
@@ -96,7 +99,7 @@ const TONES = { good: '✓', warning: '!', critical: '✕', quiet: '○' }
 type Tone = keyof typeof TONES
 
 /** Where a case stands, as a tone and the words for it. */
-export function standing({ job, state, status, answered }: Case): [Tone, string] {
+function standing({ job, state, status, answered }: Case): [Tone, string] {
   if (job?.state === 'running') return ['quiet', 'solving']
   if (job?.state === 'queued') return ['quiet', 'waiting to be solved']
   if (job?.state === 'failed') return ['critical', 'the solve failed']
@@ -133,11 +136,11 @@ export function Mark({ of }: { of: Case }) {
   )
 }
 
-const Written = lazy(() => import('./Math').then(({ Words }) => ({ default: Words }), () => ({ default: ({ markdown }: { markdown: string }) => <pre>{markdown}</pre> })))
+const Markdown = lazy(() => import('./Math').then(({ Words }) => ({ default: Words }), () => ({ default: ({ markdown }: { markdown: string }) => <pre>{markdown}</pre> })))
 /** What somebody wrote in Markdown, and as it was written until that can be drawn. */
 export const Words = ({ markdown }: { markdown: string }) => (
   <Suspense fallback={<pre>{markdown}</pre>}>
-    <Written markdown={markdown} />
+    <Markdown markdown={markdown} />
   </Suspense>
 )
 
@@ -156,6 +159,9 @@ export function Snippet({ file, text }: { file: string; text: string }) {
     </div>
   )
 }
+
+/** *some* with *one*, or without it where it is among them. */
+export const toggled = (some: string[], one: string) => (some.includes(one) ? some.filter((other) => other !== one) : [...some, one])
 
 interface Segments<T extends string> {
   of: readonly (readonly [T, string])[]

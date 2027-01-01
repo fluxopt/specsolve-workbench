@@ -76,7 +76,7 @@ test('the menu says what is usual and why, and the page what makes a sum doubtfu
   await page.goto('/#/explore?show=level&case=base')
   await step(page, 'week')
   await draw(page, 'Sum')
-  await expect(page.locator('.mind').first()).toHaveText('level is a stock along snapshot, so its average over snapshot is usually what is meant, and not a sum.')
+  await expect(page.locator('.note.warning').first()).toHaveText('level is a stock along snapshot, so its average over snapshot is usually what is meant, and not a sum.')
   await open(page, 'snapshot')
   const aggregate = row(page, 'Aggregate snapshot')
   await expect(aggregate.locator('.odd')).toHaveText('A sum is unusual here: a stock along snapshot, so an average is usually meant.')
@@ -162,12 +162,12 @@ test('some of many regions are found by typing, and the list is the same for 200
   await page.unrouteAll({ behavior: 'ignoreErrors' })
 })
 
-test('a closer look goes on a board as it is on screen', async ({ page, request }) => {
+test('a closer look goes on a dashboard as it is on screen', async ({ page, request }) => {
   await page.goto('/#/explore?show=load&range.snapshot=2030-06-01&range.snapshot=2030-08-31&every.snapshot=week&over.snapshot=max&mark=line&x=snapshot&color=scenario&over.bus=sum&case=base&case=dear_gas')
-  await page.getByRole('button', { name: 'Add to board' }).click()
-  await page.getByLabel('Title of a new board').fill('Summer')
+  await page.getByRole('button', { name: 'Add to dashboard' }).click()
+  await page.getByLabel('Title of a new dashboard').fill('Summer')
   await page.getByRole('button', { name: 'Create' }).click()
-  await expect(page).toHaveURL(/#\/boards\/summer/)
+  await expect(page).toHaveURL(/#\/dashboards\/summer/)
   await expect(page.locator('main')).toContainText('Added up over bus (10), then the highest over each week. At snapshot 2030-06-01 to 2030-08-31.')
   const { tiles } = await (await request.get('/api/dashboards/summer')).json()
   expect([tiles[0].range, tiles[0].every, tiles[0].over, tiles[0].unit], 'a unit that is worked out is not written down').toEqual([

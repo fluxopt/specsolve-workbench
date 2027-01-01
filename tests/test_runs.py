@@ -73,7 +73,7 @@ def test_a_selection_has_one_name_however_it_was_typed(dispatch, tmp_path: Path)
     """One run was two cases, by the order that its dimensions and their labels were typed in."""
     project, folder = dispatch({}), tmp_path / 'runs'
     for words in (['scenario=base', 'time=2030-01-01 00:00:00', 'unit=coal,gas'], ['unit=gas,coal', 'time=2030-01-01 00:00:00', 'scenario=base']):  # fmt: skip
-        solve(project, runs.selected(words), runs=folder)
+        solve(project, runs.parse(words), runs=folder)
     assert list(runs.cases(project, folder)) == ['base time=2030-01-01 00:00:00 unit=coal,gas']
 
 
@@ -86,7 +86,7 @@ def test_a_selection_has_one_name_however_it_was_typed(dispatch, tmp_path: Path)
     ],
 )
 def test_a_selection_is_read_as_it_is_typed(select: dict):
-    assert runs.selected(runs.typed(select)) == select
+    assert runs.parse(runs.as_args(select)) == select
 
 
 @pytest.mark.parametrize(
@@ -124,7 +124,7 @@ def test_a_selection_of_another_dimension_is_a_case_beside_the_whole(dispatch, t
 def test_a_project_that_compares_nothing_has_a_case_per_selection(dispatch, tmp_path: Path):
     project, folder = dispatch({'dashboards/overview.yaml': None}), tmp_path / 'runs'
     solve(project, only('base', 'peak'), runs=folder)
-    assert [one['case'] for one in runs.status(project, folder)] == ['all', 'scenario=base,peak']
+    assert [one['case'] for one in runs.states(project, folder)] == ['all', 'scenario=base,peak']
     rows = query(project, 'select run, scenario, value from load order by all', runs=folder)
     assert rows.columns == ['run', 'scenario', 'value'], 'run is the only name of its own'
     assert set(rows['run']) == {'scenario=base,peak'}
@@ -144,9 +144,9 @@ def test_any_dimension_can_be_compared(dispatch, tmp_path: Path):
 def test_requests_that_note_one_run_at_once_leave_it_whole(tmp_path: Path):
     """Two threads of a server wrote one file beside it, and the second had none left to rename."""
     one = runs.Run('abc', 'optimal', None, {}, {})
-    asked = runs.Asked({}, '2030-01-01T00:00:00.000+00:00', None)
+    asked = [runs.Asked({'case': [str(at)]}, '2030-01-01T00:00:00.000+00:00', None) for at in range(3)]
     with ThreadPoolExecutor(8) as pool:
-        list(pool.map(lambda at: runs.note(tmp_path, one, f'case {at % 3}', asked), range(400)))
+        list(pool.map(lambda at: runs.record(tmp_path, one, asked[at % 3]), range(400)))
     assert [file.name for file in tmp_path.iterdir()] == ['abc.json'], 'nothing is left beside it'
     assert json.loads((tmp_path / 'abc.json').read_text())['run'] == 'abc'
 
@@ -308,9 +308,9 @@ def test_a_scenario_is_unsolved_current_changed_or_refused(dispatch, tmp_path: P
     solve(dispatch({}), only('base'), runs=folder)
     solve(dispatch({}), only('peak'), runs=folder)
     project = ask(dispatch({}).root, peak={'demand': 1.3})
-    found = {one['case']: (one['state'], one['status']) for one in runs.status(project, folder)}
+    found = {one['case']: (one['state'], one['status']) for one in runs.states(project, folder)}
     assert found == {'base': ('current', 'optimal'), 'impossible': ('unsolved', None), 'peak': ('changed', 'optimal')}
-    (one, *_) = runs.status(dispatch({'sources/cost.sql': 'select nope from raw.units'}), folder)
+    (one, *_) = runs.states(dispatch({'sources/cost.sql': 'select nope from raw.units'}), folder)
     assert (one['state'], one['status']) == ('refused', 'optimal'), 'the run it had stays readable'
     assert 'sources/cost.sql' in one['problems'][0]
 
@@ -322,4 +322,4 @@ def test_a_question_put_back_is_current_again_without_a_solve(dispatch, tmp_path
     solve(dispatch({'data/scenario.csv': 'scenario,demand\nbase,1.1\n'}), only('base'), runs=folder)
     again, solved = solve(dispatch({}), only('base'), runs=folder)
     assert (again.run, solved) == (first.run, False)
-    assert runs.status(dispatch({}), folder)[0]['state'] == 'current'
+    assert runs.states(dispatch({}), folder)[0]['state'] == 'current'

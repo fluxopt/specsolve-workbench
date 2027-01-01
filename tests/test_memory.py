@@ -22,25 +22,25 @@ def asked(monkeypatch: pytest.MonkeyPatch) -> list[dict]:
 
 def test_a_selection_is_asked_again_only_once_a_file_of_its_question_changes(pathway, asked: list[dict]):
     project = pathway({})
-    every = runs.asks(project)
-    before = {name: runs.named(project, select) for name, select in every.items()}
-    assert {name: runs.named(pathway({}), select) for name, select in every.items()} == before
+    every = runs.own_cases(project)
+    before = {name: runs.name_of(project, select) for name, select in every.items()}
+    assert {name: runs.name_of(pathway({}), select) for name, select in every.items()} == before
     pathway({'views/headline.sql': 'select 1'})
-    again = {name: runs.named(pathway({}), select) for name, select in every.items()}
+    again = {name: runs.name_of(pathway({}), select) for name, select in every.items()}
     assert (again, asked) == (before, [*every.values()]), 'a view asks nothing'
     changed = ask(project.root, cheap_solar={'solar_cost': 0.5}, new={})
-    after = {name: runs.named(changed, select) for name, select in every.items()}
+    after = {name: runs.name_of(changed, select) for name, select in every.items()}
     assert [name for name in every if after[name] != before[name]] == ['cheap_solar'], 'the others are asked the same'
     data = (changed.root / 'data' / 'typical_day.csv').read_text()
     other = pathway({'data/typical_day.csv': data.replace('winter,120.0', 'winter,121.0')})
-    assert runs.named(other, every['base']) != before['base'], 'data of the same length is other data'
+    assert runs.name_of(other, every['base']) != before['base'], 'data of the same length is other data'
 
 
 def test_what_cannot_be_asked_says_so_every_time(pathway):
     project = pathway({'sources/cap.sql': None})
     for _ in range(2):
         with pytest.raises(runs.ProjectError, match="sources/ has no 'cap'"):
-            runs.named(project, {})
+            runs.name_of(project, {})
 
 
 def test_a_file_edited_during_the_work_leaves_nothing_behind(tmp_path: Path):
@@ -56,7 +56,7 @@ def test_a_file_edited_during_the_work_leaves_nothing_behind(tmp_path: Path):
     assert memory.recall(tmp_path, ('spec.yaml',), None, lambda: 'of the old file') == 'of the old file'
 
 
-def test_what_many_ask_at_once_is_worked_out_once_and_others_do_not_wait(tmp_path: Path):
+def test_what_many_ask_at_once_is_evaluated_once_and_others_do_not_wait(tmp_path: Path):
     memory, worked, going = Memory(500), [], threading.Event()
 
     def slow() -> str:

@@ -9,7 +9,7 @@ import pytest
 from conftest import ask, git, only, unix
 
 import workbench.git
-from workbench import Project, ProjectError, changes, drafts, runs, solve
+from workbench import Project, ProjectError, changes, differences, drafts, runs, solve
 from workbench.cli import main
 
 
@@ -18,7 +18,7 @@ def folder(project: Project) -> Path:
 
 
 def states(root: Path) -> dict[str, str]:
-    return {one['case']: one['state'] for one in runs.status(Project(root), root / 'runs')}
+    return {one['case']: one['state'] for one in runs.states(Project(root), root / 'runs')}
 
 
 def test_a_draft_has_the_answers_of_the_project_and_changes_none_of_it(home):
@@ -44,14 +44,16 @@ def test_what_a_draft_has_solved_the_project_does_not_solve_again(home, monkeypa
     draft = drafts.start(home, folder(home), 'one')
     first, _ = solve(Project(draft.root), only('peak'), runs=draft.runs)
     other = drafts.start(home, folder(home), 'other')
-    monkeypatch.setattr(runs, '_archived', None)
+    monkeypatch.setattr(runs, '_solve', None)
     for project, into in ((home, folder(home)), (Project(other.root), other.runs)):
         found, solved = solve(project, only('peak'), runs=into)
         assert (found.run, solved, list(found.asked)) == (first.run, False, ['scenario=peak'])
         for file in (one for one in (draft.runs / first.run).rglob('*') if one.is_file()):
             assert file.samefile(into / first.run / file.relative_to(draft.runs / first.run)), 'no room taken twice'
     drafts.drop(home, draft, lost=True)
-    assert runs.compare(home, folder(home), 'peak', first.run)['records'].height == 1, 'the archive outlives the draft'
+    assert differences.compare(home, folder(home), 'peak', first.run)['records'].height == 1, (
+        'the archive outlives the draft'
+    )
 
 
 def test_a_draft_is_reviewed_beside_what_the_project_solves_later(home):
@@ -66,7 +68,7 @@ def test_a_draft_is_reviewed_beside_what_the_project_solves_later(home):
     assert runs.find(project, draft.runs, 'peak').run.run == now.run, (
         'the answer of the draft stays that of its scenario'
     )
-    apart = runs.compare(project, draft.runs, one['before']['run'], one['now']['run'])
+    apart = differences.compare(project, draft.runs, one['before']['run'], one['now']['run'])
     assert apart['sources']['load']['value'].to_list() == pytest.approx([1.4 * 40, 1.4 * 90]), (
         'which it was given otherwise'
     )
@@ -98,7 +100,7 @@ def test_what_no_commit_has_comes_along(home):
     without, along = (drafts.start(home, folder(home), name, along=name == 'b') for name in 'ab')
     for draft, scenarios in ((without, {'base', 'peak'}), (along, {'base', 'new'})):
         assert (draft.root / 'data' / 'big.secret').read_text() == '1'
-        assert set(runs.asks(Project(draft.root))) == scenarios
+        assert set(runs.own_cases(Project(draft.root))) == scenarios
         assert (draft.root / 'units.yaml').is_file() is (draft is along)
         assert (draft.root / 'sources' / 'size.sql').is_file() is (draft is without), 'what is gone is gone there too'
     assert [len(drafts.state(draft)['commits']) for draft in (without, along)] == [0, 1]
@@ -270,7 +272,7 @@ def test_git_has_nobody_to_ask(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     """A password that git asked for on the terminal of the server held up a page that never saw the question."""
     monkeypatch.setenv('GIT_TERMINAL_PROMPT', '1')
     asking = 'alias.asking=!echo $GIT_TERMINAL_PROMPT $(ps -o sid= $$)'
-    prompt, session = workbench.git.told(tmp_path, '-c', asking, 'asking').split()
+    prompt, session = workbench.git.run(tmp_path, '-c', asking, 'asking').split()
     assert prompt == '0'
     assert int(session) != os.getsid(0)
 

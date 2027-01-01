@@ -36,7 +36,7 @@ const SPEC: MarkedExtension = {
 }
 const markdown = new Marked(SPEC)
 
-/** What somebody wrote on a board: the same, but that a link leads where it says, and a heading is under that of the page. */
+/** What somebody wrote on a dashboard: the same, but that a link leads where it says, and a heading is under that of the page. */
 const words = new Marked(SPEC, {
   renderer: {
     heading({ tokens, depth }) {
@@ -44,14 +44,14 @@ const words = new Marked(SPEC, {
       return `<${tag}>${this.parser.parseInline(tokens)}</${tag}>`
     },
     link({ href, tokens }) {
-      const said = this.parser.parseInline(tokens)
-      if (href.startsWith('#/')) return `<a href="${escaped(href)}">${said}</a>`
-      return /^https?:\/\//i.test(href) ? `<a href="${escaped(href)}" target="_blank" rel="noopener noreferrer">${said}</a>` : said
+      const text = this.parser.parseInline(tokens)
+      if (href.startsWith('#/')) return `<a href="${escaped(href)}">${text}</a>`
+      return /^https?:\/\//i.test(href) ? `<a href="${escaped(href)}" target="_blank" rel="noopener noreferrer">${text}</a>` : text
     },
   },
 })
 
-/** One line of maths, cut where it may break: the side it stands on is narrow, and what it holds for has its own line. */
+/** One line of math, cut where it may break: the side it stands on is narrow, and what it holds for has its own line. */
 export function Tex({ source }: { source: string }) {
   const lines = useMemo(() => source.split(' \\qquad ').map((line) => tex(`\\displaystyle ${line}`, false)), [source])
   return (

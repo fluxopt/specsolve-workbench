@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs'
 import { expect, test, type APIRequestContext, type Page } from '@playwright/test'
 
-/** A board is shaped with the pointer or the keyboard, and what it has become is in its file. */
+/** A dashboard is shaped with the pointer or the keyboard, and what it has become is in its file. */
 test.use({ viewport: { width: 1280, height: 1100 } })
 test.beforeEach(({ page }) => {
   page.on('pageerror', (error) => expect.soft(error.message, 'an uncaught error on the page').toBe(''))
@@ -34,11 +34,11 @@ async function drag(page: Page, [x, y]: [number, number], [across, down]: [numbe
 }
 
 const LINE = { show: 'emissions', mark: 'line', x: 'year', color: 'scenario' }
-/** A board of its own for one test, of two charts beside each other and one under them. */
-async function board(page: Page, request: APIRequestContext, name: string, tiles: object[] = ['One', 'Two', 'Three'].map((title) => ({ ...LINE, title }))) {
+/** A dashboard of its own for one test, of two charts beside each other and one under them. */
+async function dashboard(page: Page, request: APIRequestContext, name: string, tiles: object[] = ['One', 'Two', 'Three'].map((title) => ({ ...LINE, title }))) {
   const body = { digest: null, title: name, filters: { scenario: 'many' }, tiles: tiles.map((tile) => ({ tile })) }
   expect((await request.put(`/api/dashboards/${name}`, { data: body })).ok()).toBe(true)
-  await page.goto(`/#/boards/${name}?case=base&case=carbon_cap`)
+  await page.goto(`/#/dashboards/${name}?case=base&case=carbon_cap`)
   await expect(page.locator('.tile').first()).toBeVisible()
   await page.waitForLoadState('networkidle')
 }
@@ -48,7 +48,7 @@ const filed = async (request: APIRequestContext, name: string) => {
 }
 
 test('a menu opens under its button, whatever it is in', async ({ page, request }) => {
-  await board(page, request, 'menu')
+  await dashboard(page, request, 'menu')
   await region(page, 'Three').hover()
   const button = page.getByRole('button', { name: 'More for Three', exact: true })
   await button.click()
@@ -59,7 +59,7 @@ test('a menu opens under its button, whatever it is in', async ({ page, request 
 })
 
 test('a tile is dragged by its head, and the file has it where it was dropped', async ({ page, request }) => {
-  await board(page, request, 'dragged')
+  await dashboard(page, request, 'dragged')
   const [one, two, three] = [await box(page, 'One'), await box(page, 'Two'), await box(page, 'Three')]
   expect(one[1], 'the first two are beside each other').toBe(two[1])
   await drag(page, [three[0]! + 200, three[1]! + 24], [0, one[1]! - three[1]!])
@@ -73,7 +73,7 @@ test('a tile is dragged by its head, and the file has it where it was dropped', 
 })
 
 test('a title is typed into, and does not drag its tile', async ({ page, request }) => {
-  await board(page, request, 'typed')
+  await dashboard(page, request, 'typed')
   const before = await box(page, 'One')
   await drag(page, [before[0]! + 30, before[1]! + 24], [300, 300])
   await page.mouse.click(before[0]! + 200, before[1]! + 24)
@@ -83,7 +83,7 @@ test('a title is typed into, and does not drag its tile', async ({ page, request
 })
 
 test('a tile is resized by its corner, its chart with it, until it is told to fit its content again', async ({ page, request }) => {
-  await board(page, request, 'resized')
+  await dashboard(page, request, 'resized')
   const [x, y, width, height] = await box(page, 'Three')
   const chart = async () => (await region(page, 'Three').locator('figure svg').first().boundingBox())!
   const before = await chart()
@@ -101,7 +101,7 @@ test('a tile is resized by its corner, its chart with it, until it is told to fi
 })
 
 test('a text that is made narrower gets higher by itself', async ({ page, request }) => {
-  await board(page, request, 'narrower', [{ text: 'It binds in 2045 alone. '.repeat(12) }, { ...LINE, title: 'One' }])
+  await dashboard(page, request, 'narrower', [{ text: 'It binds in 2045 alone. '.repeat(12) }, { ...LINE, title: 'One' }])
   const text = page.locator('.tile').first()
   const [x, y, width, height] = Object.values((await text.boundingBox())!) as [number, number, number, number]
   await text.hover()
@@ -112,7 +112,7 @@ test('a text that is made narrower gets higher by itself', async ({ page, reques
 })
 
 test('the numbers of a chart are looked at in the room it has', async ({ page, request }) => {
-  await board(page, request, 'room', [{ ...LINE, title: 'One' }, { ...LINE, title: 'Low', place: { height: 4 } }, { title: 'Hours', show: 'p', mark: 'area', x: 'hour', color: 'generator', facet: 'scenario', at: { year: 2045, day: 'winter' } }])
+  await dashboard(page, request, 'room', [{ ...LINE, title: 'One' }, { ...LINE, title: 'Low', place: { height: 4 } }, { title: 'Hours', show: 'p', mark: 'area', x: 'hour', color: 'generator', facet: 'scenario', at: { year: 2045, day: 'winter' } }])
   const before = await box(page, 'Hours')
   await region(page, 'Hours').hover()
   await region(page, 'Hours').getByRole('button', { name: 'Table' }).click()
@@ -122,7 +122,7 @@ test('the numbers of a chart are looked at in the room it has', async ({ page, r
 })
 
 test('the keyboard moves and resizes a tile, says where it is, and stays on it', async ({ page, request }) => {
-  await board(page, request, 'keys')
+  await dashboard(page, request, 'keys')
   const said = page.getByRole('status')
   await grip(page, 'Three').press('ArrowUp')
   await expect(said.filter({ hasText: 'columns' })).toHaveText('columns 1 to 6, rows 1 to 18')
@@ -144,7 +144,7 @@ test('the keyboard moves and resizes a tile, says where it is, and stays on it',
 
 test('a tile that the keyboard moves stays on screen', async ({ page, request }) => {
   await page.setViewportSize({ width: 1280, height: 560 })
-  await board(page, request, 'follows', ['One', 'Two', 'Three', 'Four', 'Five'].map((title) => ({ ...LINE, title, place: { left: 0 } })))
+  await dashboard(page, request, 'follows', ['One', 'Two', 'Three', 'Four', 'Five'].map((title) => ({ ...LINE, title, place: { left: 0 } })))
   await grip(page, 'One').focus()
   for (const _ of 'abcd') await page.keyboard.press('ArrowDown')
   await expect.poll(async () => (await names(page)).at(-1)).toBe('One')
@@ -153,7 +153,7 @@ test('a tile that the keyboard moves stays on screen', async ({ page, request })
 })
 
 test('every step is taken back and done again, down to what the file says', async ({ page, request }) => {
-  await board(page, request, 'steps')
+  await dashboard(page, request, 'steps')
   await expect(page.getByRole('button', { name: 'Undo' }), 'there is nothing to take back').toHaveCount(0)
   await page.getByLabel('Title of One').press('End')
   await page.keyboard.type(', two, three')
@@ -181,11 +181,11 @@ test('every step is taken back and done again, down to what the file says', asyn
   await page.keyboard.type('nd')
   await expect(page.getByRole('button', { name: 'Redo' }), 'another way is taken').toBeDisabled()
   await save(page)
-  await expect(page.getByRole('button', { name: 'Undo' }), 'a saved board starts anew').toHaveCount(0)
+  await expect(page.getByRole('button', { name: 'Undo' }), 'a saved dashboard starts anew').toHaveCount(0)
 })
 
 test('in a field, taking back is of the letters', async ({ page, request }) => {
-  await board(page, request, 'letters')
+  await dashboard(page, request, 'letters')
   await more(page, 'Three', 'Remove')
   await page.getByLabel('Title of One').press('End')
   await page.keyboard.type('s')
@@ -196,7 +196,7 @@ test('in a field, taking back is of the letters', async ({ page, request }) => {
 })
 
 test('a text is written in Markdown, and runs nothing', async ({ page, request }) => {
-  await board(page, request, 'words')
+  await dashboard(page, request, 'words')
   await page.getByRole('button', { name: 'Add', exact: true }).click()
   await page.getByRole('button', { name: 'Text', exact: true }).click()
   const typed = '# Why\nThe cap **binds** at $`x^2`$, see [the review](#/review), [a page](https://example.com/a) and [not this](javascript:window.hit=1).\n\n<img src=x onerror="window.hit=1"> ![a](x) [q](https://example.com/"onmouseover="window.hit=1)'
@@ -217,12 +217,12 @@ test('a text is written in Markdown, and runs nothing', async ({ page, request }
   await text.hover()
   await text.getByRole('button', { name: 'Edit' }).click()
   await page.getByLabel('Text, in Markdown').fill('Shorter')
-  await page.getByLabel('Title of the board').click()
+  await page.getByLabel('Title of the dashboard').click()
   await expect(region(page, 'Shorter')).toHaveText('⠿Edit⋯Shorter')
 })
 
 test('a text with nothing in it is not kept', async ({ page, request }) => {
-  await board(page, request, 'nothing')
+  await dashboard(page, request, 'nothing')
   await page.getByRole('button', { name: 'Add', exact: true }).click()
   await page.getByRole('button', { name: 'Text', exact: true }).click()
   await expect(page.locator('.tile')).toHaveCount(4)
@@ -233,7 +233,7 @@ test('a text with nothing in it is not kept', async ({ page, request }) => {
 })
 
 test('a summary is added, a tile is doubled and described, and all of it is saved', async ({ page, request }) => {
-  await board(page, request, 'added')
+  await dashboard(page, request, 'added')
   await page.getByRole('button', { name: 'Add', exact: true }).click()
   await page.getByRole('button', { name: 'Key figures' }).click()
   await expect(region(page, 'Key figures').first().getByRole('rowheader')).toHaveCount(2)
@@ -241,24 +241,24 @@ test('a summary is added, a tile is doubled and described, and all of it is save
   await expect(region(page, 'One (copy)').locator('figure svg').first(), 'it is drawn before it is saved').toBeVisible()
   await more(page, 'One (copy)', 'Describe')
   await page.keyboard.type('Beside the other')
-  await page.getByLabel('Description of the board').fill('Two of the same')
+  await page.getByLabel('Description of the dashboard').fill('Two of the same')
   await save(page)
   await page.reload()
   await expect(page.getByLabel('Description of One (copy)')).toHaveValue('Beside the other')
-  await expect(page.getByLabel('Description of the board')).toHaveValue('Two of the same')
+  await expect(page.getByLabel('Description of the dashboard')).toHaveValue('Two of the same')
   expect(await names(page)).toEqual(['One', 'One (copy)', 'Two', 'Three', 'Key figures'])
   await expect(region(page, 'One (copy)').locator('figure svg').first()).toBeVisible()
 })
 
 test('a chart that is changed in the explorer stays where it is, and what is not saved yet stays too', async ({ page, request }) => {
-  await board(page, request, 'updated', [{ ...LINE, title: 'One', place: { left: 3, width: 7, height: 21 } }, { ...LINE, title: 'Two' }])
+  await dashboard(page, request, 'updated', [{ ...LINE, title: 'One', place: { left: 3, width: 7, height: 21 } }, { ...LINE, title: 'Two' }])
   await page.getByLabel('Title of Two').fill('Second')
   await page.getByLabel('Title of One').fill('First')
   await region(page, 'First').hover()
   await region(page, 'First').getByRole('button', { name: 'Open' }).click()
   await page.getByRole('button', { name: 'Bars', exact: true }).click()
   await page.getByRole('button', { name: 'Update “One”' }).click()
-  await expect(page).toHaveURL(/boards\/updated/)
+  await expect(page).toHaveURL(/dashboards\/updated/)
   expect((await filed(request, 'updated'))[0]).toMatchObject({ mark: 'grouped', place: { left: 3, width: 7, height: 21 } })
   await expect.poll(() => names(page)).toEqual(['First', 'Second'])
   await page.keyboard.press('Control+z')
@@ -272,12 +272,12 @@ test('a chart that is changed in the explorer stays where it is, and what is not
 for (const [what, mark, axis] of [['the same line', 'Line', [0, 50000]], ['bars', 'Bars', null]] as const)
   test(`an axis that is set ${axis ? 'stays' : 'goes'} when the explorer makes ${what} of the tile`, async ({ page, request }) => {
     const name = `axis-${mark.toLowerCase()}`
-    await board(page, request, name, [{ ...LINE, title: 'One', axis: [0, 50000] }])
+    await dashboard(page, request, name, [{ ...LINE, title: 'One', axis: [0, 50000] }])
     await region(page, 'One').hover()
     await region(page, 'One').getByRole('button', { name: 'Open' }).click()
     await page.getByRole('button', { name: mark, exact: true }).click()
     await page.getByRole('button', { name: 'Update “One”' }).click()
-    await expect(page).toHaveURL(new RegExp(`boards/${name}`))
+    await expect(page).toHaveURL(new RegExp(`dashboards/${name}`))
     expect((await filed(request, name))[0]!.axis).toEqual(axis)
   })
 
@@ -285,7 +285,7 @@ for (const width of [1280, 1000, 390])
   for (const [port, name] of [[8765, 'overview'], [8765, 'dispatch'], [8765, 'pathway'], [8766, 'overview'], [8766, 'year']] as const)
     test(`every tile of ${name} on ${port} is as high as its content at ${width} pixels`, async ({ page }) => {
       await page.setViewportSize({ width, height: 800 })
-      await page.goto(`http://localhost:${port}/#/boards/${name}`)
+      await page.goto(`http://localhost:${port}/#/dashboards/${name}`)
       await expect(page.locator('.tile').first()).toBeVisible()
       await expect(page.getByText('Comparing every number')).toHaveCount(0, { timeout: 30_000 })
       await page.waitForLoadState('networkidle')
@@ -306,7 +306,7 @@ const look = async (page: Page, name: string) => {
 const ticks = (page: Page, name: string, side: 'x' | 'y') => region(page, name).locator('figure').first().locator(`svg [data-ts-key^="${side}-tick-label"]`).allTextContents()
 
 test('the axis of a line goes from where it is told to where it is told, and says what is beyond it', async ({ page, request }) => {
-  await board(page, request, 'axis', [{ ...LINE, title: 'One' }])
+  await dashboard(page, request, 'axis', [{ ...LINE, title: 'One' }])
   const chart = region(page, 'One').locator('figure svg').first()
   await expect(chart.locator('circle[data-ts-key^="dot"]'), 'a dot for each year of each case').toHaveCount(8)
   const pop = await look(page, 'One')
@@ -335,7 +335,7 @@ test('the axis of a line goes from where it is told to where it is told, and say
 
 test('bars keep their foot, and stand by their size', async ({ page, request }) => {
   const total = { show: 'total', facet: 'scenario' }
-  await board(page, request, 'bars', [
+  await dashboard(page, request, 'bars', [
     { ...total, mark: 'bar', x: 'generator', at: { year: 2045 }, title: 'One' },
     { ...total, mark: 'cells', x: 'year', y: 'generator', order: 'size', title: 'Two' },
   ])
@@ -353,7 +353,7 @@ test('bars keep their foot, and stand by their size', async ({ page, request }) 
 })
 
 test('the numbers of a tile are a file with every digit of them', async ({ page, request }) => {
-  await board(page, request, 'numbers', [{ ...LINE, title: 'CO₂, "all" of it' }])
+  await dashboard(page, request, 'numbers', [{ ...LINE, title: 'CO₂, "all" of it' }])
   const pop = await look(page, 'CO₂, "all" of it')
   const [file] = await Promise.all([page.waitForEvent('download'), pop.getByRole('button', { name: 'Numbers as CSV' }).click()])
   expect(file.suggestedFilename()).toBe('co2-all-of-it.csv')
@@ -369,7 +369,7 @@ test.describe('where nothing hovers', () => {
   test.use({ hasTouch: true, isMobile: true })
 
   test('a tile is a picture at twice its size, without the buttons that are always there', async ({ page, request }) => {
-    await board(page, request, 'picture')
+    await dashboard(page, request, 'picture')
     const [, , width, height] = await box(page, 'One')
     const pop = await look(page, 'One')
     const [file] = await Promise.all([page.waitForEvent('download'), pop.getByRole('button', { name: 'Picture as PNG' }).click()])
@@ -389,11 +389,11 @@ test.describe('where nothing hovers', () => {
   })
 })
 
-test('a board is printed on one sheet, all of it and nothing else', async ({ page, request }) => {
+test('a dashboard is printed on one sheet, all of it and nothing else', async ({ page, request }) => {
   await page.emulateMedia({ colorScheme: 'dark' })
-  await board(page, request, 'printed', ['One', 'Two', 'Three', 'Four', 'Five', 'Six'].map((title) => ({ ...LINE, title })))
+  await dashboard(page, request, 'printed', ['One', 'Two', 'Three', 'Four', 'Five', 'Six'].map((title) => ({ ...LINE, title })))
   await page.evaluate(() => (window.print = () => void (document.title = 'printed')))
-  await page.getByRole('button', { name: 'More for this board' }).click()
+  await page.getByRole('button', { name: 'More for this dashboard' }).click()
   await page.getByRole('button', { name: 'Print, or save as PDF' }).click()
   await expect(page).toHaveTitle('printed')
   const sheets = (await page.pdf({ preferCSSPageSize: true })).toString('latin1').match(/\/Type\s*\/Page\b(?!s)/g)
@@ -409,7 +409,7 @@ test('a board is printed on one sheet, all of it and nothing else', async ({ pag
 
 test('a phone has the tiles under each other in the order of the file, and nothing to drag', async ({ page, request }) => {
   await page.setViewportSize({ width: 390, height: 844 })
-  await board(page, request, 'phone', [{ ...LINE, title: 'One', place: { left: 6 } }, { ...LINE, title: 'Two', place: { left: 0 } }, { ...LINE, title: 'Three', facet: 'scenario', color: null }])
+  await dashboard(page, request, 'phone', [{ ...LINE, title: 'One', place: { left: 6 } }, { ...LINE, title: 'Two', place: { left: 0 } }, { ...LINE, title: 'Three', facet: 'scenario', color: null }])
   const all = [await box(page, 'One'), await box(page, 'Two'), await box(page, 'Three')]
   expect(all.map(([x, , width]) => [x, width]), 'each as wide as the page').toEqual([[16, 358], [16, 358], [16, 358]])
   expect(all.map(([, y]) => y).toSorted((a, b) => a! - b!)).toEqual(all.map(([, y]) => y))
@@ -420,7 +420,7 @@ test('a phone has the tiles under each other in the order of the file, and nothi
 
 test('a tile shows the lines of its file, and what a save would make of them', async ({ page, request, context }) => {
   await context.grantPermissions(['clipboard-read', 'clipboard-write'])
-  await board(page, request, 'told')
+  await dashboard(page, request, 'told')
   const dialog = (name: string) => page.getByRole('dialog', { name, exact: true })
   await more(page, 'Two', 'Show YAML')
   const lines = '  - title: Two\n    show: emissions\n    mark: line\n    x: year\n    color: scenario'
@@ -437,7 +437,7 @@ test('a tile shows the lines of its file, and what a save would make of them', a
   await more(page, 'Second', 'Duplicate')
   await more(page, 'Second (copy)', 'Show YAML')
   await expect(dialog('Second (copy)').locator('pre')).toContainText('- title: Second (copy)')
-  await expect(dialog('Second (copy)')).toContainText('So it will be in the file once the board is saved.')
+  await expect(dialog('Second (copy)')).toContainText('So it will be in the file once the dashboard is saved.')
   await expect(dialog('Second (copy)').getByText(', line')).toHaveCount(0)
   await dialog('Second (copy)').getByRole('button', { name: 'Close' }).click()
   await expect(unsaved(page), 'to look is no change').toBeVisible()

@@ -1,8 +1,8 @@
 /** What the server answers, and the hooks that ask it. `serve.py` is the other half of every type here. */
-import { QueryClient, useMutation, useQuery } from '@tanstack/react-query'
+import { QueryClient, useMutation, useQuery, type QueryKey, type UseQueryOptions } from '@tanstack/react-query'
 import { useSyncExternalStore } from 'react'
 
-import { drafts, type Stepped, type Unsaved } from './drafts'
+import { edits, type SteppedEdit, type Edit } from './edits'
 import { known } from './key'
 import { DRAFT, HOME, LIST, TOP } from './place'
 import { BLANK } from './view'
@@ -17,26 +17,26 @@ export interface Table {
 
 export interface Project {
   name: string
-  /** What tells one case from another: the dimension that the overview compares, or `run`. */
-  by: string
+  /** The compared dimension, each label of which is a case, or `run`. */
+  compared: string
   /** Whether it has a model to solve, and is no folder of archives alone. */
   solves: boolean
   views: string[]
   dashboards: Record<string, string>
   /** The colour a label is given by name, by dimension. */
   colors: Record<string, Record<string, string>>
-  /** The case that comes first and that others are held against, if the project names one. */
+  /** The case that the others are compared with, if the project names one. */
   reference: string | null
 }
 
 /** The labels to solve of each dimension that is not solved whole. */
 export type Select = Record<string, string[]>
-/** What is put beside another: a run, or what a run has at one label of what is compared. */
-export interface Listed {
+/** A case: a run, or what a run has at one label of the compared dimension. */
+export interface ListedCase {
   case: string
   /** The run it is from, as every question to the server takes it, or `null` before it is solved. */
   run: string | null
-  /** The one of what is compared that it is, or `null` where all of a run is the case. */
+  /** Its label of the compared dimension, or `null` where all of a run is the case. */
   label: string | null
   /** What was asked, or what would have to be. */
   select: Select
@@ -48,10 +48,10 @@ export interface Listed {
   /** How many labels were solved as one with it, itself included. */
   together: number
   at: string | null
-  /** Whether it is an archive that was not solved here. */
-  given: boolean
+  /** Whether its archive was not solved here. */
+  imported: boolean
 }
-export type Status = Listed & { state: 'current' | 'changed' | 'unsolved' | 'given' | 'refused'; problems?: string[] }
+export type Status = ListedCase & { state: 'current' | 'changed' | 'unsolved' | 'imported' | 'refused'; problems?: string[] }
 /** What a solve goes along, as `EachLabel` or `EachWindow` of specsolve writes it. */
 export interface Axis {
   each: 'label' | 'window'
@@ -70,13 +70,13 @@ export interface Arguments {
   start: 'previous' | null
 }
 /** A dimension that a solve can be of a part of, or go along. */
-export interface Choice {
+export interface SolvedDimension {
   name: string
   /** Its labels, in order. */
   labels: string[]
   ordered: boolean
   /** Whether no two of its labels are tied, so that some of them have the answers that they have among all. */
-  apart: boolean
+  independent: boolean
   /** Whether its labels are few enough for a solve of each. */
   few: boolean
   /** Why it cannot be solved window by window. */
@@ -89,7 +89,7 @@ export interface Choice {
 export interface Solving {
   digest: string | null
   arguments: Arguments
-  dimensions: Choice[]
+  dimensions: SolvedDimension[]
 }
 export interface Job {
   id: number
@@ -98,7 +98,6 @@ export interface Job {
   state: 'queued' | 'running' | 'done' | 'failed' | 'cancelled'
   run: string | null
   error: string | null
-  submitted: string
   started: string | null
   ended: string | null
 }
@@ -114,33 +113,34 @@ export interface Entry {
   text: string | null
   /** The models that have it, where that is not all of them. */
   only: string[]
-  /** Whether it is one for all cases that were solved together, because its model does not tell them apart there. */
-  whole: boolean
-  /** How it is put together over each dimension, and why, where its maths says so. */
-  usual: Record<string, { how: How; why: string }>
+  /** Whether all cases that were solved together share it, because it does not have the compared dimension. */
+  is_shared: boolean
+  /** How it is aggregated over each dimension, and why, where its math says so. */
+  usual: Record<string, { aggregation: Aggregation; why: string }>
   /** What it is in, where units.yaml says so. */
   unit: string | null
-  /** What an equation adds up, in order, once it is solved. */
+  /** What a balance adds up, in order, once it is solved. */
   terms: Terms | null
 }
-/** The terms of an equation by name: the dimension that each is a label of, and whether the data alone decide it, as they do a load. */
-export type Terms = Record<string, { of: string | null; given: boolean }>
+/** The terms of a balance by name: the dimension that each is a label of, and whether the data alone decide it, as they do a load. */
+export type Terms = Record<string, { dim: string | null; is_data: boolean }>
 export interface Dimension {
   name: string
   kind: Kind
-  swept: boolean
+  /** Whether a solve went along it, slice by slice. */
+  is_axis: boolean
   description: string
   labels: Cell[]
   /** The parameter that the model counts each label by, as a typical day by the days it stands for. */
-  counted: string | null
+  counted_by: string | null
   /** Whether a file under `places/` says where each label is, so that a map can be drawn. */
-  placed: boolean
+  has_places: boolean
 }
 
-/** How labels are put together: added up, averaged, or the highest or lowest of them. */
-export type How = 'sum' | 'mean' | 'max' | 'min'
+/** How the numbers of many labels become one: added up, averaged, or the highest or lowest of them. */
+export type Aggregation = 'sum' | 'mean' | 'max' | 'min'
 export type Mark = 'table' | 'bar' | 'grouped' | 'line' | 'area' | 'cells' | 'map' | 'sankey'
-/** Where a tile is on its board of 12 columns. What it leaves open is up to `grid.ts`. */
+/** Where a tile is on its dashboard of 12 columns. What it leaves open is up to `grid.ts`. */
 export interface Place {
   left: number | null
   width: number | null
@@ -163,15 +163,15 @@ export interface Tile {
   at: Record<string, Cell | Cell[]>
   range: Record<string, [Cell, Cell]>
   every: Record<string, string | number>
-  over: Record<string, How>
+  over: Record<string, Aggregation>
   /** The dimensions whose numbers a duration curve sorts, over how long each lasts. */
   duration: string[] | null
   /** How long each of them lasts: a parameter that has it, or an expression. */
   lasts: string | null
-  /** The case that the others are held against: what is drawn is the change from it. */
+  /** The case that the others are compared with: what is drawn is the change from it. */
   against: string | null
-  /** Other entries as lines over the chart, by name or with what they do otherwise. A file has them, and the page keeps them. */
-  lines: (string | { show: string; title: string; at: Record<string, Cell | Cell[]>; over: Record<string, How> })[]
+  /** Other entries as lines over the chart. A file has them, and the page keeps them. */
+  lines: { show: string; title: string; at: Record<string, Cell | Cell[]>; over: Record<string, Aggregation> }[]
   /** Where the axis of the number starts and ends, or the colours of cells, with `null` for an end that the rows decide. */
   axis: [number | null, number | null] | null
   /** `size` puts the names of bars and cells from the largest to the smallest. */
@@ -181,26 +181,26 @@ export interface Tile {
   place: Place
 }
 export type Labels = Record<string, Cell[]>
-/** A line over a chart: its numbers, what was done to them where that is not what the chart says of its own, and what to mind in them. */
-export type Crossed = { name: string } & ({ problem: string } | (Table & { said: string; mind: string[] }))
+/** A line over a chart: its numbers, how they are aggregated where that is not as in the chart, and the notes on them. */
+export type DrawnLine = { name: string } & ({ problem: string } | (Table & { aggregation: string; notes: string[] }))
 /** What the server says of the rows of a tile: of an entry all but the last, and of a map the last two. */
-export interface Drawing {
-  /** What was done to the numbers, and what there is to mind in them. */
-  said?: string
-  mind?: string[]
+export interface DrawnRows {
+  /** How the numbers are aggregated, in a sentence, and the notes on them. */
+  aggregation?: string
+  notes?: string[]
   /** The expression that counts each label as often as the model does, where these numbers do not. */
-  instead?: string
-  /** What the numbers are in, and what the length of a duration curve is in. */
-  measured?: string
-  lasting?: string
-  /** Whether they are prices or shares, two of which come to nothing together. */
-  rate?: boolean
+  instead?: string | null
+  /** What the numbers are in, as the spec has it, and what the length of a duration curve is in. */
+  derived_unit?: string
+  duration_unit?: string
+  /** Whether they are prices or shares, two of which cannot be added up. */
+  is_rate?: boolean
   /** The longitude and the latitude of each label, by the column that has it, and the file that says so. */
   places?: Record<string, { file: string; at: Record<string, [number, number]> }>
   terms?: Terms
-  crossed?: Crossed[]
+  drawn_lines?: DrawnLine[]
 }
-export type Shown = Tile & ({ problem: string } | (Table & Drawing))
+export type DrawnTile = Tile & ({ problem: string } | (Table & DrawnRows))
 export interface Filter {
   column: string
   pick: 'one' | 'many'
@@ -212,11 +212,11 @@ export interface Dashboard {
   description: string
   filters: Filter[]
   labels: Labels
-  tiles: Shown[]
+  tiles: DrawnTile[]
   /** What the file was when it was read, to say so when it is saved, or `null` where the project has none yet. */
   digest: string | null
 }
-export interface Board {
+export interface SavedDashboard {
   digest: string | null
   title: string
   description: string
@@ -224,20 +224,21 @@ export interface Board {
   tiles: { was: number | null; tile: Tile }[]
 }
 
-/** How far an entry, which is the title of the tile, is from what it is in another case, as `effects.py` has it: whole, or at the label its change is in. */
-export interface Move {
+/** How far an entry, which is the title of the tile, is from what it is in the reference, all of it or at one label. */
+export interface EntryDifference {
   tile: Tile
   at: Row
   before: number | null
   after: number | null
-  how: string
-  said: string
+  /** How it is aggregated, in a sentence and in a few words. */
+  aggregation: string
+  words: string
   unit: string
   share: number
 }
 
-/** How one input of a case is another than in the first, as `effects.py` has it. */
-export interface Given {
+/** How one input of a case differs from that of the reference. */
+export interface InputDifference {
   name: string
   rows: number
   of: number
@@ -249,8 +250,15 @@ export interface Given {
   times: number | null
 }
 
+/** What makes a case differ from the reference. */
+export interface CaseDifferences {
+  inputs: InputDifference[]
+  quantities: EntryDifference[]
+  prices: EntryDifference[]
+}
+
 export interface Comparison {
-  /** What tells each of them from every other, as `run` of a case. */
+  /** The run of each of the two. */
   runs: [string, string]
   /** Whether each of them has a solution. */
   answered: [boolean, boolean]
@@ -258,8 +266,8 @@ export interface Comparison {
   sources: Record<string, (Table & { height: number }) | null>
   records: Table
   figures: Table | null
-  quantities: Move[]
-  prices: Move[]
+  quantities: EntryDifference[]
+  prices: EntryDifference[]
 }
 export interface Model {
   markdown: string
@@ -269,41 +277,40 @@ export interface Model {
 export interface Changes {
   commit: string
   branch: boolean
-  files: { path: string; state: 'added' | 'changed' | 'removed'; diff: string[]; left: number }[]
-  cases: { case: string; state: 'added' | 'changed' | 'removed'; before: Asking | null; now: Asking | null }[]
-  /** The boards that are written otherwise or draw a view that is, by the names of their files. */
-  boards: string[]
+  files: { path: string; state: 'added' | 'changed' | 'removed'; diff: string[]; more: number }[]
+  cases: { case: string; state: 'added' | 'changed' | 'removed'; before: CaseAnswer | null; now: CaseAnswer | null }[]
+  /** The dashboards that have changed or draw a view that has, by the names of their files. */
+  dashboards: string[]
 }
-/** A tile that is written otherwise, as it was and as it is, with the keys and the files that make it so. */
-export interface Redrawn {
-  by: string[]
-  was: Shown | null
-  now: Shown | null
+/** A tile that has changed, before and now, with the keys and the files that changed it. */
+export interface ChangedTile {
+  keys: string[]
+  before: DrawnTile | null
+  now: DrawnTile | null
 }
-/** A board beside what it was, as `redrawn.py` has it. */
-export interface ChangedBoard {
+export interface ChangedDashboard {
   title: string
-  by: string[]
-  tiles: Redrawn[]
+  keys: string[]
+  tiles: ChangedTile[]
   same: number
   moved: number
   labels: Labels
-  apart: boolean
+  other_results: boolean
   unread: string | null
 }
 /** The run that answers a case, or `null` where nobody has solved it, or why there can be none. */
-export type Asking = { run: string | null } | { problems: string[] }
+export type CaseAnswer = { run: string | null } | { problems: string[] }
 
-/** What an agent was asked in a draft, and what it has said so far. */
+/** What an agent has to do in a draft, and what it has said so far. */
 export interface Task {
-  asked: string
+  text: string
   state: 'running' | 'done' | 'failed' | 'stopped'
-  said: string
+  output: string
   started: string
   ended: string | null
 }
 /** A change beside the project, on a branch of its own. */
-export interface Beside {
+export interface Draft {
   name: string
   /** Its folder on the machine of the server. */
   path: string
@@ -321,7 +328,7 @@ export interface Beside {
   busy: boolean
   tasks: Task[]
 }
-export interface Besides {
+export interface Drafts {
   /** Whether the server has an agent to ask. */
   agent: boolean
   /** Whether git is installed there, without which there are no drafts. */
@@ -331,11 +338,11 @@ export interface Besides {
   /** The branch the project is on, and what has changed there since its last commit. */
   base: string | null
   files: string[]
-  drafts: Beside[]
+  drafts: Draft[]
 }
 
 /** A project that was opened on the machine of the server. */
-export interface Known {
+export interface KnownProject {
   name: string
   path: string
   /** The way to its page from where the server starts. */
@@ -343,7 +350,7 @@ export interface Known {
   key: string
 }
 export interface Projects {
-  projects: Known[]
+  projects: KnownProject[]
   /** What a new one can start as, and what each is a model of. */
   examples: Record<string, string>
   /** Where a new one goes, unless somebody says otherwise. */
@@ -351,10 +358,10 @@ export interface Projects {
 }
 
 /** The problems a project folder or a query has, one per line, as the command line would print them. */
-export class Refused extends Error {}
+class Refused extends Error {}
 
 /** Nothing came back, or the server does not know this page. A change that was sent may not have been made, and a question is asked again. */
-export class Silent extends Error {
+class Silent extends Error {
   override message = silent === 'locked' ? 'The server has another key now. Try again with its new address.' : 'The server does not answer. Try again once it is back.'
 }
 
@@ -409,30 +416,38 @@ export const client = new QueryClient({
   },
 })
 
-export const useProject = () => useQuery({ queryKey: ['project'], queryFn: () => call<Project>('project') })
-export const useCheck = () => useQuery({ queryKey: ['check'], queryFn: () => call<string[]>('check') })
-export const useStatus = () => useQuery({ queryKey: ['status'], queryFn: () => call<Status[]>('status') })
+/** What *path* answers, which is its name where nothing else is said. The name is the first of the *key*, by which it is read again. */
+const useGet = <T>(key: QueryKey, path = key[0] as string, options: Partial<UseQueryOptions<T>> = {}) => useQuery<T>({ queryKey: key, queryFn: () => call<T>(path), ...options })
+
+/** Everything that a file or a finished solve may have changed is read again. */
+export const refresh = () => client.invalidateQueries({ predicate: ({ queryKey }) => queryKey[0] !== 'jobs' })
+const reread = (...names: string[]) => Promise.all(names.map((name) => client.invalidateQueries({ queryKey: [name] })))
+/** The same as `refresh`, done once what is *first* on screen is there. The rest asks every case again, which takes longer. */
+const refreshAfter = (first: string) => {
+  void client.invalidateQueries({ predicate: ({ queryKey }) => queryKey[0] !== 'jobs' && queryKey[0] !== first })
+  return reread(first)
+}
+/** A change, and what is read *then*, unless nothing came back: everything is read again once the server answers. */
+const useSend = <T, R>(send: (what: T) => Promise<R>, then: () => Promise<unknown>) =>
+  useMutation({ mutationFn: send, onSettled: (_, error: Error | null) => (error instanceof Silent ? undefined : then()) })
+
+export const useProject = () => useGet<Project>(['project'])
+export const useCheck = () => useGet<string[]>(['check'])
+export const useStatus = () => useGet<Status[]>(['status'])
 /** Every case, before anybody has asked whether its run is still the answer, which takes longer. */
-export const useCases = () => useQuery({ queryKey: ['cases'], queryFn: () => call<Listed[]>('cases') })
+export const useCases = () => useGet<ListedCase[]>(['cases'])
 /** How the project is solved, and what else it could be. */
-export const useSolving = () => useQuery({ queryKey: ['solving'], queryFn: () => call<Solving>('solving') })
+export const useSolving = () => useGet<Solving>(['solving'])
+export const useEntries = () => useGet<{ entries: Entry[]; dimensions: Dimension[] }>(['entries'])
+/** An expression over the entries, as an entry itself. */
+export const useExpression = (text: string | null) => useGet<Entry>(['expression', text], `expression?${new URLSearchParams({ text: text ?? '' })}`, { enabled: text !== null })
+export const useFigures = () => useGet<(Table & { note: string }) | null>(['figures'])
+/** The model that a case was solved by, or that of the project, for none. */
+export const useModel = (of: string) => useGet<Model>(['model', of], of ? `model/${encodeURIComponent(of)}` : 'model')
 
 export const waiting = (job: Job) => job.state === 'queued' || job.state === 'running'
-
 /** The solves asked for on this server, the last one first, followed while any of them is under way. */
-export const useJobs = () =>
-  useQuery({
-    queryKey: ['jobs'],
-    queryFn: () => call<Job[]>('jobs'),
-    refetchInterval: (query) => (query.state.data?.some(waiting) ? 500 : false),
-  })
-
-export const useEntries = () =>
-  useQuery({ queryKey: ['entries'], queryFn: () => call<{ entries: Entry[]; dimensions: Dimension[] }>('entries') })
-/** An expression over the entries, as an entry itself. */
-export const useExpression = (text: string | null) =>
-  useQuery({ queryKey: ['expression', text], queryFn: () => call<Entry>(`expression?${new URLSearchParams({ text: text! })}`), enabled: text !== null })
-export const useFigures = () => useQuery({ queryKey: ['figures'], queryFn: () => call<(Table & { note: string }) | null>('figures') })
+export const useJobs = () => useGet<Job[]>(['jobs'], 'jobs', { refetchInterval: (query) => (query.state.data?.some(waiting) ? 500 : false) })
 
 /**
  * One tile over the runs, with *cases* naming those it draws where that is not every one there is.
@@ -442,204 +457,157 @@ export const useFigures = () => useQuery({ queryKey: ['figures'], queryFn: () =>
 export const useTile = (tile: Tile | null, cases: Record<string, string> | null = null) =>
   useQuery({
     queryKey: ['tile', tile, cases],
-    queryFn: () => call<Shown & { labels: Labels }>('tile', post({ tile, cases })),
+    queryFn: () => call<DrawnTile & { labels: Labels }>('tile', post({ tile, cases })),
     enabled: tile !== null,
     placeholderData: (before) => (before && before.show === tile?.show ? before : undefined),
   })
 
-export const useChanges = (since: 'HEAD' | 'main') =>
-  useQuery({ queryKey: ['changes', since], queryFn: () => call<Changes | null>(`changes?since=${since}`), staleTime: 20_000 })
+/** What a change is counted from: the last commit, or where the branch starts. */
+export type Since = 'HEAD' | 'main'
+export const useChanges = (since: Since) => useGet<Changes | null>(['changes', since], `changes?since=${since}`, { staleTime: 20_000 })
+/** A dashboard that has changed, before and now, of some *cases*. */
+export const useChangedDashboard = (since: Since, name: string, compared: string, cases: string[]) =>
+  useGet<ChangedDashboard>(['changes', since, name, compared, cases], `changes/${since}/${encodeURIComponent(name)}?${new URLSearchParams(cases.map((one) => [compared, one]))}`)
 
-/** A board that has changed, there or removed, as it was beside what it is, of some *cases*. */
-export const useChangedBoard = (since: 'HEAD' | 'main', name: string, by: string, cases: string[]) =>
-  useQuery({
-    queryKey: ['changes', since, name, by, cases],
-    queryFn: () => call<ChangedBoard>(`changes/${since}/${encodeURIComponent(name)}?${new URLSearchParams(cases.map((one) => [by, one]))}`),
+/** What makes each of *cases* differ from the reference, which is the first of them. */
+export const useDifferences = (cases: string[]) =>
+  useGet<{ reference: string | null; others: Record<string, CaseDifferences> }>(['differences', cases], `differences?${new URLSearchParams(cases.map((one) => ['case', one]))}`, {
+    enabled: cases.length > 0,
+    placeholderData: (before) => before,
   })
+export const useCompare = (one: string, other: string) =>
+  useGet<Comparison>(['compare', one, other], `compare?${new URLSearchParams({ one, other })}`, { enabled: one !== '' && other !== '' })
 
 /** The drafts of the project, wherever this page is. */
-export const useDrafts = () => useQuery({ queryKey: ['drafts'], queryFn: () => call<Besides>('drafts', undefined, HOME) })
+export const useDrafts = () => useQuery({ queryKey: ['drafts'], queryFn: () => call<Drafts>('drafts', undefined, HOME) })
 
 /** All but the draft itself is read again, and what is still on its way is asked for anew: it may have been read before the change. */
-const anew = async () => {
-  const others = { predicate: ({ queryKey }: { queryKey: readonly unknown[] }) => queryKey[0] !== 'draft' }
+const refreshDraft = async () => {
+  const others = { predicate: ({ queryKey }: { queryKey: QueryKey }) => queryKey[0] !== 'draft' }
   await client.cancelQueries(others)
   await client.invalidateQueries(others)
 }
 
 /** The draft that this page is over, followed while an agent works in it. What it writes meanwhile is read again, and so is all that was read while the draft could not be heard of. */
-export const useDraftHere = () =>
+export const useDraft = () =>
   useQuery({
     queryKey: ['draft'],
     queryFn: async () => {
-      const before = client.getQueryData<Beside>(['draft'])
-      const now = await call<Beside>(`drafts/${DRAFT}`, undefined, HOME)
-      const work = ({ busy, files, commits }: Beside) => JSON.stringify([busy, files, commits.length])
-      if (!before || work(before) !== work(now)) void anew()
+      const before = client.getQueryData<Draft>(['draft'])
+      const now = await call<Draft>(`drafts/${DRAFT}`, undefined, HOME)
+      const work = ({ busy, files, commits }: Draft) => JSON.stringify([busy, files, commits.length])
+      if (!before || work(before) !== work(now)) void refreshDraft()
       return now
     },
     enabled: DRAFT !== null,
     refetchInterval: (query) => (query.state.data?.busy ? 1_000 : false),
   })
 
+const toDraft = <R>(what: string, body?: unknown, method = 'POST') => call<R>(`drafts/${DRAFT}${what}`, body === undefined ? { method } : post(body, method), HOME)
+const rereadDrafts = () => reread('draft', 'drafts')
+export const useStartDraft = () => useSend((draft: { name: string; about: string; along: boolean; task: string }) => call<Draft>('drafts', post(draft), HOME), rereadDrafts)
+export const useDropDraft = () => useMutation({ mutationFn: () => toDraft<void>('?lost=true', undefined, 'DELETE') })
+export const useCommit = () => useSend((text: string) => toDraft<Draft>('/commit', { text }), rereadDrafts)
+export const usePropose = () => useSend((pull: { title: string; text: string }) => toDraft<{ pull: string | null; link: string | null; problem: string | null }>('/propose', pull), rereadDrafts)
+export const useStartAgent = () => useSend((text: string) => toDraft<Draft>('/agent', { text }), rereadDrafts)
+export const useStopAgent = () => useSend(() => toDraft<void>('/agent', undefined, 'DELETE'), rereadDrafts)
+
 export const useProjects = () => useQuery({ queryKey: ['projects'], queryFn: () => call<Projects>('projects', undefined, TOP) })
-const listed = <T, R>(send: (asked: T) => Promise<R>) => useMutation({ mutationFn: send, onSettled: after(() => client.invalidateQueries({ queryKey: ['projects'] })) })
 /** Open the project at a path, or make one there as a copy of an example. */
-export const useOpen = () => listed((asked: { path: string; example: string | null }) => call<Known>('projects', post(asked), TOP))
-export const useForget = () => listed((key: string) => call<void>(`projects/${key}`, { method: 'DELETE' }, TOP))
+export const useOpen = () => useSend((project: { path: string; example: string | null }) => call<KnownProject>('projects', post(project), TOP), () => reread('projects'))
+export const useForget = () => useSend((key: string) => call<void>(`projects/${key}`, { method: 'DELETE' }, TOP), () => reread('projects'))
 
-const told = <T, R = void>(send: (asked: T) => Promise<R>) =>
-  useMutation({ mutationFn: send, onSettled: after(() => Promise.all([client.invalidateQueries({ queryKey: ['draft'] }), client.invalidateQueries({ queryKey: ['drafts'] })])) })
-const inDraft = <R>(what: string, body?: unknown, method = 'POST') => call<R>(`drafts/${DRAFT}${what}`, body === undefined ? { method } : post(body, method), HOME)
-export const useStartDraft = () => told((asked: { name: string; about: string; along: boolean; task: string }) => call<Beside>('drafts', post(asked), HOME))
-export const useDropDraft = () => useMutation({ mutationFn: () => inDraft<void>('?lost=true', undefined, 'DELETE') })
-export const useCommit = () => told((text: string) => inDraft<Beside>('/commit', { text }))
-export const usePropose = () => told((asked: { title: string; text: string }) => inDraft<{ pull: string | null; link: string | null; problem: string | null }>('/propose', asked))
-export const useAsk = () => told((text: string) => inDraft<Beside>('/agent', { text }))
-export const useStop = () => told(() => inDraft<void>('/agent', undefined, 'DELETE'))
-
-const dashboard = (name: string, chosen: URLSearchParams) => call<Dashboard>(`dashboards/${encodeURIComponent(name)}?${chosen}`)
-const FIELDS = Object.keys(BLANK) as (keyof Tile)[]
-/** A tile as a file has it, without the rows it came with. */
-export const bare = (tile: Tile) => Object.fromEntries(FIELDS.map((field) => [field, tile[field]])) as unknown as Tile
-
-/** What follows a change, unless nothing came back: then everything is read again once the server answers. */
-const after = (then: () => Promise<unknown>) => (_: unknown, error: Error | null) => (error instanceof Silent ? undefined : then())
-
-/** Everything that a file or a finished solve may have changed is read again. */
-export const refresh = () => client.invalidateQueries({ predicate: ({ queryKey }) => queryKey[0] !== 'jobs' })
-/** The same, done once what is *first* on screen is there. The rest asks every case again, which takes longer. */
-const reread = (first: string) => {
-  void client.invalidateQueries({ predicate: ({ queryKey }) => queryKey[0] !== 'jobs' && queryKey[0] !== first })
-  return client.invalidateQueries({ queryKey: [first] })
-}
-
-/** What a new file has to be told of *filters*. One that is there keeps its own. */
-export const filed = ({ digest, filters }: Dashboard): Pick<Board, 'filters'> =>
-  digest === null ? { filters: Object.fromEntries(filters.map(({ column, pick }) => [column, pick])) } : {}
-
-export const useSaveBoard = () =>
-  useMutation({ mutationFn: ({ name, board }: { name: string; board: Board }) => save(name, board), onSettled: after(() => reread('dashboard')) })
-export const boardFile = (name: string) => `dashboards/${name}.yaml`
-const save = (name: string, board: Board) => call<{ digest: string }>(`dashboards/${name}`, post(board, 'PUT'))
-
-/** The text of each tile of a board, as its file has it or would once it is saved, and the line it starts on. */
-export const useWritten = (name: string, board: Board) =>
+export const dashboardFile = (name: string) => `dashboards/${name}.yaml`
+const getDashboard = (name: string, chosen: URLSearchParams) => call<Dashboard>(`dashboards/${encodeURIComponent(name)}?${chosen}`)
+const putDashboard = (name: string, dashboard: SavedDashboard) => call<{ digest: string }>(`dashboards/${name}`, post(dashboard, 'PUT'))
+export const useDashboard = (name: string, chosen: URLSearchParams) =>
   useQuery({
-    queryKey: ['written', name, board],
-    queryFn: () => call<{ tiles: { line: number; text: string }[]; there: boolean; saved: boolean }>(`dashboards/${encodeURIComponent(name)}/text`, post(board)),
+    queryKey: ['dashboard', name, chosen.toString()],
+    queryFn: () => getDashboard(name, chosen),
+    enabled: name !== '',
+    placeholderData: (before, query) => (query?.queryKey[1] === name ? before : undefined),
+  })
+export const useSaveDashboard = () =>
+  useSend(({ name, dashboard }: { name: string; dashboard: SavedDashboard }) => putDashboard(name, dashboard), () => refreshAfter('dashboard'))
+
+/** The text of each tile of a dashboard, as its file has it or would once it is saved, and the line it starts on. */
+export const useTileTexts = (name: string, dashboard: SavedDashboard) =>
+  useQuery({
+    queryKey: ['texts', name, dashboard],
+    queryFn: () => call<{ tiles: { line: number; text: string }[]; there: boolean; saved: boolean }>(`dashboards/${encodeURIComponent(name)}/text`, post(dashboard)),
     staleTime: 0,
   })
 
-/** A tile of a board that is being changed. */
-export interface Placed {
+/** A tile of a dashboard that is being changed. */
+export interface EditedTile {
   /** What it is told apart by while it moves. */
   id: string
   /** Its place in the file, of which it keeps the comments, or `null` where it is new. */
   was: number | null
   /** The tile of the file whose rows it draws, or `null` where it needs none. */
-  of: number | null
+  drawn: number | null
   tile: Tile
 }
-/** What can be changed on a board in the page. */
-export interface Sketch {
+/** What can be changed on a dashboard in the page. */
+export interface EditedDashboard {
   title: string
   description: string
-  tiles: Placed[]
+  tiles: EditedTile[]
 }
-/** What was changed on a board and is not in its file yet. */
-export type Draft = Stepped<Sketch>
+export type DashboardEdit = SteppedEdit<EditedDashboard>
 
+const FIELDS = Object.keys(BLANK) as (keyof Tile)[]
+/** A tile as a file has it, without the rows it came with. */
+const bare = (tile: Tile) => Object.fromEntries(FIELDS.map((field) => [field, tile[field]])) as unknown as Tile
 let last = 0
-/** A name for a new tile, which no other has. */
-export const another = () => `new ${++last}`
-export const placed = (tile: Tile, at: number): Placed => ({ id: `${at}`, was: at, of: at, tile: bare(tile) })
+/** An id for a new tile, which no other has. */
+export const newId = () => `new ${++last}`
+export const editedTile = (tile: Tile, at: number): EditedTile => ({ id: `${at}`, was: at, drawn: at, tile: bare(tile) })
 
-/** Put a tile on a board that is there, in place of the one *at* or after the last, as the file is now. A draft of the board stays one. */
+/** What a new file has to be told of *filters*. One that is there keeps its own. */
+export const savedFilters = ({ digest, filters }: Dashboard): Pick<SavedDashboard, 'filters'> =>
+  digest === null ? { filters: Object.fromEntries(filters.map(({ column, pick }) => [column, pick])) } : {}
+
+/** Put a tile on a dashboard that is there, in place of the one *at* or after the last, as the file is now. An edit of the dashboard stays one. */
 export const usePin = () =>
-  useMutation({
-    mutationFn: async ({ name, at, of }: { name: string; at: number | null; of: (board: Dashboard) => Tile }) => {
-      const board = await dashboard(name, new URLSearchParams())
-      const tiles = board.tiles.map((tile, was) => ({ was, tile: bare(tile) }) as Board['tiles'][number])
-      const tile = of(board)
+  useSend(
+    async ({ name, at = null, tile: tileFor }: { name: string; at?: number | null; tile: (dashboard: Dashboard) => Tile }) => {
+      const dashboard = await getDashboard(name, new URLSearchParams())
+      const tiles = dashboard.tiles.map((tile, was) => ({ was, tile: bare(tile) }) as SavedDashboard['tiles'][number])
+      const tile = tileFor(dashboard)
       if (at !== null && tiles[at]) tiles[at] = { was: at, tile }
       else tiles.push({ was: null, tile })
-      const { digest } = await save(name, { digest: board.digest, title: board.title, description: board.description, ...filed(board), tiles })
-      const draft = drafts.get(boardFile(name)) as Draft | undefined
-      if (draft?.digest !== board.digest) return
-      const pinned = (sketch: Sketch): Sketch => ({
-        ...sketch,
+      const { digest } = await putDashboard(name, { digest: dashboard.digest, title: dashboard.title, description: dashboard.description, ...savedFilters(dashboard), tiles })
+      const edit = edits.get(dashboardFile(name)) as DashboardEdit | undefined
+      if (edit?.digest !== dashboard.digest) return
+      const pinned = (one: EditedDashboard): EditedDashboard => ({
+        ...one,
         tiles:
-          tiles.length > board.tiles.length
-            ? [...sketch.tiles, placed(tile, tiles.length - 1)]
-            : sketch.tiles.map((one) => (one.of === at ? { ...one, tile: { ...tile, title: one.tile.title, description: one.tile.description, place: one.tile.place } } : one)),
+          tiles.length > dashboard.tiles.length
+            ? [...one.tiles, editedTile(tile, tiles.length - 1)]
+            : one.tiles.map((other) => (other.drawn === at ? { ...other, tile: { ...tile, title: other.tile.title, description: other.tile.description, place: other.tile.place } } : other)),
       })
-      const next: Draft = { ...draft, digest, past: draft.past.map(pinned), now: pinned(draft.now), next: draft.next.map(pinned) }
-      drafts.set(boardFile(name), next)
+      const next: DashboardEdit = { ...edit, digest, past: edit.past.map(pinned), now: pinned(edit.now), next: edit.next.map(pinned) }
+      edits.set(dashboardFile(name), next)
     },
-    onSettled: after(() => reread('dashboard')),
-  })
-
-export const useDashboard = (name: string, chosen: URLSearchParams) =>
-  useQuery({
-    queryKey: ['dashboard', name, chosen.toString()],
-    queryFn: () => dashboard(name, chosen),
-    enabled: name !== '',
-    placeholderData: (before, query) => (query?.queryKey[1] === name ? before : undefined),
-  })
-
-/** What a case was given otherwise than the first, and what came of it. */
-export interface Differing {
-  inputs: Given[]
-  quantities: Move[]
-  prices: Move[]
-}
-/** What makes each of *cases* differ from the first of them. */
-export const useDifferences = (cases: string[]) =>
-  useQuery({
-    queryKey: ['differences', cases],
-    queryFn: () => call<{ first: string | null; others: Record<string, Differing> }>(`differences?${new URLSearchParams(cases.map((one) => ['case', one]))}`),
-    enabled: cases.length > 0,
-    placeholderData: (before) => before,
-  })
-
-export const useCompare = (one: string, other: string) =>
-  useQuery({
-    queryKey: ['compare', one, other],
-    queryFn: () => call<Comparison>(`compare?${new URLSearchParams({ one, other })}`),
-    enabled: one !== '' && other !== '',
-  })
-
-/** The model that a case was solved by, or that of the project, for none. */
-export const useModel = (of: string) => useQuery({ queryKey: ['model', of], queryFn: () => call<Model>(of ? `model/${encodeURIComponent(of)}` : 'model') })
+    () => refreshAfter('dashboard'),
+  )
 
 /** A file of the project as it is written. */
-export interface Text extends Unsaved {
+export interface Text extends Edit {
   text: string
 }
-const typedAt = (file: string) => `files/${file.split('/').map(encodeURIComponent).join('/')}`
+const pathOf = (file: string) => `files/${file.split('/').map(encodeURIComponent).join('/')}`
 /** The files that can be typed into: the model, how it is solved, and its tables. */
-export const useFiles = () => useQuery({ queryKey: ['files'], queryFn: () => call<string[]>('files') })
-export const useText = (file: string) => useQuery({ queryKey: ['text', file], queryFn: () => call<Text>(typedAt(file)) })
-export const useSaveText = (file: string) =>
-  useMutation({ mutationFn: (typed: Text) => call<{ digest: string }>(typedAt(file), post(typed, 'PUT')), onSettled: after(() => reread('text')) })
+export const useFiles = () => useGet<string[]>(['files'])
+export const useText = (file: string) => useGet<Text>(['text', file], pathOf(file))
+export const useSaveText = (file: string) => useSend((text: Text) => call<{ digest: string }>(pathOf(file), post(text, 'PUT')), () => refreshAfter('text'))
 
-export type Answer = Table & Pick<Drawing, 'places'> & { more: boolean; problem: string | null; labels: Labels }
-export const useSelect = () =>
-  useMutation({ mutationFn: (asked: { sql: string; tile: Tile | null }) => call<Answer>('query', post(asked)) })
+export type QueryAnswer = Table & Pick<DrawnRows, 'places'> & { more: boolean; problem: string | null; labels: Labels }
+export const useSql = () => useMutation({ mutationFn: (query: { sql: string; tile: Tile | null }) => call<QueryAnswer>('query', post(query)) })
 
 export const useSaveSolving = () =>
-  useMutation({ mutationFn: (asked: Pick<Solving, 'digest' | 'arguments'>) => call<{ digest: string }>('solving', post(asked, 'PUT')), onSettled: after(() => reread('solving')) })
-
-/** Solve each of what is *asked* on its own, one after another. */
-export const useSolve = () =>
-  useMutation({
-    mutationFn: (asked: Select[]) => Promise.all(asked.map((select) => call<Job>('jobs', post({ select })))),
-    onSettled: after(() => client.invalidateQueries({ queryKey: ['jobs'] })),
-  })
-
-export const useCancel = () =>
-  useMutation({
-    mutationFn: (job: number) => call<void>(`jobs/${job}`, { method: 'DELETE' }),
-    onSettled: after(() => client.invalidateQueries({ queryKey: ['jobs'] })),
-  })
+  useSend((solving: Pick<Solving, 'digest' | 'arguments'>) => call<{ digest: string }>('solving', post(solving, 'PUT')), () => refreshAfter('solving'))
+/** Solve each of *selects* on its own, one after another. */
+export const useSolve = () => useSend((selects: Select[]) => Promise.all(selects.map((select) => call<Job>('jobs', post({ select })))), () => reread('jobs'))
+export const useCancel = () => useSend((job: number) => call<void>(`jobs/${job}`, { method: 'DELETE' }), () => reread('jobs'))

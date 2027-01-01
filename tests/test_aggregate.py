@@ -1,4 +1,4 @@
-"""Numbers put together are what a plain loop over the archive's rows makes of them, however a tile asks for it."""
+"""Aggregated numbers are what a plain loop over the archive's rows makes of them, however a tile asks for it."""
 
 import random
 from collections import defaultdict
@@ -90,7 +90,7 @@ def seasons(request, tmp_path_factory: pytest.TempPathFactory) -> tuple[Project,
     return project, runs
 
 
-def taken_apart(runs: Path, name: str) -> tuple[list[str], Rows]:
+def terms_of(runs: Path, name: str) -> tuple[list[str], Rows]:
     """The terms of ``balance`` and of ``carried``, by hand."""
     entries = ['primal.p', 'primal.fed', 'source.load', 'primal.store']
     p, fed, load, store = (archived(runs, table)[1] for table in entries)
@@ -128,7 +128,7 @@ def archived(runs: Path, table: str) -> tuple[list[str], Rows]:
         return [dim for dim in dims if dim != 'season'], summed
     schema, name = table.split('.')
     if schema == 'terms':
-        return taken_apart(runs, name)
+        return terms_of(runs, name)
     folder = 'sources' if schema == 'source' else f'answer/{schema}'
     found: Rows = {}
     for file in runs.glob(f'*/{folder}/{name}.parquet'):
@@ -206,7 +206,7 @@ def put(dims: list[str], rows: Rows, tile: dict) -> Rows:
 
 
 def changed(dims: list[str], rows: Rows, tile: dict, rate: bool) -> Rows:
-    """The numbers of *tile* less those of the scenario it is held against, one that is nowhere being a zero but for a price."""
+    """The numbers of *tile* less those of the scenario it is compared with, one that is nowhere being a zero but for a price."""
     apart = tile | {'drawn': ['scenario', *tile['drawn']], 'at': tile['at'] | {'scenario': CASES}}
     numbers = put(dims, rows, apart)
     (other,) = {*CASES} - {tile['against']}
@@ -308,10 +308,10 @@ def test_a_duration_curve_is_true_at_every_point_it_has(seasons, table: str):
     for _ in range(20):
         lasting = pick.choice([['time'], ['season', 'time'], ['time', 'season']])
         rest = pick.sample([dim for dim in dims if dim not in lasting], len(dims) - len(lasting))
-        put_together = {
+        aggregations = {
             dim: pick.choice(['sum', 'mean', 'max', 'min']) for dim in rest if dim not in ('scenario', 'season')
         }
-        over = {dim: how for dim, how in put_together.items() if pick.random() < 0.6}
+        over = {dim: how for dim, how in aggregations.items() if pick.random() < 0.6}
         shown = [dim for dim in rest if dim not in over]
         at = {dim: pick.choice(LABELS[dim]) for dim in shown[2:]}
         ends = {'time': ['2030-01-02', '2030-01-02']} if pick.random() < 0.3 else {}
@@ -386,17 +386,17 @@ def drawn(seasons: tuple[Project, Path], **tile: object) -> dict:
         pytest.param({'show': 'load', 'mark': 'line', 'duration': ['season', 'time'], 'lasts': 'days', 'at': {'scenario': 'base'}}, 'Sorted from the highest, over season (2) and time (60), each for as long as days says.', id='a duration curve'),
         pytest.param({'show': 'p', 'mark': 'line', 'duration': ['time'], 'at': {'scenario': 'base', 'season': 'winter'}, 'range': {'time': ['2030-01-02', '2030-01-02']}, 'over': {'unit': 'sum'}}, 'Added up over unit (4), then sorted from the highest, over time (24 of 60). At season winter and time 2030-01-02 to 2030-01-02.', id='a duration curve of a sum'),
         pytest.param({'show': 'load', 'x': 'time.hour', 'at': {'scenario': 'base'}, 'over': {'season': 'mean'}}, 'The average over season (2) and each hour of the day.', id='an average day'),
-        pytest.param({'show': 'p', 'x': 'time.hour', 'at': {'scenario': 'base', 'season': 'winter'}, 'over': {'unit': 'mean'}}, 'The average over unit (4) and each hour of the day. At season winter.', id='what is put together whole comes first'),
+        pytest.param({'show': 'p', 'x': 'time.hour', 'at': {'scenario': 'base', 'season': 'winter'}, 'over': {'unit': 'mean'}}, 'The average over unit (4) and each hour of the day. At season winter.', id='what is aggregated whole comes first'),
         pytest.param({'show': 'load', 'mark': 'cells', 'x': 'time', 'y': 'time.hour', 'every': {'time': 'day'}, 'at': {'scenario': 'base', 'season': 'winter'}}, 'The average over each hour of each day. At season winter.', id='a day beside a day'),
         pytest.param({'show': 'load', 'mark': 'cells', 'x': 'time.month', 'y': 'time.weekday', 'at': {'scenario': 'base', 'season': 'winter'}, 'over': {'time': 'max'}}, 'The highest over each month of the year and weekday. At season winter.', id='two parts'),
         pytest.param({'show': 'store', 'x': 'season', 'over': {'time': 'mean', 'scenario': 'max'}}, 'The average over time (60), then the highest over scenario (2).', id='over the scenarios'),
     ],
 )  # fmt: skip
 def test_a_tile_says_what_was_done(seasons, tile: dict, said: str):
-    assert drawn(seasons, **tile)['said'] == said
+    assert drawn(seasons, **tile)['aggregation'] == said
 
 
-def test_nothing_put_together_is_no_row_rather_than_an_empty_one(seasons):
+def test_nothing_aggregated_is_no_row_rather_than_an_empty_one(seasons):
     tile = {'show': 'cost', 'mark': 'table', 'at': {'unit': ['oil']}, 'over': {'unit': 'sum', 'scenario': 'max'}}
     assert drawn(seasons, **tile)['rows'].is_empty(), 'no unit is called oil'
 
@@ -434,7 +434,7 @@ NOT_WHOLE = 'The first and the last day of time are not whole, so less is added 
 )  # fmt: skip
 def test_what_a_reader_has_to_know(seasons, tile: dict, mind: list[str]):
     at = {'scenario': 'base'} | tile.get('at', {})
-    assert drawn(seasons, **{'mark': 'bar'} | tile | {'at': at})['mind'] == mind
+    assert drawn(seasons, **{'mark': 'bar'} | tile | {'at': at})['notes'] == mind
 
 
 def test_a_number_goes_in_steps_from_its_first_label(solved):
@@ -446,7 +446,7 @@ def test_a_number_goes_in_steps_from_its_first_label(solved):
     load = rows.filter(pl.col('year') == 2030, pl.col('day') == 'winter').sort('hour')['value'].to_list()
     assert found['rows']['hour'].to_list() == [0, 6, 12, 18]
     assert found['rows']['value'].to_list() == pytest.approx([sum(load[at : at + 6]) for at in range(0, 24, 6)])
-    assert found['mind'] == [], 'every step is whole'
+    assert found['notes'] == [], 'every step is whole'
     kept = [hour for hour in range(24) if hour not in (7, 8)]
     found = drawn(
         (project, runs),
@@ -457,15 +457,15 @@ def test_a_number_goes_in_steps_from_its_first_label(solved):
         over={'hour': 'sum'},
         at=at | {'hour': kept},
     )
-    assert found['mind'] == ['Not every step of 6 has as many labels of hour, so less is added up at some.']
+    assert found['notes'] == ['Not every step of 6 has as many labels of hour, so less is added up at some.']
 
 
 def test_what_a_sweep_hands_on_is_a_stock_along_it(solved):
     """The fleet of 2030 stands in 2035 too, so four years of it added up is no fleet."""
     at, over = {'scenario': 'base'}, {'year': 'sum'}
-    assert 'stock along year' in drawn(solved, show='total', mark='bar', x='generator', at=at, over=over)['mind'][0]
-    assert 'stock' not in str(drawn(solved, show='emissions', mark='table', at=at, over=over)['mind'])
-    assert drawn(solved, show='existing', mark='bar', x='generator', at=at)['mind'] == [
+    assert 'stock along year' in drawn(solved, show='total', mark='bar', x='generator', at=at, over=over)['notes'][0]
+    assert 'stock' not in str(drawn(solved, show='emissions', mark='table', at=at, over=over)['notes'])
+    assert drawn(solved, show='existing', mark='bar', x='generator', at=at)['notes'] == [
         'This is what the first year starts from. Each later one takes it from total.'
     ], 'the data has the first year alone'
 
@@ -503,17 +503,17 @@ def test_a_typical_day_counts_as_often_as_it_stands_for(solved):
     ],
 )  # fmt: skip
 def test_what_is_offered_in_place_of_a_number_that_counts_each_label_once_has_nothing_to_mind(seasons, tile: dict):
-    """A click on it leaves the rest of the tile as it is, but for a dimension that the expression has put together."""
+    """A click on it leaves the rest of the tile as it is, but for a dimension that the expression has aggregated."""
     tile = {'x': 'scenario', 'mark': 'bar'} | tile
     found = drawn(seasons, **tile)
     if tile['show'] in ('days * p', 'terms.balance'):
-        assert 'instead' not in found, 'nothing does better'
+        assert found['instead'] is None, 'nothing does better'
         return
     instead = found['instead']
     over = {dim: how for dim, how in tile['over'].items() if f'over={dim}' not in instead}
     better = drawn(seasons, **tile | {'show': instead, 'over': over})
-    assert 'instead' not in better, instead
-    assert not any('counts' in words for words in better['mind']), better['mind']
+    assert better['instead'] is None, instead
+    assert not any('counts' in words for words in better['notes']), better['notes']
     assert better['rows']['value'].to_list() != pytest.approx(found['rows']['value'].to_list())
 
 
@@ -523,7 +523,7 @@ def test_labels_that_all_count_once_are_nothing_to_mind(dispatch, tmp_path):
     solve(project, only('base'), runs=tmp_path / 'runs')
     tile = {'show': 'p', 'mark': 'bar', 'x': 'unit', 'at': {'scenario': 'base'}, 'over': {'time': 'sum'}}
     found = drawn((project, tmp_path / 'runs'), **tile)
-    assert (found['mind'], found['measured']) == ([], 'MWh'), 'and added up it is in what the hours are in'
+    assert (found['notes'], found['derived_unit']) == ([], 'MWh'), 'and added up it is in what the hours are in'
 
 
 @pytest.mark.parametrize(
@@ -544,7 +544,9 @@ def test_a_map_has_the_places_and_whether_a_size_says_something(seasons, tile: d
     assert {row['season'] for row in found['rows'].to_dicts()} == {'winter', 'summer'}, (
         'and has its numbers all the same'
     )
-    assert found['rate'] is rate
+    assert found['is_rate'] is rate
+    bars = drawn(seasons, mark='bar', x='season', at={'scenario': 'base'}, **tile)
+    assert bars['is_rate'] is False, 'the bars of a price start at zero and have a legend, as all others'
 
 
 @pytest.mark.parametrize(
@@ -594,7 +596,7 @@ def test_a_map_without_its_places_is_a_problem_of_its_own(seasons):
 
 def test_a_dimension_says_whether_it_has_places(seasons):
     project, runs = seasons
-    placed = {one['name']: one['placed'] for one in entries.read(project, runs)['dimensions']}
+    placed = {one['name']: one['has_places'] for one in entries.read(project, runs)['dimensions']}
     assert placed == {'season': True, 'time': False, 'unit': False}
 
 
@@ -617,13 +619,13 @@ def test_the_parts_of_a_time_come_in_the_order_of_the_calendar(seasons):
 )  # fmt: skip
 def test_what_a_reader_has_to_know_of_a_duration_curve(seasons, tile: dict, mind: list[str], lasting: str):
     found = drawn(seasons, mark='line', **tile | {'at': {'scenario': 'base'} | tile['at']})
-    assert (found['mind'], found['lasting']) == (mind, lasting)
+    assert (found['notes'], found['duration_unit']) == (mind, lasting)
 
 
 def test_the_hours_of_typical_days_come_to_a_year(solved):
     tile = {'show': 'load', 'mark': 'line', 'duration': ['hour', 'day'], 'at': {'scenario': 'base', 'year': 2030}}
     found = drawn(solved, **tile, lasts='weight')
-    assert (found['rows']['duration'].max(), found['lasting'], found['mind']) == (8760, 'h', [])
+    assert (found['rows']['duration'].max(), found['duration_unit'], found['notes']) == (8760, 'h', [])
 
 
 @pytest.mark.parametrize('scale', [1e-9, 1.0, 1e9])
@@ -657,9 +659,9 @@ def test_a_curve_says_what_would_say_how_long_a_label_lasts(dispatch, tmp_path):
     solve(project, only('base'), runs=tmp_path / 'runs')
     curve = {'show': 'load', 'mark': 'line', 'duration': ['time'], 'at': {'scenario': 'base'}}
     blind = drawn((project, tmp_path / 'runs'), **curve)
-    assert 'Say so with lasts: hours.' in blind['mind'][-1]
+    assert 'Say so with lasts: hours.' in blind['notes'][-1]
     told = drawn((project, tmp_path / 'runs'), **curve, lasts='hours')
-    assert (told['mind'], told['lasting']) == ([], 'h')
+    assert (told['notes'], told['duration_unit']) == ([], 'h')
     assert told['rows']['duration'].max() == 2 * blind['rows']['duration'].max()
 
 
@@ -696,7 +698,7 @@ def test_a_weight_that_differs_between_years_counts_in_its_own(pathway, tmp_path
     assert whole['value'].item() == pytest.approx(sum(want.values())), 'each year with its own days'
     curve = {'show': 'load', 'mark': 'line', 'duration': ['day', 'hour'], 'lasts': 'weight', 'at': {'scenario': 'base'}}
     mixed = drawn((project, runs), **curve, over={'year': 'mean'})
-    assert mixed['problem'].startswith("'weight' differs from year to year, which is put together before")
+    assert mixed['problem'].startswith("'weight' differs from year to year, which is aggregated before")
     assert 'rows' in drawn((project, runs), **curve, color='year')
 
 
@@ -720,9 +722,9 @@ UNITED = '{p: MW, load: GW, spend: EUR/h, yearly: MW, store: MWh, share: 1, dual
 def test_a_sum_over_time_changes_the_unit(seasons, tmp_path, tile: dict, days: str, unit: str, said: str):
     tile = {'mark': 'bar'} | tile | {'at': {'scenario': 'base'} | tile.get('at', {})}
     found = drawn(measured(seasons, tmp_path, f', days: {days}'), **tile)
-    assert found['measured'] == unit
-    assert found['said'].endswith(said) if said else 'become' not in found['said']
-    assert not any("'units'" in one for one in found['mind'])
+    assert found['derived_unit'] == unit
+    assert found['aggregation'].endswith(said) if said else 'become' not in found['aggregation']
+    assert not any("'units'" in one for one in found['notes'])
 
 
 def test_a_unit_is_left_out_where_the_project_does_not_say_enough(seasons, tmp_path):
@@ -731,8 +733,8 @@ def test_a_unit_is_left_out_where_the_project_does_not_say_enough(seasons, tmp_p
     write(project.root, {'units.yaml': (UNITED % '').replace(', time: h', '')})
     at, over = {'scenario': 'base', 'season': 'winter'}, {'time': 'sum'}
     found = drawn((Project(project.root), runs), show='load', mark='table', at=at, over=over)
-    assert found['measured'] == ''
-    assert found['mind'] == [
+    assert found['derived_unit'] == ''
+    assert found['notes'] == [
         'load is in GW. What it is in once it is added up over time is not known, because units.yaml has nothing for time.'
     ]
 

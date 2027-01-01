@@ -119,12 +119,12 @@ def test_a_slice_starts_from_the_one_before_or_from_nothing(dispatch, tmp_path: 
     ],
 )  # fmt: skip
 def test_a_dimension_stands_apart_where_the_model_ties_no_two_of_its_labels(dispatch, added_to: dict, first: list[str]):
-    assert [one['name'] for one in choices(dispatch(added_to)) if one['apart']] == first
+    assert [one['name'] for one in choices(dispatch(added_to)) if one['independent']] == first
 
 
 def test_those_that_stand_apart_come_first_and_then_those_with_an_order():
     projects = Path(__file__).parent.parent / 'projects'
-    found = {name: [(one['name'], one['apart']) for one in choices(Project(projects / name))] for name in ('pathway', 'regions')}  # fmt: skip
+    found = {name: [(one['name'], one['independent']) for one in choices(Project(projects / name))] for name in ('pathway', 'regions')}  # fmt: skip
     assert found == {
         'pathway': [('scenario', True), ('year', False), ('day', False), ('hour', False), ('generator', False)],
         'regions': [('scenario', True), ('bus', True), ('snapshot', False), ('tech', False)],
@@ -157,7 +157,7 @@ def test_a_part_of_an_ordered_dimension_is_from_one_label_to_another(
     dispatch, typed: str, written: list[str], many: int
 ):
     project = dispatch(DAYS)
-    question = runs.ask(project, runs.selected([f'time={typed}']))
+    question = runs.ask(project, runs.parse([f'time={typed}']))
     assert (question.select, question.sources['time'].height) == ({'time': written}, many)
     assert runs.ask(project, question.select).name == question.name, 'and what is written down asks the same'
 
@@ -172,12 +172,12 @@ def test_a_part_of_an_ordered_dimension_is_from_one_label_to_another(
 )  # fmt: skip
 def test_a_stretch_has_two_ends_that_there_are(dispatch, typed: str, told: str):
     with pytest.raises(ProjectError, match=told):
-        runs.ask(dispatch(DAYS), runs.selected([f'time={typed}']))
+        runs.ask(dispatch(DAYS), runs.parse([f'time={typed}']))
 
 
 def test_labels_without_an_order_are_written_one_by_one(dispatch):
     project = dispatch({})
-    spec, sources = project.spec, runs.sources_of(project)
+    spec, sources = project.spec, runs.sources(project)
     assert source.shortened(spec, sources, 'scenario', ['base..peak']) == ['base', 'impossible', 'peak'], 'every one, by its name'  # fmt: skip
 
 
@@ -186,7 +186,7 @@ def test_what_is_compared_is_named_label_by_label(dispatch, tmp_path: Path):
     solve(project, {'time': ['2030-01-02'], 'scenario': ['base']}, runs=tmp_path / 'runs')
     day = [f'2030-01-02 {hour}:00:00' for hour in ('00', '08', '16')]
     assert [*runs.cases(project, tmp_path / 'runs')] == [f'{hour} scenario=base' for hour in day], 'a case for each'
-    assert runs.checked(project, {'time': ['2030-01-02']}) == {'time': day}, (
+    assert runs.normalized(project, {'time': ['2030-01-02']}) == {'time': day}, (
         'so a page can tell which of them is solved'
     )
 

@@ -9,7 +9,7 @@ const slow = { timeout: 30_000 }
 const region = (page: Page, name: string) => page.getByRole('region', { name, exact: true })
 const tab = (page: Page, name: string) => page.getByRole('navigation', { name: 'Pages' }).getByRole('link', { name, exact: true })
 const tick = (page: Page, name: string) => page.getByRole('button', { name: `Compare ${name}`, exact: true })
-const three = '/#/boards/overview?case=base&case=carbon_cap&case=cheap_solar'
+const three = '/#/dashboards/overview?case=base&case=carbon_cap&case=cheap_solar'
 
 interface Move {
   tile: { show: string }
@@ -35,7 +35,7 @@ test('what a case moves most opens as the chart that has that very number', asyn
   const { others } = await (await request.get('/api/differences?case=base&case=carbon_cap')).json()
   const [move] = others.carbon_cap.quantities as [Move]
   const name = move.tile.show.split('.')[1]!
-  await page.goto('/#/boards/overview?case=base&case=carbon_cap')
+  await page.goto('/#/dashboards/overview?case=base&case=carbon_cap')
   await region(page, 'carbon_cap beside base').getByRole('link', { name, exact: true }).click(slow)
   await expect(page.getByRole('heading', { name, level: 1 })).toBeVisible()
   await page.getByRole('button', { name: 'Table', exact: true }).click()
@@ -68,7 +68,7 @@ test('what the reader ticks goes along to the other pages, and what the page tic
   await tab(page, 'Explore').click()
   await expect(tick(page, 'carbon_cap')).toHaveAttribute('aria-pressed', 'true')
   await expect(tick(page, 'cheap_solar'), 'a chart starts with two').toHaveAttribute('aria-pressed', 'false')
-  await tab(page, 'Boards').click()
+  await tab(page, 'Dashboards').click()
   await expect(tick(page, 'cheap_solar')).toHaveAttribute('aria-pressed', 'true')
   await tick(page, 'base').click()
   await tab(page, 'Explore').click()
@@ -109,13 +109,13 @@ test('an overview that names no tile has the usual ones, and names them once it 
   expect((await read()).tiles.map((tile: { summary: string }) => tile.summary)).toEqual(['figures', 'differences'])
   await page.goto(`${year}/`)
   await expect(region(page, 'dear_gas beside base').getByRole('row', { name: /^spend gas/ })).toContainText('+50.0%', slow)
-  await page.getByRole('textbox', { name: 'Title of the board' }).fill('Our year')
+  await page.getByRole('textbox', { name: 'Title of the dashboard' }).fill('Our year')
   await page.getByRole('button', { name: 'Move Key figures' }).press('ArrowDown')
   await page.getByRole('button', { name: 'Save', exact: true }).click()
   await expect(page.getByText('Your changes are not in')).toHaveCount(0)
   const { title, digest, filters, tiles } = await read()
   expect([title, typeof digest]).toEqual(['Our year', 'string'])
   expect(tiles.map((tile: { summary: string }) => tile.summary)).toEqual(['differences', 'figures'])
-  expect((await (await request.get(`${year}/api/project`)).json()).by, 'the file still says what it compares').toBe('scenario')
+  expect((await (await request.get(`${year}/api/project`)).json()).compared, 'the file still says what it compares').toBe('scenario')
   expect(filters, 'and is cut by the same').toMatchObject([{ column: 'scenario', pick: 'many' }])
 })

@@ -80,13 +80,13 @@ test('a drag over a curve does nothing, because its hours are not beside each ot
   await expect(page.locator('main .zoom')).toHaveCount(0)
 })
 
-test('a curve goes to a board, comes back to the explorer, and its numbers are three columns', async ({ page, request }) => {
+test('a curve goes to a dashboard, comes back to the explorer, and its numbers are three columns', async ({ page, request }) => {
   const tile = { title: 'Sorted price', show: 'dual(balance) / weight', mark: 'line', duration: ['hour', 'day'], lasts: 'weight', color: 'scenario', at: { year: 2045 } }
   const body = { digest: null, title: 'Sorted', filters: { scenario: 'many' }, tiles: [{ tile }] }
   expect((await request.put('/api/dashboards/sorted', { data: body })).ok()).toBe(true)
   const [{ duration, x }] = (await (await request.get('/api/dashboards/sorted')).json()).tiles
   expect([duration, x]).toEqual([['hour', 'day'], null])
-  await page.goto('/#/boards/sorted?case=base&case=carbon_cap')
+  await page.goto('/#/dashboards/sorted?case=base&case=carbon_cap')
   const region = page.getByRole('region', { name: 'Sorted price', exact: true })
   await expect(region.locator('figure svg path[stroke-width="2"]')).toHaveCount(2)
   await region.getByRole('button', { name: 'Table', exact: true }).click()
@@ -99,12 +99,12 @@ test('a curve goes to a board, comes back to the explorer, and its numbers are t
 test.describe('of a year', () => {
   test.use({ baseURL: 'http://localhost:8766' })
   test('8,760 hours of every scenario are one curve each, that is there at once', async ({ page, request }) => {
-    await page.goto('/#/boards/year')
+    await page.goto('/#/dashboards/year')
     const region = page.getByRole('region', { name: 'Price, from the highest hour', exact: true })
     await region.scrollIntoViewIfNeeded()
     await expect(region.locator('figure svg path[stroke-width="2"]').first()).toBeVisible()
-    const { rows, lasting } = await (await request.post('/api/tile', { data: { tile: { title: 't', show: 'load', mark: 'line', duration: ['snapshot'], lasts: 'hours', over: { bus: 'sum' }, at: { scenario: 'base' } } } })).json()
-    expect([rows.at(-1).duration, lasting]).toEqual([8760, 'h'])
+    const { rows, duration_unit } = await (await request.post('/api/tile', { data: { tile: { title: 't', show: 'load', mark: 'line', duration: ['snapshot'], lasts: 'hours', over: { bus: 'sum' }, at: { scenario: 'base' } } } })).json()
+    expect([rows.at(-1).duration, duration_unit]).toEqual([8760, 'h'])
     expect(rows.length, 'as many points as a chart has pixels for').toBeLessThan(802)
   })
 })

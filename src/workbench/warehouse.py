@@ -1,29 +1,26 @@
-"""SQL over every case, and the check that holds a view to the spec before any run exists.
+"""SQL over every case, and the check of a view against the spec before any run exists.
 
 A query sees these tables. Each says which case a row is of in its first
-column, which has the name of what the overview compares, such as
-``scenario``, or else ``run``:
+column, which has the name of the compared dimension, or else ``run``:
 
     cases                      one row per case, for the run that answered it last: archive, status, answered, together
     records                    one row per solve, so per slice of a sweep: termination_condition, objective, solved_at
     primal.<variable>          the dimensions and value
     dual.<constraint>          the same, for a shadow price
-    terms.<constraint>         the same, for each term of an equation, by its name in the column term
+    terms.<constraint>         the same, for each term of a balance, by its name in the column term
     expression.<name>          the same, for a named expression
     evaluate.<expression>      the same, for any other, as evaluate."sum(weight * p, over=day)"
     source.<name>              an input, as it was solved
     <view>                     a query under views/, by name
 
 A name without its schema is looked up in that order, duals apart: ``p`` is
-``primal.p``. In a sweep by label every answer also has the sweep's own column.
+``primal.p``. In a sweep by label every answer also has the column of its axis.
 Of a rolling horizon there is what each window decided for good, and nothing of
-what it only looked ahead at. Terms and expressions are worked out when they are
-first asked for.
+what it only looked ahead at.
 
-Where several labels of what is compared were solved as one, each of them has
-the rows of its own label, and those of an entry that does not tell them apart
-are there for each. ``cases`` says so in ``together``, and the objective, which
-is that of all of them, is null.
+Where several compared labels were solved as one, an entry that does not tell
+them apart is there for each. ``cases`` says so in ``together``, and the
+objective, which is that of all of them, is null.
 """
 
 from __future__ import annotations
@@ -39,19 +36,16 @@ from pathlib import Path
 
 import duckdb
 import polars as pl
-from mathspec import program
 
-from workbench import maths, nature, source, sql, terms
-from workbench.maths import MATHS
+from workbench import computed, source, sql, terms
+from workbench.model import Model
+from workbench.nature import EVALUATE, Nature
 from workbench.project import Project, ProjectError, is_name
-from workbench.runs import Case, Model, cases, key, nothing, ordered, said
+from workbench.runs import Case, as_text, cases, key, no_run, ordered
+from workbench.terms import TERMS, Term
 from workbench.units import Units
 
 SCHEMAS = {'primal': 'answer/primal', 'dual': 'answer/dual', 'expression': 'answer/expression', 'source': 'sources'}
-#: The schema of the terms of each balance, which are worked out from an answer, and are in none.
-TERMS = 'terms'
-#: Every schema whose tables are worked out, with the folder that keeps them below the runs.
-WORKED_OUT = {TERMS: terms.KEPT, MATHS: maths.KEPT}
 #: Which window of a rolling horizon decides what, in the archive of one.
 HORIZON = 'answer/horizon.parquet'
 #: Where a name without its schema is looked up, in order.
@@ -62,8 +56,8 @@ WHOLE, NEAR = ('binary', 'integer'), 1e-6
 SECONDS = 30
 #: The file a row is from, and the archive that is in, by names that no spec can give a dimension.
 FILE, ARCHIVE = sql.name('its file'), sql.name('its archive')
-#: The table that says which cases an archive has, with the label of each that has one.
-NAMED = sql.name('its cases')
+#: The table of the cases that each archive has, with the label of each that has one.
+OF_ARCHIVE = sql.name('its cases')
 RECORDS = {'termination_condition': pl.String, 'objective': pl.Float64, 'solved_at': pl.Datetime('us', 'UTC')}
 CASES = {'archive': pl.String, 'status': pl.String, 'answered': pl.Boolean, 'together': pl.Int64, 'select': pl.String, 'commit': pl.String, 'asked_at': pl.String}  # fmt: skip
 
@@ -96,32 +90,34 @@ class Warehouse:
         ProjectError: No run to query.
 
     Attributes:
-        by: The column that tells one case from another.
+        compared: The column that tells one case from another.
         cases: The cases it has, by the name each goes by.
-        order: All that the project has, solved or not, or those that were given.
+        order: All that the project has, solved or not, or those to read alone.
+        models: What each archive was solved by.
         slices: The column that tells the solves of each case apart that is a sweep, by the case.
     """
 
     def __init__(self, project: Project, runs: Path, among: Mapping[str, Case] | None = None) -> None:
-        self.project, self.runs, self.by = project, runs, project.by
+        self.project, self.runs, self.compared = project, runs, project.compared
         self.cases = cases(project, runs) if among is None else among
         if not self.cases:
-            raise nothing(runs)
+            raise no_run(runs)
         self.order = ordered(project, self.cases) if among is None else [*self.cases]
         self.archives = sorted({one.run.run for one in self.cases.values()})
         linked = [archive for one in self.archives if (archive := runs / one).is_symlink()]
-        self._con, self._defined, self._columns, self._told = _connection(runs, *linked), set(), {}, {}
-        self._worked_out: dict[str, dict[str, Path | None]] = {}
+        self.models = {one: Model.of_archive(runs / one) for one in self.archives}
+        self._con, self._defined, self._columns, self._rows_of = _connection(runs, *linked), set(), {}, {}
+        self._computed: dict[str, dict[str, Path | None]] = {}
         self._keys = {one: found for one in self.archives if (found := key(runs / one))}
         self.slices = {
             name: found
             for name, one in self.cases.items()
-            if (found := self._keys.get(one.run.run)) and found != self.by
+            if (found := self._keys.get(one.run.run)) and found != self.compared
         }
-        _create(self._con, 'cases', _cases(self.by, self.cases))
+        _create(self._con, 'cases', _cases(self.compared, self.cases))
         named = [(one.run.run, one.label, name, one.together) for name, one in self.cases.items()]
         columns = {'archive': pl.String, 'label': pl.String, 'name': pl.String, 'together': pl.Int64}
-        _create(self._con, NAMED, pl.DataFrame(named, schema=columns, orient='row'))
+        _create(self._con, OF_ARCHIVE, pl.DataFrame(named, schema=columns, orient='row'))
         self._con.execute(f'create view records as {self._records()}')
 
     def query(self, text: str, *, limit: int | None = None, seconds: float | None = None) -> pl.DataFrame:
@@ -139,25 +135,25 @@ class Warehouse:
         if seconds:
             timer.start()
         try:
-            asked = sql.statement(self._con, f'from {sql.name(text)}' if text in self.project.views else text)
-            _define(self._con, self.project, asked, self._stored, self._defined)
-            rows = self._con.sql(asked)
+            statement = sql.statement(self._con, f'from {sql.name(text)}' if text in self.project.views else text)
+            _define(self._con, self.project, statement, self._create_table, self._defined)
+            rows = self._con.sql(statement)
             return (rows if limit is None else rows.limit(limit)).pl()
         except duckdb.InterruptException as error:
             raise ProjectError(f'The query was stopped after {seconds:g} seconds') from error
         except duckdb.CatalogException as error:
-            raise ProjectError(self._no_such(error, asked)) from error
+            raise ProjectError(self._no_such(error, statement)) from error
         except duckdb.Error as error:
             raise ProjectError(str(error)) from error
         finally:
             timer.cancel()
 
-    def _no_such(self, error: duckdb.CatalogException, asked: str) -> str:
+    def _no_such(self, error: duckdb.CatalogException, statement: str) -> str:
         """What a query names that there is none of. For a table, that is with those there are."""
         missing = re.match(r'Catalog Error: Table with name (.+?) does not exist', str(error))
         if not missing:
             return str(error)
-        written = {name: f'{schema}.{name}' for schema, name in sql.tables(self._con, asked) if schema}
+        written = {name: f'{schema}.{name}' for schema, name in sql.tables(self._con, statement) if schema}
         entries = {
             f'{schema}.{file.stem}': None
             for schema, below in SCHEMAS.items()
@@ -166,18 +162,17 @@ class Warehouse:
         }
         balances = {
             f'{TERMS}.{name}': None
-            for one in self.archives
-            for model in [self._model(one)]
-            for name in model.spec.constraints.keys() - terms.refused(model.spec, model.sweep).keys()
+            for model in self.models.values()
+            for name in model.spec.constraints.keys() - terms.refused(model).keys()
         }
         there = ', '.join(['cases', 'records', *self.project.views, *entries, *sorted(balances)])
         return f"There is no table '{written.get(missing[1], missing[1])}'. The tables are: {there}"
 
-    def told(self, text: str) -> pl.DataFrame:
-        """The rows of *text*, asked once: for the few rows that every chart of a dimension needs again."""
-        if text not in self._told:
-            self._told[text] = self.query(text)
-        return self._told[text]
+    def query_once(self, text: str) -> pl.DataFrame:
+        """The rows of *text*, remembered: for the few rows that every chart of a dimension needs again."""
+        if text not in self._rows_of:
+            self._rows_of[text] = self.query(text)
+        return self._rows_of[text]
 
     def columns(self, table: str) -> pl.Schema:
         """The columns of a table, by its name with its schema.
@@ -186,19 +181,20 @@ class Warehouse:
             ProjectError: No run has it.
         """
         if table not in self._columns:
-            made = table.partition('.')[0] in WORKED_OUT
-            asked = self._unsolved(table) if made else f'from {sql.table(table)}'
-            self._columns[table] = self.query(asked, limit=0).schema
+            is_computed = table.partition('.')[0] in computed.SCHEMAS
+            self._columns[table] = self.query(
+                self._no_rows(table) if is_computed else f'from {sql.table(table)}', limit=0
+            ).schema
         return self._columns[table]
 
-    def named(self, show: str) -> str:
-        """The table that *show* names, as ``primal.p`` for ``p``, looked up as a query looks it up, or that it is the maths of.
+    def table(self, show: str) -> str:
+        """The table of *show*, as ``primal.p`` for ``p``, looked up as a query looks it up.
 
         Raises:
-            ProjectError: No run has it, it is no balance, or it is an expression that no run can work out.
+            ProjectError: No run has it, it is no balance, or it is an expression that no run can evaluate.
         """
         if not is_name(show) or show.startswith(f'{TERMS}.'):
-            table = show if is_name(show) else f'{MATHS}.{show}'
+            table = show if is_name(show) else f'{EVALUATE}.{show}'
             self.columns(table)
             return table
         for table in [show] if '.' in show else [f'{schema}.{show}' for schema in SEARCHED]:
@@ -209,59 +205,45 @@ class Warehouse:
             return table
         raise ProjectError(f"No run has '{show}' yet. Solve a model that declares it")
 
-    def _model(self, archive: str) -> Model:
-        return Model.of(self.runs / archive)
-
     def model(self, case: str) -> Model:
         """What *case* was solved by."""
-        return self._model(self.cases[case].run.run)
+        return self.models[self.cases[case].run.run]
 
-    def nature(self, case: str, table: str = '') -> nature.Nature:
-        """What the spec that *case* was solved with says of its entries, and of *table* where that is an expression."""
-        schema, _, text = table.partition('.')
-        if schema == MATHS and case in self._having(table):
-            return maths.written(self.model(case).written, text)
-        return nature.written(self.model(case).written)
-
-    def body(self, case: str, table: str) -> program.Expression | None:
-        """The maths of *table* in the spec of *case*, where it is an expression that this has."""
-        if table.startswith(f'{MATHS}.') and case not in self._having(table):
-            return None
+    def nature(self, case: str, table: str) -> Nature:
+        """What the spec of *case* says of its entries, and of *table* where that is an expression that it can evaluate."""
         model = self.model(case)
-        return maths.body(model.written, table, model.sweep)
+        return model.nature_of(table) if case in self.having(table) else model.nature
 
-    def unit(self, table: str, some: Iterable[str]) -> str | None:
-        """What *table* is in before any of its numbers are put together, as the spec of any of the cases *some* can tell."""
-        having = self._having(table) if table.startswith(f'{MATHS}.') else some
-        found = (
-            terms.unit(self.project.units, one.written, table, one.sweep)
-            for one in (self.model(case) for case in some if case in having)
-        )
+    def unit(self, table: str, some: Collection[str]) -> str | None:
+        """What *table* is in before it is aggregated, as the spec of any of the cases *some* can tell."""
+        able = (self.model(case) for case in self.having(table) if case in some)
+        found = (terms.unit(self.project.units, model, table) for model in able)
         return next((one for one in found if one), None)
 
     def dims(self, case: str, table: str) -> list[str]:
         """The dimensions of a parameter, or the columns of the labels of a dimension, in *case*."""
         name, spec = table.partition('.')[2], self.model(case).spec
         dims = spec.parameters[name].dims if name in spec.parameters else {name} & spec.dimensions.keys()
-        return [one for one in source.labels(spec, dims) if one != self.by]
+        return [one for one in source.label_columns(spec, dims) if one != self.compared]
 
-    def alike(self, table: str, some: Iterable[str]) -> str | None:
-        """What to say of *table* where it is an answer that does not tell the labels apart that were solved as one, in any of the cases *some*."""
+    def shared_note(self, table: str, some: Collection[str]) -> str | None:
+        """What to say of *table* where it does not tell labels apart that were solved as one, in any of the cases *some*."""
         together = [case for case in some if self.cases[case].together > 1 and not table.startswith('source.')]
-        if all(self.by in source.labels(self.model(case).spec, self._over(case, table)) for case in together):
+        models = [self.model(case) for case in self.having(table) if case in together]
+        if all(self.compared in source.label_columns(one.spec, self._dims(one, table)) for one in models):
             return None
         return (
-            f'{table.partition(".")[2]} does not tell one {self.by} from another. '
+            f'{table.partition(".")[2]} does not tell one {self.compared} from another. '
             f'Several were solved as one, so this is what it is for all of them together.'
         )
 
-    def _over(self, case: str, table: str) -> Iterable[str]:
-        """The dimensions of an answer in *case*, and nothing to miss where that does not have it."""
-        spec, (schema, _, name) = self.model(case).spec, table.partition('.')
-        if (body := self.body(case, table)) is not None:
+    def _dims(self, model: Model, table: str) -> Iterable[str]:
+        """The dimensions of an answer, and the one that is compared where *model* does not have it."""
+        built, (schema, _, name) = model.spec.program, table.partition('.')
+        if (body := model.body(table)) is not None:
             return body.dims
-        there = spec.program.variables if schema == 'primal' else spec.program.constraints
-        return there[name].dims if name in there else [self.by]
+        there = built.variables if schema == 'primal' else built.constraints
+        return there[name].dims if name in there else [self.compared]
 
     def labels(self, dim: str) -> str:
         """Where every label of *dim* is with its case, as SQL: with the dimension, or with the solves where it is what names a window."""
@@ -270,15 +252,15 @@ class Warehouse:
             return f'from source.{sql.name(dim)}'
         return 'from records'
 
-    def parts(self, name: str) -> list[terms.Part]:
+    def terms(self, name: str) -> list[Term]:
         """The terms of the constraint *name* in every case, each once, in the order a chart has them.
 
         Raises:
             ProjectError: No run has it, or it is no balance.
         """
         found = {}
-        for archive in self._archives(self._having(f'{TERMS}.{name}')):
-            for one in terms.parts(self.runs / archive, name, self._model(archive).sweep):
+        for archive in self._archives(self.having(f'{TERMS}.{name}')):
+            for one in terms.labelled(self.models[archive], name, self.runs / archive):
                 found.setdefault(one.name, one)
         return sorted(found.values(), key=lambda one: one.rank)
 
@@ -286,82 +268,76 @@ class Warehouse:
         """The archives of the cases *some*, each once."""
         return list(dict.fromkeys(self.cases[case].run.run for case in some))
 
-    def work_out(self, table: str, some: Collection[str]) -> None:
-        """Have what *table*, a balance taken apart or an expression, comes to in the cases *some*, which may take a second for each run that never had it.
+    def compute(self, table: str, some: Collection[str]) -> None:
+        """Evaluate *table*, a balance or an expression, in the cases *some*, which may take a second for each run that never had it.
 
         Raises:
-            ProjectError: None of them has it, or none can work it out.
+            ProjectError: None of them has it, or none can evaluate it.
         """
         schema, _, name = table.partition('.')
-        have = self._worked_out.setdefault(table, {})
-        lacking = [one for one in self._archives(self._having(table, some)) if one not in have]
-        for one in lacking:
-            have[one] = (
-                terms.kept(self.runs, one, name, self._model(one).sweep)
-                if schema == TERMS
-                else maths.kept(self.runs, one, name)
-            )
-        if not (files := [file.as_posix() for file in have.values() if file]):
-            what = f"take '{name}' apart at" if schema == TERMS else f"work out '{name}' at"
-            raise ProjectError(f'No run has a solution to {what}')
-        if twin := next((one for one in self._worked_out if one != table and one.lower() == table.lower()), None):
+        files = self._computed.setdefault(table, {})
+        missing = [one for one in self._archives(self.having(table, some)) if one not in files]
+        for one in missing:
+            files[one] = computed.read(self.runs, one, table, self.models[one])
+        if not any(files.values()):
+            raise ProjectError(f"No run has a solution to evaluate '{name}' at")
+        if twin := next((one for one in self._computed if one != table and one.lower() == table.lower()), None):
             raise ProjectError(
                 f"'{twin}' and '{table}' differ in the case of a letter alone, and SQL has one table for both"
             )
-        if lacking:
-            rows = self._cased(self._read(files, self.runs / WORKED_OUT[schema]))
-            self._con.execute(f'create or replace view {schema}.{sql.name(name)} as {rows}')
+        if missing:
+            rows = self._read([file.as_posix() for file in files.values() if file], self.runs / computed.FOLDER)
+            self._con.execute(f'create or replace view {schema}.{sql.name(name)} as {self._by_case(rows)}')
             self._defined.add((schema, name))
 
-    def _unsolved(self, table: str) -> str:
-        """The columns that *table* has, as SQL, before it is worked out for any run."""
+    def _no_rows(self, table: str) -> str:
+        """The columns that *table* has, as SQL, before it is evaluated for any run."""
         found = {}
-        for case in self._having(table):
-            model, body = self.model(case), self.body(case, table)
-            dims = model.spec.program.constraints[table.partition('.')[2]].dims if body is None else body.dims
-            if case in self.slices and not (model.sweep['each'] == 'window' and model.sweep['dim'] in dims):
+        for case in self.having(table):
+            model = self.model(case)
+            dims = self._dims(model, table)
+            if case in self.slices and not (model.axis['each'] == 'window' and model.axis['dim'] in dims):
                 found.setdefault(self.slices[case], 'records')
-            found |= {dim: f'source.{sql.name(dim)}' for dim in source.labels(model.spec, dims) if dim not in found}
-        found.pop(self.by, None)
+            columns = source.label_columns(model.spec, dims)
+            found |= {dim: f'source.{sql.name(dim)}' for dim in columns if dim not in found}
+        found.pop(self.compared, None)
         named = ''.join(f'(select {sql.name(dim)} from {of} limit 0) as {sql.name(dim)}, ' for dim, of in found.items())
         term = f"''::varchar as {terms.TERM}, " if table.startswith(f'{TERMS}.') else ''
-        return f"select ''::varchar as {sql.name(self.by)}, {named}{term}0::double as value"
+        return f"select ''::varchar as {sql.name(self.compared)}, {named}{term}0::double as value"
 
-    def _having(self, table: str, among: Collection[str] | None = None) -> list[str]:
-        """The cases, or those *among* them, that can work *table* out.
+    def having(self, table: str, some: Collection[str] | None = None) -> list[str]:
+        """The cases, or those among *some*, that can evaluate *table*, and all of them where a run stores it.
 
         Raises:
             ProjectError: None can, and this is why the last could not.
         """
         schema, _, name = table.partition('.')
-        found, why = {}, ProjectError(f"No run has a balance '{name}' yet. Solve a model that declares it")
-        some = [case for case in self.cases if among is None or case in among]
-        for one in self._archives(some):
-            model = self._model(one)
+        cases = [case for case in self.cases if some is None or case in some]
+        if schema not in computed.SCHEMAS or not cases:
+            return cases
+        able, why = set(), ProjectError(f"No run has a balance '{name}' yet. Solve a model that declares it")
+        for one in self._archives(cases):
+            model = self.models[one]
             if schema == TERMS and name not in model.spec.constraints:
                 continue
             try:
-                if schema == TERMS:
-                    terms.of(model.spec, name, model.sweep)
-                else:
-                    maths.read(model.written, name, model.sweep)
+                terms.of(model, name) if schema == TERMS else model.body(table)
+                able.add(one)
             except ProjectError as error:
                 why = error
-            else:
-                found[one] = True
-        if not found:
+        if not able:
             raise why
-        return [case for case in some if self.cases[case].run.run in found]
+        return [case for case in cases if self.cases[case].run.run in able]
 
     @cached_property
     def aliases(self) -> dict[str, str]:
         """The dimensions without a table of their own in any run, each with the one whose labels it takes."""
-        return {name: dim for one in self.cases for name, dim in self.nature(one).aliases.items()}
+        return {name: dim for model in self.models.values() for name, dim in model.nature.aliases.items()}
 
-    def _stored(self, schema: str, name: str) -> None:
-        """``<schema>.<name>`` over every case that has it, an alias being the labels of its dimension."""
-        if schema in WORKED_OUT:
-            self.work_out(f'{schema}.{name}', self.cases)
+    def _create_table(self, schema: str, name: str) -> None:
+        """Create ``<schema>.<name>`` over every case that has it, an alias having the labels of its dimension."""
+        if schema in computed.SCHEMAS:
+            self.compute(f'{schema}.{name}', self.cases)
         elif rows := self._rows(schema, name):
             self._con.execute(f'create view {schema}.{sql.name(name)} as {rows}')
         elif schema == 'source' and (dim := self.aliases.get(name)):
@@ -389,27 +365,27 @@ class Warehouse:
                 ends = [(self.runs / one / HORIZON).as_posix() for one in self._keys if self._window(one) == window]
                 text = (
                     f'select * exclude ({sql.name(window[0])}) from ({text}) '
-                    f'semi join ({self._read(ends, self.runs)}) using ({ARCHIVE}, {", ".join(map(sql.name, window))})'
+                    f'semi join ({self._read(ends, self.runs)}) using ({ARCHIVE}, {sql.names(window)})'
                 )
             rows.append(text)
         if not rows:
             return None
         text = ' union all by name '.join(f'select * from ({text})' for text in rows)
-        return self._cased(self._whole(text, name) if schema == 'primal' else text)
+        return self._by_case(self._rounded(text, name) if schema == 'primal' else text)
 
-    def _cased(self, rows: str) -> str:
+    def _by_case(self, rows: str) -> str:
         """*rows*, which say what archive each is from, as those of its cases.
 
-        A row at a label of what is compared is of the case with that label,
-        and one that is at none is of each that the archive has.
+        A row at a compared label is of the case with that label, and one that
+        is at none is of each that the archive has.
         """
-        by = sql.name(self.by)
-        there = [column for column in self._con.sql(rows).columns if column == self.by]
-        named = f'select one.name as {by}, row.* exclude ({", ".join([ARCHIVE, *map(sql.name, there)])})'
-        text = f'{named} from ({rows}) as row join {NAMED} as one on row.{ARCHIVE} = one.archive'
+        compared = sql.name(self.compared)
+        there = [column for column in self._con.sql(rows).columns if column == self.compared]
+        named = f'select one.name as {compared}, row.* exclude ({", ".join([ARCHIVE, *map(sql.name, there)])})'
+        text = f'{named} from ({rows}) as row join {OF_ARCHIVE} as one on row.{ARCHIVE} = one.archive'
         if not there:
             return text
-        return f'{text} and row.{by}::varchar = one.label union all {text} where row.{by} is null'
+        return f'{text} and row.{compared}::varchar = one.label union all {text} where row.{compared} is null'
 
     def _records(self) -> str:
         """``records`` over the record of every archive, which names a slice as text: it is cast to the type of its own dimension."""
@@ -427,15 +403,14 @@ class Warehouse:
             ((_, dtype, *_),) = self._con.execute(f'describe select {sql.name(name)} from {_parquet(of)}').fetchall()
             slices += f'case slice_axis when {sql.quoted(name)} then slice::{dtype} end as {sql.name(name)}, '
         rows = f'select {_archive(self.runs)} as {ARCHIVE}, {slices}{", ".join(RECORDS)} from {record}'
-        by = sql.name(self.by)
         return (
             f'select solved.* replace (if(one.together > 1, null, solved.objective) as objective) '
-            f'from ({self._cased(rows)}) as solved join {NAMED} as one on solved.{by} = one.name'
+            f'from ({self._by_case(rows)}) as solved join {OF_ARCHIVE} as one on solved.{sql.name(self.compared)} = one.name'
         )
 
-    def _whole(self, rows: str, name: str) -> str:
+    def _rounded(self, rows: str, name: str) -> str:
         """*rows* of the variable *name*, whole where its spec has it whole: a solver calls 0.9999999 one as well."""
-        declared = {one: self._model(one).spec.variables.get(name) for one in self.archives}
+        declared = {one: model.spec.variables.get(name) for one, model in self.models.items()}
         whole = [archive for archive, one in declared.items() if one and one.domain in WHOLE]
         if not whole:
             return rows
@@ -444,8 +419,8 @@ class Warehouse:
 
     def _window(self, archive: str) -> tuple[str, str] | None:
         """The columns that name a window of *archive*, a rolling horizon, and what it rolls along; ``None`` for any other."""
-        sweep = self._model(archive).sweep
-        return (self._keys[archive], sweep['dim']) if sweep and sweep['each'] == 'window' else None
+        axis = self.models[archive].axis
+        return (self._keys[archive], axis['dim']) if axis and axis['each'] == 'window' else None
 
     def _read(self, files: list[str], folder: Path) -> str:
         """The rows of *files*, each with the archive it is of, which is the folder below *folder* that its file is in."""
@@ -459,42 +434,42 @@ class Shapes:
     """The columns of every table that a case will have, known from its spec before anything is solved.
 
     Attributes:
-        by: The column that tells one case from another, which is the first of each.
+        compared: The column that tells one case from another, which is the first of each.
         model: What it is solved by.
         key: The column that tells the slices apart, with its type.
         tables: The columns of its entries, by the table of each, as ``primal.p``.
         limits: Why a constraint is no balance, by its name.
     """
 
-    by: str
+    compared: str
     model: Model
     key: Mapping[str, pl.DataType]
     tables: Mapping[str, pl.Schema]
     limits: Mapping[str, str]
 
     @classmethod
-    def read(cls, model: Model, sources: Mapping[str, pl.Schema], by: str) -> Shapes:
+    def of(cls, model: Model, sources: Mapping[str, pl.Schema], compared: str) -> Shapes:
         """Those of a case that *model* solves, whose sources have the columns that *sources* names."""
-        sweep, built = model.sweep, model.spec.program
-        key = {}
-        if sweep:
-            along = sweep['dim'] if sweep['each'] == 'label' else f'{sweep["dim"]}_start'
-            dtype = next((found[sweep['dim']] for found in sources.values() if sweep['dim'] in found), None)
-            key = {sweep.get('key_name') or along: dtype} if dtype is not None else {}
-            key.pop(by, None)
-        limits = terms.refused(model.spec, sweep)
-        found = cls(by, model, key, {}, limits)
+        axis, built, key = model.axis, model.spec.program, {}
+        if axis:
+            along = axis['dim'] if axis['each'] == 'label' else f'{axis["dim"]}_start'
+            dtype = next((found[axis['dim']] for found in sources.values() if axis['dim'] in found), None)
+            key = {axis.get('key_name') or along: dtype} if dtype is not None else {}
+            key.pop(compared, None)
+        found = cls(compared, model, key, {}, terms.refused(model))
         declared = {'primal': built.variables, 'dual': built.constraints, 'expression': built.expressions}
         tables = {
-            f'{schema}.{name}': found.over(one.dims) for schema, some in declared.items() for name, one in some.items()
+            f'{schema}.{name}': found.numbers(one.dims)
+            for schema, some in declared.items()
+            for name, one in some.items()
         }
-        tables |= {f'source.{name}': found.cased(schema) for name, schema in sources.items()}
         tables |= {
             f'{TERMS}.{name}': pl.Schema({**tables[f'dual.{name}'], terms.TERM: pl.String})
-            for name in built.constraints.keys() - limits.keys()
+            for name in built.constraints.keys() - found.limits.keys()
         }
+        tables |= {f'source.{name}': found.by_case(schema) for name, schema in sources.items()}
         tables |= {
-            f'source.{name}': found.cased(
+            f'source.{name}': found.by_case(
                 {name if column == one.alias else column: dtype for column, dtype in sources[one.alias].items()}
             )
             for name, one in built.dimensions.items()
@@ -502,26 +477,26 @@ class Shapes:
         }
         return replace(found, tables=tables)
 
-    def over(self, dims: Iterable[str]) -> pl.Schema:
+    def numbers(self, dims: Iterable[str]) -> pl.Schema:
         """The columns of numbers over *dims*. What a window decides along its own dimension belongs to no window."""
-        dims = [*dims]
-        sweep = self.model.sweep
-        whole = sweep and sweep['each'] == 'window' and sweep['dim'] in dims
-        labels = {name: source.TYPES[dtype] for name, dtype in source.labels(self.model.spec, dims).items()}
-        return self.cased({**({} if whole else self.key), **labels, 'value': pl.Float64})
+        dims, axis = [*dims], self.model.axis
+        whole = axis and axis['each'] == 'window' and axis['dim'] in dims
+        labels = {name: source.TYPES[dtype] for name, dtype in source.label_columns(self.model.spec, dims).items()}
+        return self.by_case({**({} if whole else self.key), **labels, 'value': pl.Float64})
 
-    def cased(self, columns: Mapping[str, pl.DataType]) -> pl.Schema:
+    def by_case(self, columns: Mapping[str, pl.DataType]) -> pl.Schema:
         """*columns* of a table as those of the cases, the one that tells them apart in front."""
-        return pl.Schema({self.by: pl.String(), **{name: one for name, one in columns.items() if name != self.by}})
+        others = {name: one for name, one in columns.items() if name != self.compared}
+        return pl.Schema({self.compared: pl.String(), **others})
 
-    def of(self, show: str) -> pl.Schema:
-        """The columns of what *show* names, or of the expression that it is.
+    def columns(self, show: str) -> pl.Schema:
+        """The columns of the entry or the expression *show*.
 
         Raises:
             ProjectError: The spec has no such entry, it has no numbers, or mathspec refuses the expression.
         """
         if not is_name(show):
-            return self.over(maths.read(self.model.written, show, self.model.sweep).dims)
+            return self.numbers(self.model.body(self.table(show)).dims)
         found = self.tables.get(self.table(show))
         if found is None:
             if show.startswith(f'{TERMS}.') and (why := self.limits.get(show.partition('.')[2])):
@@ -534,15 +509,15 @@ class Shapes:
         return found
 
     def table(self, show: str) -> str:
-        """The table that *show* names, looked up as a query looks it up, or that it is the maths of."""
+        """The table of *show*, looked up as a query looks it up."""
         if not is_name(show):
-            return f'{MATHS}.{show}'
-        named = [show] if '.' in show else [f'{schema}.{show}' for schema in SEARCHED]
-        return next((name for name in named if name in self.tables), show)
+            return f'{EVALUATE}.{show}'
+        names = [show] if '.' in show else [f'{schema}.{show}' for schema in SEARCHED]
+        return next((name for name in names if name in self.tables), show)
 
     def unit(self, show: str, units: Units) -> str | None:
-        """What *show* is in before any of its numbers are put together, where *units* say enough to know."""
-        return terms.unit(units, self.model.written, self.table(show), self.model.sweep)
+        """What *show* is in before it is aggregated, where *units* say enough to know."""
+        return terms.unit(units, self.model, self.table(show))
 
 
 def check(project: Project, shapes: Shapes) -> tuple[list[str], dict[str, pl.Schema]]:
@@ -553,23 +528,23 @@ def check(project: Project, shapes: Shapes) -> tuple[list[str], dict[str, pl.Sch
     """
     con = _connection(project.root / 'views')
 
-    def stored(schema: str, name: str) -> None:
-        if schema == MATHS:
-            made(f'{MATHS}.{name}', shapes.of(f'({name})'))
-
-    def made(table: str, shape: Mapping[str, pl.DataType]) -> None:
+    def create(table: str, shape: Mapping[str, pl.DataType]) -> None:
         _create(con, sql.table(table), pl.DataFrame(schema=shape))
 
-    _create(con, 'cases', _cases(shapes.by, {}))
-    _create(con, 'records', pl.DataFrame(schema=shapes.cased({**shapes.key, **RECORDS})))
+    def create_table(schema: str, name: str) -> None:
+        if schema == EVALUATE:
+            create(f'{EVALUATE}.{name}', shapes.columns(f'({name})'))
+
+    _create(con, 'cases', _cases(shapes.compared, {}))
+    _create(con, 'records', pl.DataFrame(schema=shapes.by_case({**shapes.key, **RECORDS})))
     for table, shape in shapes.tables.items():
-        made(table, shape)
+        create(table, shape)
     problems, columns, defined = [], {}, set()
     for name in project.views:
         try:
-            asked = sql.statement(con, f'from {sql.name(name)}')
-            _define(con, project, asked, stored, defined)
-            columns[name] = con.sql(asked).limit(0).pl().schema
+            statement = sql.statement(con, f'from {sql.name(name)}')
+            _define(con, project, statement, create_table, defined)
+            columns[name] = con.sql(statement).limit(0).pl().schema
         except (duckdb.Error, ProjectError) as error:
             problems.append(f'views/{name}.sql: {str(error).splitlines()[0]}')
     return problems, columns
@@ -578,7 +553,7 @@ def check(project: Project, shapes: Shapes) -> tuple[list[str], dict[str, pl.Sch
 def _connection(*folders: Path) -> duckdb.DuckDBPyConnection:
     """A database with the schemas a query may name, that reads *folders* and nothing else."""
     con = duckdb.connect()
-    for schema in (*SCHEMAS, *WORKED_OUT):
+    for schema in (*SCHEMAS, *computed.SCHEMAS):
         con.execute(f'create schema {schema}')
     con.execute(f"set search_path = 'main,{','.join(SEARCHED)}'")
     sql.lock(con, *folders)
@@ -588,29 +563,29 @@ def _connection(*folders: Path) -> duckdb.DuckDBPyConnection:
 def _define(
     con: duckdb.DuckDBPyConnection,
     project: Project,
-    asked: str,
-    stored: Callable[[str, str], None],
+    statement: str,
+    create_table: Callable[[str, str], None],
     defined: set[tuple[str, str]],
     inside: tuple[str, ...] = (),
 ) -> None:
-    """Create each table and view that *asked* names, and that those name in turn, and no other.
+    """Create each table and view that *statement* names, and that those name in turn, and no other.
 
     Opening a table reads the head of every run's file, so the ones a query
     does not name are left alone, and the ones in *defined* are not opened again.
     """
-    for schema, name in sorted(sql.tables(con, asked)):
+    for schema, name in sorted(sql.tables(con, statement)):
         if not schema and name in project.views:
             if name in inside:
                 raise ProjectError(f'views/{name}.sql reads itself')
             if ('', name) not in defined:
                 text = sql.statement(con, project.views[name])
-                _define(con, project, text, stored, defined, (*inside, name))
+                _define(con, project, text, create_table, defined, (*inside, name))
                 con.execute(f'create view main.{sql.name(name)} as {text}')
                 defined.add(('', name))
             continue
         for candidate in [schema] if schema else SEARCHED:
-            if candidate in (*SCHEMAS, *WORKED_OUT) and (candidate, name) not in defined:
-                stored(candidate, name)
+            if candidate in (*SCHEMAS, *computed.SCHEMAS) and (candidate, name) not in defined:
+                create_table(candidate, name)
                 defined.add((candidate, name))
 
 
@@ -642,22 +617,14 @@ def _archive(folder: Path) -> str:
     return f"split_part({FILE}, '/', {len(folder.as_posix().split('/')) + 1})"
 
 
-def _cases(by: str, some: Mapping[str, Case]) -> pl.DataFrame:
-    """One row per case, with its name in the column *by*."""
+def _cases(compared: str, some: Mapping[str, Case]) -> pl.DataFrame:
+    """One row per case, with its name in the column *compared*."""
     rows = [
-        (
-            name,
-            one.run.run,
-            one.status,
-            one.answered,
-            one.together,
-            said(one.asked.select),
-            one.asked.commit,
-            one.asked.at,
-        )
+        (name, one.run.run, one.status, one.answered, one.together, as_text(asked.select), asked.commit, asked.at)
         for name, one in some.items()
+        for asked in [one.asked]
     ]
-    return pl.DataFrame(rows, schema={by: pl.String, **CASES}, orient='row')
+    return pl.DataFrame(rows, schema={compared: pl.String, **CASES}, orient='row')
 
 
 def _create(con: duckdb.DuckDBPyConnection, table: str, rows: pl.DataFrame) -> None:

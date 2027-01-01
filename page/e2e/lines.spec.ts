@@ -1,20 +1,21 @@
 import { readFileSync } from 'node:fs'
 import { expect, test, type APIRequestContext, type Page } from '@playwright/test'
 
-/** A board file may have lines over a chart. The page has nothing to make one with, so it draws them, and loses none. */
+/** A dashboard file may have lines over a chart. The page has nothing to make one with, so it draws them, and loses none. */
 test.use({ viewport: { width: 1280, height: 1000 } })
 test.beforeEach(({ page }) => {
   page.on('pageerror', (error) => expect.soft(error.message, 'an uncaught error on the page').toBe(''))
 })
 
 const AT = { year: 2045, day: 'winter' }
+const LOAD = { show: 'load', title: '', at: {}, over: {} }
 const PEAK = { show: 'load', title: 'the peak', at: {}, over: { hour: 'max' } }
-const WINTER = { title: 'What runs', show: 'p', mark: 'area', x: 'hour', color: 'generator', facet: 'scenario', at: AT, lines: ['load', PEAK] }
+const WINTER = { title: 'What runs', show: 'p', mark: 'area', x: 'hour', color: 'generator', facet: 'scenario', at: AT, lines: [LOAD, PEAK] }
 
-async function board(page: Page, request: APIRequestContext, name: string, ...tiles: object[]) {
+async function dashboard(page: Page, request: APIRequestContext, name: string, ...tiles: object[]) {
   const body = { digest: null, title: name, filters: { scenario: 'many' }, tiles: tiles.map((tile) => ({ tile })) }
   expect((await request.put(`/api/dashboards/${name}`, { data: body })).ok()).toBe(true)
-  await page.goto(`/#/boards/${name}?case=base&case=carbon_cap`)
+  await page.goto(`/#/dashboards/${name}?case=base&case=carbon_cap`)
   await expect(page.locator('.tile figure').first()).toBeVisible()
   await page.waitForLoadState('networkidle')
 }
@@ -37,7 +38,7 @@ const more = async (page: Page, name: string, what: string) => {
 }
 
 test('a line runs over the chart on its axis, and the legend, the pointer and the table name it', async ({ page, request }) => {
-  await board(page, request, 'lined', WINTER)
+  await dashboard(page, request, 'lined', WINTER)
   expect(await legend(page)).toEqual(['solar', 'wind', 'gas', 'load', 'the peak'])
   for (const panel of [0, 1]) {
     const [load, peak] = await inked(page, panel)
@@ -63,7 +64,7 @@ test('a line runs over the chart on its axis, and the legend, the pointer and th
 })
 
 test('the file of numbers has a line under what it goes over', async ({ page, request }) => {
-  await board(page, request, 'numbers-lined', { ...WINTER, lines: ['load'] })
+  await dashboard(page, request, 'numbers-lined', { ...WINTER, lines: ['load'] })
   const download = page.waitForEvent('download')
   await more(page, 'What runs', 'Numbers as CSV')
   const [head, ...rows] = readFileSync(await (await download).path(), 'utf8').replace('\ufeff', '').trim().split('\r\n')
@@ -74,25 +75,25 @@ test('the file of numbers has a line under what it goes over', async ({ page, re
 
 test('over bars that each have a name, a line is a piece at each', async ({ page, request }) => {
   const bars = { title: 'Built', show: 'total', mark: 'bar', x: 'generator', facet: 'scenario', at: { year: 2045 } }
-  await board(page, request, 'pieces', { ...bars, lines: [{ show: 'total', title: 'in 2030', at: { year: 2030 } }] })
+  await dashboard(page, request, 'pieces', { ...bars, lines: [{ show: 'total', title: 'in 2030', at: { year: 2030 } }] })
   expect(await legend(page), 'a chart without colours says what its own are').toEqual(['total', 'in 2030'])
   expect((await inked(page))[0]!.d.match(/M/g)).toHaveLength(3)
 })
 
 test('a line higher than the chart is inside it', async ({ page, request }) => {
-  await board(page, request, 'high', { ...WINTER, color: null, show: 'load', mark: 'line', at: { year: 2030, day: 'summer' }, lines: [{ show: 'load', title: 'later', at: AT }] })
+  await dashboard(page, request, 'high', { ...WINTER, color: null, show: 'load', mark: 'line', at: { year: 2030, day: 'summer' }, lines: [{ show: 'load', title: 'later', at: AT }] })
   const [later] = await inked(page)
   expect(Math.min(...heights(later!.d))).toBeGreaterThan(0)
-  await expect(page.locator('.mind')).toHaveCount(0)
+  await expect(page.locator('.note.warning')).toHaveCount(0)
 })
 
 test('a line goes on where the chart has no number', async ({ page, request }) => {
   await page.route('**/api/dashboards/gap?*', async (route) => {
-    const board = await (await route.fetch()).json()
-    board.tiles[0].rows = board.tiles[0].rows.filter((row: { hour: number }) => row.hour < 12)
-    await route.fulfill({ json: board })
+    const dashboard = await (await route.fetch()).json()
+    dashboard.tiles[0].rows = dashboard.tiles[0].rows.filter((row: { hour: number }) => row.hour < 12)
+    await route.fulfill({ json: dashboard })
   })
-  await board(page, request, 'gap', { ...WINTER, lines: ['load'] })
+  await dashboard(page, request, 'gap', { ...WINTER, lines: ['load'] })
   expect(heights((await inked(page))[0]!.d)).toHaveLength(24)
   await region(page, 'What runs').hover()
   await region(page, 'What runs').getByRole('button', { name: 'Table' }).click()
@@ -100,7 +101,7 @@ test('a line goes on where the chart has no number', async ({ page, request }) =
 })
 
 test('a tile keeps its lines through every change, until they are taken away', async ({ page, request }) => {
-  await board(page, request, 'keeps', WINTER)
+  await dashboard(page, request, 'keeps', WINTER)
   await more(page, 'What runs', 'Duplicate')
   await page.getByLabel('Title of What runs', { exact: true }).fill('Winter')
   await page.getByRole('button', { name: 'Save', exact: true }).click()
@@ -113,35 +114,35 @@ test('a tile keeps its lines through every change, until they are taken away', a
   expect(await lines(request, 'keeps')).toEqual([[], WINTER.lines])
 })
 
-test('Explore draws the chart alone, says what the board has over it, and an update keeps it', async ({ page, request }) => {
-  await board(page, request, 'explored', { ...WINTER, lines: ['load'] })
+test('Explore draws the chart alone, says what the dashboard has over it, and an update keeps it', async ({ page, request }) => {
+  await dashboard(page, request, 'explored', { ...WINTER, lines: ['load'] })
   await region(page, 'What runs').hover()
   await region(page, 'What runs').getByRole('button', { name: 'Open' }).click()
-  await expect(page.getByText('The board also has a line for load over this, which an update keeps.')).toBeVisible()
+  await expect(page.getByText('The dashboard also has a line for load over this, which an update keeps.')).toBeVisible()
   expect(await legend(page)).toEqual(['solar', 'wind', 'gas'])
   await page.getByRole('button', { name: 'Bars', exact: true }).click()
   await expect(page.getByText('which an update keeps')).toBeVisible()
   await page.getByRole('button', { name: 'Update “What runs”' }).click()
   await expect(page.locator('.legend li').filter({ hasText: 'load' })).toBeVisible()
-  expect(await lines(request, 'explored')).toEqual([['load']])
+  expect(await lines(request, 'explored')).toEqual([[LOAD]])
 })
 
 test('an update leaves out a line that cannot go over the chart any more, and Explore says so first', async ({ page, request }) => {
-  await board(page, request, 'unfit', { ...WINTER, lines: ['load'] })
+  await dashboard(page, request, 'unfit', { ...WINTER, lines: ['load'] })
   await region(page, 'What runs').hover()
   await region(page, 'What runs').getByRole('button', { name: 'Open' }).click()
   await expect(page.getByText('which an update keeps')).toBeVisible()
   await page.getByRole('button', { name: 'Table', exact: true }).click()
-  await expect(page.getByText('The board has a line for load, which cannot go over this chart as it is now. An update leaves that out.')).toBeVisible()
+  await expect(page.getByText('The dashboard has a line for load, which cannot go over this chart as it is now. An update leaves that out.')).toBeVisible()
   await page.getByRole('button', { name: 'Update “What runs”' }).click()
-  await expect(page).toHaveURL(/boards\/unfit/)
+  await expect(page).toHaveURL(/dashboards\/unfit/)
   expect(await lines(request, 'unfit')).toEqual([[]])
   await expect(page.getByRole('alert')).toHaveCount(0)
 })
 
 test('a line that cannot be drawn says so under the chart, which stays, and one click takes it away', async ({ page, request }) => {
   const energy = { show: 'load', title: 'energy', over: { day: 'sum', hour: 'sum' } }
-  await board(page, request, 'refused', { ...WINTER, title: 'Energy', lines: [energy] }, { ...WINTER, title: 'Fine' })
+  await dashboard(page, request, 'refused', { ...WINTER, title: 'Energy', lines: [energy] }, { ...WINTER, title: 'Fine' })
   await expect(region(page, 'Energy').getByRole('alert')).toContainText('energy is in MWh and p in MW, and a chart has one axis')
   await expect(region(page, 'Energy').locator('figure')).toHaveCount(2)
   await more(page, 'Energy', 'Without its line')

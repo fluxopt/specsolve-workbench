@@ -8,10 +8,10 @@ import pytest
 from workbench import Project, ProjectError, saving
 from workbench.check import check
 from workbench.project import Place, Solving, Tile
-from workbench.runs import asks
+from workbench.runs import own_cases
 
-BOARD = """\
-# What the board meeting looks at.
+DASHBOARD = """\
+# What the dashboard meeting looks at.
 title: Mine
 filters: {scenario: many}   # every case that is ticked
 tiles:
@@ -30,31 +30,31 @@ NEW = Tile(title='Winter: noon', show='p', mark='bar', x='generator', facet='sce
 
 @pytest.fixture
 def mine(pathway) -> Path:
-    return pathway({'dashboards/mine.yaml': BOARD}).root
+    return pathway({'dashboards/mine.yaml': DASHBOARD}).root
 
 
 def save(root: Path, tiles, *, title: str = 'Mine', name: str = 'mine', digest: str | None = 'read', **more) -> None:
     project = Project(root)
     digest = saving.digest(project, f'dashboards/{name}.yaml') if digest == 'read' else digest
-    saving.dashboard(project, name, saving.Board(digest=digest, title=title, tiles=tiles, **more))
+    saving.dashboard(project, name, saving.SavedDashboard(digest=digest, title=title, tiles=tiles, **more))
 
 
-def kept(root: Path) -> list[saving.Placed]:
-    return [saving.Placed(was=at, tile=tile) for at, tile in enumerate(Project(root).dashboards['mine'].tiles)]
+def kept(root: Path) -> list[saving.SavedTile]:
+    return [saving.SavedTile(was=at, tile=tile) for at, tile in enumerate(Project(root).dashboards['mine'].tiles)]
 
 
 def changed(root: Path) -> list[str]:
     now = (root / 'dashboards' / 'mine.yaml').read_text()
-    return [line for line in difflib.ndiff(BOARD.splitlines(), now.splitlines()) if line[0] in '+-']
+    return [line for line in difflib.ndiff(DASHBOARD.splitlines(), now.splitlines()) if line[0] in '+-']
 
 
-def test_a_board_saved_as_it_was_is_the_same_file(mine):
+def test_a_dashboard_saved_as_it_was_is_the_same_file(mine):
     save(mine, kept(mine))
-    assert (mine / 'dashboards' / 'mine.yaml').read_text() == BOARD
+    assert (mine / 'dashboards' / 'mine.yaml').read_text() == DASHBOARD
 
 
 def test_a_new_tile_is_all_that_changes(mine):
-    save(mine, [*kept(mine), saving.Placed(tile=NEW)])
+    save(mine, [*kept(mine), saving.SavedTile(tile=NEW)])
     assert changed(mine) == [
         "+   - title: 'Winter: noon'",
         '+     show: p',
@@ -69,7 +69,7 @@ def test_a_new_tile_is_all_that_changes(mine):
 def test_a_renamed_tile_keeps_its_comment(mine):
     cost, emissions = kept(mine)
     renamed = emissions.tile.model_copy(update={'title': 'CO2'})
-    save(mine, [cost, saving.Placed(was=1, tile=renamed)])
+    save(mine, [cost, saving.SavedTile(was=1, tile=renamed)])
     assert {line.split('#')[0].rstrip() for line in changed(mine)} == {'-   - title: Emissions', '+   - title: CO2'}
     assert '# tonnes' in (mine / 'dashboards' / 'mine.yaml').read_text()
 
@@ -84,13 +84,15 @@ def test_tiles_trade_places_and_one_goes(mine):
 
 def test_a_key_a_tile_no_longer_needs_goes(mine):
     cost, _ = kept(mine)
-    save(mine, [cost, saving.Placed(was=1, tile=Tile(title='Emissions', show='emissions', mark='table'))])
+    save(mine, [cost, saving.SavedTile(was=1, tile=Tile(title='Emissions', show='emissions', mark='table'))])
     assert Project(mine).dashboards['mine'].tiles[1] == Tile(title='Emissions', show='emissions')
 
 
 def test_a_tile_that_is_moved_or_made_larger_changes_a_line_of_its_own(mine):
     cost, emissions = kept(mine)
-    save(mine, [cost, saving.Placed(was=1, tile=emissions.tile.model_copy(update={'place': Place(left=2, height=9)}))])
+    save(
+        mine, [cost, saving.SavedTile(was=1, tile=emissions.tile.model_copy(update={'place': Place(left=2, height=9)}))]
+    )
     assert changed(mine) == ['+     place: {left: 2, height: 9}'], 'only what is said of its place is written'
     save(mine, [cost, emissions])
     assert changed(mine) == [], 'where it was before, the line is gone'
@@ -99,7 +101,7 @@ def test_a_tile_that_is_moved_or_made_larger_changes_a_line_of_its_own(mine):
 def test_an_axis_and_an_order_are_written_as_somebody_would(mine):
     cost, emissions = kept(mine)
     look = {'mark': 'grouped', 'axis': [None, 40_000], 'order': 'size'}
-    save(mine, [cost, saving.Placed(was=1, tile=emissions.tile.model_copy(update=look))])
+    save(mine, [cost, saving.SavedTile(was=1, tile=emissions.tile.model_copy(update=look))])
     assert changed(mine)[-2:] == ['+     axis: [null, 40000]', '+     order: size']
     assert kept(mine)[1].tile.axis == [None, 40_000]
 
@@ -122,20 +124,20 @@ def test_the_lines_of_a_tile_stay_as_they_were_written(mine):
     file = mine / 'dashboards' / 'mine.yaml'
     file.write_text(LINED)
     (tile,) = Project(mine).dashboards['mine'].tiles
-    save(mine, [saving.Placed(was=0, tile=Tile.model_validate(tile.model_dump(mode='json')))])
+    save(mine, [saving.SavedTile(was=0, tile=Tile.model_validate(tile.model_dump(mode='json')))])
     assert file.read_text() == LINED
-    save(mine, [saving.Placed(was=0, tile=tile.model_copy(update={'title': 'Winter'}))])
+    save(mine, [saving.SavedTile(was=0, tile=tile.model_copy(update={'title': 'Winter'}))])
     assert file.read_text() == LINED.replace('What runs', 'Winter')
-    save(mine, [saving.Placed(was=0, tile=tile), saving.Placed(tile=tile)])
+    save(mine, [saving.SavedTile(was=0, tile=tile), saving.SavedTile(tile=tile)])
     written = Project(mine).dashboards['mine'].tiles
     assert [one.lines for one in written] == [tile.lines, tile.lines], 'a copy has them too'
-    save(mine, [saving.Placed(was=0, tile=tile.model_copy(update={'lines': []}))])
+    save(mine, [saving.SavedTile(was=0, tile=tile.model_copy(update={'lines': []}))])
     assert 'lines' not in file.read_text()
 
 
 def test_a_duration_curve_is_written_in_a_line(mine):
     curve = Tile(title='Load', show='load', mark='line', duration=['hour', 'day'], color='scenario', at={'year': 2030})
-    save(mine, [*kept(mine), saving.Placed(tile=curve)])
+    save(mine, [*kept(mine), saving.SavedTile(tile=curve)])
     assert '+     duration: [hour, day]' in changed(mine)
     assert kept(mine)[-1].tile == curve
 
@@ -151,10 +153,10 @@ WRITTEN = [
 
 @pytest.mark.parametrize(('text', 'line'), WRITTEN)
 def test_a_text_is_read_back_as_it_was_typed(mine, text: str, line: str | None):
-    save(mine, [*kept(mine), saving.Placed(tile=Tile(text=text))])
+    save(mine, [*kept(mine), saving.SavedTile(tile=Tile(text=text))])
     assert kept(mine)[-1].tile == Tile(text=text)
     assert line is None or line in changed(mine), 'as somebody would write it'
-    again = saving.Placed(was=2, tile=Tile(text=f'More.\n{text}'))
+    again = saving.SavedTile(was=2, tile=Tile(text=f'More.\n{text}'))
     save(mine, [*kept(mine)[:2], again])
     assert kept(mine)[-1].tile == again.tile
 
@@ -164,7 +166,7 @@ DATED = Tile(title='2030-06-01', show='load', mark='line', x='snapshot', every={
 
 
 def test_a_date_is_written_without_quotes(mine):
-    save(mine, [*kept(mine), saving.Placed(tile=DATED)])
+    save(mine, [*kept(mine), saving.SavedTile(tile=DATED)])
     assert changed(mine) == [
         "+   - title: '2030-06-01'",
         '+     show: load',
@@ -183,7 +185,7 @@ def test_a_date_is_written_without_quotes(mine):
 )
 def test_a_date_stays_as_it_was_written(mine, dates: str):
     file = mine / 'dashboards' / 'mine.yaml'
-    before = f'{BOARD}    range: {{snapshot: {dates}}}\n'
+    before = f'{DASHBOARD}    range: {{snapshot: {dates}}}\n'
     file.write_text(before)
     save(mine, kept(mine))
     assert file.read_text() == before
@@ -192,8 +194,10 @@ def test_a_date_stays_as_it_was_written(mine, dates: str):
 def shown(root: Path, tiles, *, name: str = 'mine', title: str = 'Mine') -> dict:
     """The text of *tiles*, which is that of the file once they are saved."""
     project = Project(root)
-    board = saving.Board(digest=saving.digest(project, f'dashboards/{name}.yaml'), title=title, tiles=tiles)
-    return saving.shown(project, name, board)
+    dashboard = saving.SavedDashboard(
+        digest=saving.digest(project, f'dashboards/{name}.yaml'), title=title, tiles=tiles
+    )
+    return saving.tile_texts(project, name, dashboard)
 
 
 def test_the_text_of_a_tile_is_what_the_file_has_with_its_comments(mine):
@@ -205,14 +209,14 @@ def test_the_text_of_a_tile_is_what_the_file_has_with_its_comments(mine):
         'text': '  # The first question anyone asks.\n'
         '  - {title: Cost, view: headline, mark: bar, x: cost, y: scenario}',
     }
-    assert (emissions['line'], emissions['text']) == (8, BOARD[BOARD.index('  - title: Emissions') :].rstrip())
+    assert (emissions['line'], emissions['text']) == (8, DASHBOARD[DASHBOARD.index('  - title: Emissions') :].rstrip())
 
 
 def test_the_text_of_a_changed_tile_is_what_a_save_writes(mine):
     cost, emissions = kept(mine)
-    tiles = [saving.Placed(tile=NEW), emissions, cost]
+    tiles = [saving.SavedTile(tile=NEW), emissions, cost]
     found = shown(mine, tiles)
-    assert (mine / 'dashboards' / 'mine.yaml').read_text() == BOARD, 'nothing is written'
+    assert (mine / 'dashboards' / 'mine.yaml').read_text() == DASHBOARD, 'nothing is written'
     assert (found['there'], found['saved']) == (True, False)
     save(mine, tiles)
     lines = (mine / 'dashboards' / 'mine.yaml').read_text().splitlines()
@@ -221,7 +225,7 @@ def test_the_text_of_a_changed_tile_is_what_a_save_writes(mine):
         assert lines[tile['line'] - 1 :][: len(text)] == text
     assert [tile['text'].count('title: ') for tile in found['tiles']] == [1, 1, 1]
     with pytest.raises(ProjectError, match='has changed since'):
-        saving.shown(Project(mine), 'mine', saving.Board(digest='another', title='Mine', tiles=tiles))
+        saving.tile_texts(Project(mine), 'mine', saving.SavedDashboard(digest='another', title='Mine', tiles=tiles))
 
 
 @pytest.mark.parametrize(
@@ -239,8 +243,8 @@ def test_the_text_of_a_tile_is_found_however_a_file_is_written(mine, text: str, 
     assert [(one['line'], one['text']) for one in shown(mine, kept(mine), title='M')['tiles']] == lines
 
 
-def test_a_new_board_is_a_new_file(mine):
-    save(mine, [saving.Placed(tile=NEW)], name='winter', title='Winter', digest=None, filters={'scenario': 'many'})
+def test_a_new_dashboard_is_a_new_file(mine):
+    save(mine, [saving.SavedTile(tile=NEW)], name='winter', title='Winter', digest=None, filters={'scenario': 'many'})
     found = Project(mine).dashboards['winter']
     assert (found.title, found.filters, found.tiles) == ('Winter', {'scenario': 'many'}, [NEW])
 
@@ -249,7 +253,7 @@ def test_the_overview_of_a_project_without_one_becomes_a_file_once_it_is_changed
     root = dispatch({'dashboards/overview.yaml': None}).root
     given = Project(root).dashboards['overview']
     assert saving.digest(Project(root), 'dashboards/overview.yaml') is None, 'there is no file yet'
-    tiles = [saving.Placed(was=at, tile=tile) for at, tile in enumerate(given.tiles)]
+    tiles = [saving.SavedTile(was=at, tile=tile) for at, tile in enumerate(given.tiles)]
     found = shown(root, tiles, name='overview')
     assert (found['there'], found['saved']) == (False, False)
     assert found['tiles'][0]['text'] == '  - title: Key figures\n    summary: figures'
@@ -262,10 +266,10 @@ def test_the_overview_of_a_project_without_one_becomes_a_file_once_it_is_changed
     ('asked', 'message'),
     [
         pytest.param({'digest': 'old'}, 'has changed since this page read it', id='a file edited in between'),
-        pytest.param({'digest': None}, 'exists already', id='a new board over an old one'),
+        pytest.param({'digest': None}, 'exists already', id='a new dashboard over an old one'),
         pytest.param({'name': 'gone', 'digest': 'old'}, 'is not there any more', id='a file deleted in between'),
         pytest.param({'name': '../project', 'digest': None}, 'cannot be the name of a file', id='a path for a name'),
-        pytest.param({'tiles': []}, 'at least 1 item', id='a board of nothing'),
+        pytest.param({'tiles': []}, 'at least 1 item', id='a dashboard of nothing'),
         pytest.param({'name': 'new', 'digest': None, 'filters': {'year': 'some'}}, "'one' or 'many'", id='a filter there is none of'),
     ],
 )  # fmt: skip
@@ -313,7 +317,7 @@ def test_a_model_that_is_refused_leaves_the_file_alone(mine, change: tuple, dige
 def resolved(root: Path, **arguments) -> None:
     project = Project(root)
     now = project.solving.model_dump() | arguments
-    saving.solving(project, saving.Arguments(digest=saving.digest(project, 'solve.yaml'), arguments=now))
+    saving.arguments(project, saving.Arguments(digest=saving.digest(project, 'solve.yaml'), arguments=now))
 
 
 def test_an_argument_is_all_that_changes(mine):
@@ -371,7 +375,7 @@ def test_a_table_is_written_as_it_was_typed(mine):
     before = (mine / 'data' / 'scenario.csv').read_text()
     rewrite(mine, before + '6,mine,high,0.6,none', file='data/scenario.csv')
     assert (mine / 'data' / 'scenario.csv').read_text() == before + '6,mine,high,0.6,none\n'
-    assert list(asks(Project(mine)))[-1] == 'mine', 'and is one more scenario'
+    assert list(own_cases(Project(mine)))[-1] == 'mine', 'and is one more scenario'
 
 
 @pytest.mark.parametrize(

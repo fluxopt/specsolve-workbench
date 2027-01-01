@@ -35,7 +35,7 @@ def test_an_entry_held_at_labels_is_the_rows_of_the_archive(solved):
     assert found['labels']['generator'] == ['solar', 'wind', 'gas'], 'technologies come in the order of their source'
 
 
-def test_what_is_put_together_is_added_up_before_a_mean_is_taken(solved):
+def test_what_is_aggregated_is_added_up_before_a_mean_is_taken(solved):
     """The mean day of a day's output, and not the mean hour."""
     found = drawn(solved, show='p', mark='bar', x='year', color='generator', at={'scenario': 'base'},
                   over={'hour': 'sum', 'day': 'mean'})  # fmt: skip
