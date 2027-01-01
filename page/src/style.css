@@ -481,7 +481,9 @@ dialog h2 { font-size: 18px; overflow-wrap: anywhere; }
   .whole { grid-template-rows: auto minmax(0, 1fr); }
   .top { flex-wrap: wrap; padding: 8px 14px; }
   .top .menu { display: block; }
-  .top .find { flex: 1 0 100%; order: 1; }
+  /* The files that are changed come in late, so they have a place beside the search, where they move nothing. */
+  .top .find { flex: 1 0 calc(100% - 160px); min-height: 40px; order: 1; }
+  .top .count { order: 1; }
   .top .solving { display: none; }
   :is(select, input, textarea):not(h1 *) { font-size: 16px !important; }
   .app, .app.plainly { grid-template-columns: minmax(0, 1fr); align-content: start; }

@@ -247,6 +247,22 @@ test.describe('by finger', () => {
     await expect(column(page, 'year')).toContainText('Colour')
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390)
   })
+  test('nothing moves under a finger when the files that are changed come in', async ({ page }) => {
+    let answer = () => {}
+    const asked = new Promise<void>((resolve) => (answer = resolve))
+    await page.route('**/api/changes?*', async (route) => {
+      await asked
+      const files = Array.from({ length: 35 }, (_, at) => ({ path: `dashboards/${at}.yaml`, state: 'added', diff: [], left: 0 }))
+      await route.fulfill({ json: { commit: 'abc', branch: false, files, cases: [], boards: [] } })
+    })
+    await page.goto(COLOURED)
+    await expect(page.locator('main figure')).toHaveCount(2)
+    await expect(page.getByText('Typesetting…')).toHaveCount(0)
+    const before = await feature(page, 'generator').boundingBox()
+    answer()
+    await expect(page.getByRole('link', { name: '35 files changed' })).toBeInViewport({ ratio: 1 })
+    expect(await feature(page, 'generator').boundingBox(), 'the header is as high as before').toEqual(before)
+  })
 })
 
 test('a case keeps its colour when another goes', async ({ page }) => {
@@ -581,7 +597,7 @@ test('an entry says what it is made from, down to the file of an input', async (
 
 test('the model is read as maths and as YAML', async ({ page }) => {
   await page.goto('/#/model')
-  await expect(page.locator('main .katex').first()).toBeVisible()
+  await expect(page.getByText('Typesetting…')).toHaveCount(0)
   await expect(page.locator('main').getByText('no_new_gas').first()).toBeVisible()
   await page.getByRole('button', { name: 'YAML' }).click()
   const yaml = page.getByRole('textbox', { name: 'The model, in YAML' })
