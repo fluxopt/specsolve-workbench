@@ -69,7 +69,8 @@ npm --prefix page run build
 uv run workbench serve --project projects/pathway
 ```
 
-It is then at <http://localhost:8000>. *Other projects* in the menu at the top left has
+It prints its address, which is `http://localhost:8000/#key=` with a key behind it. Open that,
+or have `--open` do it. *Other projects* in the menu at the top left has
 the projects that were opened on this machine. There you open any other folder that has a
 `spec.yaml`, or archives in `runs/`, or make a new project as a copy of an example. `workbench
 serve` in a folder without a project starts there, and `workbench new my-study` makes one from
@@ -121,8 +122,8 @@ sheet, which the browser also saves as a PDF.
 *Solve…* is the call of specsolve as a form, with a line for each dimension: which of its labels,
 and how they are [solved](#solving). What few need is folded, and so is the solver. *Python* shows
 the call that it comes to. The answers join the cases. To try something else, add a row to a table
-in *Files*. The address of the page has all that is on screen, so a link shows somebody else the
-same view.
+in *Files*. The address of the page has all that is on screen, so a link shows the same view to
+somebody else who has the key.
 
 A year of hours is drawn in steps that fit the screen, such as the average of each
 day, and the chart says which. Drag over a part of it to look closer, or type its first and
@@ -171,12 +172,23 @@ An edited file shows at once. What the server has drawn it remembers for as long
 as the project's files and the runs are as they were, so a second visit to a
 dashboard is answered at once. A restart loses nothing but the queue of solves. A solve is a
 `workbench solve` in a process of its own, one at a time. To work on the page itself,
-run `npm run dev` in `page/` beside the server.
+run `npm run dev` in `page/` beside the server, and open its address with the same `#key=…`.
 
-There are no users and no passwords. `serve` answers this machine alone unless
-`--host` says otherwise, and then everyone who can reach it can solve, query,
-save dashboards, data and the model, and push a draft to `origin` as you. A page
-of another site that is open in the same browser can change nothing.
+Nobody gets an answer without the key, and so no other user of a shared computer does:
+
+- The key is a new one each time the server starts. The browser keeps it, so a second tab needs
+  only `http://localhost:8000`. A page that is open when the server starts again keeps what is on
+  it, and goes on once the new address is open in any tab.
+- `WORKBENCH_KEY` in the environment is the key instead, where it has to stay the same. It is not
+  an option of the command, because everybody on a computer can read how a program was started.
+- For the same reason `--open` opens a file that leads to the address and that only you can read.
+  Some browsers may not read it either, such as a Firefox from snap. Open the printed address then.
+- A program says the key in a header: `Authorization: Bearer <key>`.
+
+There are no users. `serve` answers this machine alone unless `--host` says otherwise,
+and then everyone who has the key can solve, query, save dashboards, data and the model,
+and push a draft to `origin` as you. Over a network the key and all else is sent as it is,
+without encryption. A page of another site that is open in the same browser can change nothing.
 
 ## The app
 
@@ -472,7 +484,7 @@ everywhere, and without it the first label does.
 
 `check` finds a dashboard that names an entry, a view or a column there is none of. What a
 chart looks like is the page's affair, so another front end can draw the same
-files from the same server. Its endpoints are listed at `/docs`.
+files from the same server. Its endpoints are listed at `/docs`, and ask for the key.
 
 ### How numbers are aggregated
 
@@ -629,6 +641,7 @@ Each concept has one word, in the files, the commands, the page and the code.
 | key figures | the numbers that sum up a case |
 | draft | a copy of the project on a git branch, to change something in |
 | edit | a change in the page that is not saved yet |
+| key | what the server answers nobody without |
 
 ## The tests
 

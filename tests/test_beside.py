@@ -9,13 +9,12 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 import pytest
-from conftest import git, only, unix
+from conftest import git, only, serving, unix
 from fastapi.testclient import TestClient
 
 from workbench import Project, solve
 from workbench.cli import main
 from workbench.runs import own_cases
-from workbench.serve import create_app
 
 #: An agent that writes down what it is told, does what the first word of it says, and speaks.
 AGENT = """
@@ -44,8 +43,7 @@ def server(home, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[Ca
 
     def start(agent: str | None = AGENT) -> TestClient:
         command = agent and [sys.executable, '-c', agent]
-        app = create_app(home.root, home.root / 'runs', ['localhost'], command)
-        started.append(TestClient(app, base_url='http://localhost'))
+        started.append(serving(home.root, home.root / 'runs', ['localhost'], command))
         return started[-1].__enter__()
 
     yield start
@@ -104,7 +102,7 @@ def test_a_draft_has_the_name_of_its_project(server, home, tmp_path: Path):
         '.',
     )
     git(whole, '-c', 'user.name=a', '-c', 'user.email=a@b', 'commit', '-qm', 'the project alone')
-    with TestClient(create_app(whole, whole / 'runs', ['localhost']), base_url='http://localhost') as client:
+    with serving(whole, whole / 'runs', ['localhost']) as client:
         assert client.post('/api/drafts', json={'name': 'one'}).status_code == 201
         assert client.get('/drafts/one/api/project').json()['name'] == 'whole'
 
@@ -356,8 +354,7 @@ def test_what_an_agent_says_is_kept_from_the_end(server, monkeypatch: pytest.Mon
 
 
 def test_an_agent_that_does_not_start_says_so(home):
-    with TestClient(create_app(home.root, home.root / 'runs', ['localhost'], ['no-such-agent'])) as client:
-        client.base_url = 'http://localhost'
+    with serving(home.root, home.root / 'runs', ['localhost'], ['no-such-agent']) as client:
         client.post('/api/drafts', json={'name': 'one'})
         refused = client.post('/api/drafts/one/agent', json={'text': 'Add'})
         assert refused.status_code == 422 and "'no-such-agent'" in refused.json()['problems'][0]

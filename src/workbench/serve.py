@@ -14,11 +14,15 @@ One that opens other projects as well has them below an address of their own:
     /projects/               the page to choose one on, to open a folder and to make a new one
     /projects/<key>/...      all of the above, of the project that ``projects.key`` calls so
     /api/projects            those that were opened on this machine: list, open, make and forget them
+
+All of it asks for the key of the server, as ``Authorization: Bearer <key>``,
+but for the page itself, which has nothing of the project in it.
 """
 
 from __future__ import annotations
 
 import math
+import re
 import threading
 from collections import defaultdict
 from collections.abc import AsyncIterator, Awaitable, Callable, Sequence
@@ -26,6 +30,7 @@ from contextlib import asynccontextmanager, suppress
 from dataclasses import asdict
 from html import escape
 from pathlib import Path
+from secrets import compare_digest
 from typing import Annotated, Any, Literal
 
 import mathspec
@@ -69,6 +74,8 @@ from workbench.warehouse import SECONDS, Warehouse
 PAGE = Path(__file__).parent / 'page'
 #: How many rows a table on the page gets. The command line returns them all.
 ROWS = 1_000
+#: What is asked of a project, of one of its drafts, or of either in another project, and not for the page over it.
+_ASKED = re.compile(r'(/projects/[^/]+)?(/drafts/[^/]+)?/api(/|$)')
 
 
 class StartDraft(BaseModel):
@@ -133,6 +140,7 @@ def create_app(
     hosts: list[str] | None = None,
     agent: Sequence[str] | None = None,
     *,
+    key: str,
     others: bool = False,
 ) -> FastAPI:
     """The app over one project folder and its drafts, and over the other projects of this machine.
@@ -144,6 +152,9 @@ def create_app(
             them keeps a web page elsewhere from reaching a server on this
             machine under a name of its own.
         agent: The command that a task in a draft is handed to, if any.
+        key: What whoever asks for anything but the page has to know. Everybody
+            on a machine can reach a server on it, and a solve runs the Python
+            of the project.
         others: Whether whoever reaches it may open and make other projects,
             which run as the user that started it.
     """
@@ -164,6 +175,16 @@ def create_app(
         if request.method != 'GET' and request.headers.get('sec-fetch-site', 'none') not in ('same-origin', 'none'):
             return JSONResponse({'problems': ['A page of another site cannot change anything here']}, status_code=403)
         return await answer(request)
+
+    @app.middleware('http')
+    async def known(request: Request, answer: Callable[[Request], Awaitable[Response]]) -> Response:
+        """Refuse whoever does not have the key all but a look at the page."""
+        said = request.headers.get('authorization', '')
+        for_the_page = request.method in ('GET', 'HEAD') and not _ASKED.match(request.scope['path'])
+        if for_the_page or compare_digest(said.encode(), f'Bearer {key}'.encode()):
+            return await answer(request)
+        problem = 'This asks for the key of the server, which is in the address that `workbench serve` has printed'
+        return JSONResponse({'problems': [problem]}, status_code=401, headers={'www-authenticate': 'Bearer'})
 
     _refusals(app)
     if others:

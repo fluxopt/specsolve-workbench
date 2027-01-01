@@ -78,7 +78,7 @@ function open(address) {
     return { action: 'deny' }
   })
   page.on('will-navigate', (event, url) => {
-    if (new URL(url).origin === address) return
+    if (new URL(url).origin === new URL(address).origin) return
     event.preventDefault()
     if (/^https?:/.test(url)) void shell.openExternal(url)
   })

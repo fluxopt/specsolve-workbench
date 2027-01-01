@@ -57,7 +57,7 @@ test('it starts on the list of projects, and makes one in a folder that is chose
   await form.getByRole('button', { name: 'Make the project' }).click()
   await expect(page.getByRole('button', { name: 'The project and its drafts' })).toHaveText(/Study/)
   expect(existsSync(join(work, 'Study', 'spec.yaml'))).toBe(true)
-  const { agent, git } = await page.evaluate(() => fetch('api/drafts').then((answer) => answer.json()))
+  const { agent, git } = await page.evaluate(() => fetch('api/drafts', { headers: { authorization: `Bearer ${localStorage.getItem('workbench key')}` } }).then((answer) => answer.json()))
   expect({ agent, git }, 'it has the agent of the settings, and finds what is installed').toEqual({ agent: true, git: true })
 })
 
@@ -131,7 +131,7 @@ test('what is not saved is asked for before the window goes', async () => {
 
 test('the server ends with the app, also when the app is killed', async () => {
   const address = new URL(page.url()).origin
-  expect((await fetch(`${address}/api/projects`)).ok).toBe(true)
+  expect((await fetch(`${address}/api/projects`)).status, 'it is there, and answers the app alone').toBe(401)
   process.kill(running, 'SIGKILL')
   running = null
   await expect.poll(() => fetch(`${address}/api/projects`).then(() => 'there', () => 'gone'), { timeout: 20_000 }).toBe('gone')

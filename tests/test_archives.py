@@ -9,14 +9,12 @@ from typing import Any
 import polars as pl
 import pytest
 import specsolve as sps
-from conftest import added, only, taken, write
-from fastapi.testclient import TestClient
+from conftest import added, only, serving, taken, write
 from polars.testing import assert_frame_equal
 
 from workbench import Project, ProjectError, aggregate, computed, dashboards, differences, drafts, entries, runs, solve
 from workbench.check import check
 from workbench.project import Tile
-from workbench.serve import create_app
 from workbench.warehouse import Warehouse
 
 #: What to take along, which is no energy model and has whole numbers in its answer.
@@ -134,7 +132,7 @@ def test_a_folder_of_archives_is_a_project(sacks):
 
 
 def test_a_server_shows_an_archive_as_soon_as_it_is_there(bags):
-    with TestClient(create_app(bags, bags / 'runs'), base_url='http://localhost') as client:
+    with serving(bags, bags / 'runs') as client:
         assert client.get('/api/figures').json()['rows'] == [
             {'run': 'large', 'objective': 16.0},
             {'run': 'small', 'objective': 12.0},

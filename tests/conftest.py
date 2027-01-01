@@ -9,11 +9,16 @@ from typing import Any
 import polars as pl
 import pytest
 import yaml
+from fastapi.testclient import TestClient
 
 from workbench import Project, solve
 from workbench.runs import own_cases
+from workbench.serve import create_app
 
 PATHWAY = Path(__file__).parents[1] / 'projects' / 'pathway'
+#: The key of every server that :func:`serving` starts, and the header with it.
+KEY = 'open-sesame'
+KNOWN = {'authorization': f'Bearer {KEY}'}
 
 #: A project that is one solve rather than a sweep, over the types pathway has none of: a datetime, a mapping, parquet.
 DISPATCH = {
@@ -48,6 +53,11 @@ DISPATCH = {
     'sources/size.sql': 'select unit, size as value from raw.units',
     'sources/load.sql': 'select scenario, time, mw * demand as value from raw.demand cross join raw.scenario',
 }
+
+
+def serving(*about: Any, **more: Any) -> TestClient:
+    """The page's server over *about*, as ``create_app`` takes it, and who asks it with the key."""
+    return TestClient(create_app(*about, key=KEY, **more), base_url='http://localhost', headers=KNOWN)
 
 
 def added(sections: str) -> dict[str, str]:

@@ -3,7 +3,8 @@ import { QueryClient, useMutation, useQuery, type QueryKey, type UseQueryOptions
 import { useSyncExternalStore } from 'react'
 
 import { edits, type SteppedEdit, type Edit } from './edits'
-import { DRAFT, HOME, TOP } from './place'
+import { known } from './key'
+import { DRAFT, HOME, LIST, TOP } from './place'
 import { BLANK } from './view'
 
 export type Cell = string | number | boolean | null
@@ -359,32 +360,37 @@ export interface Projects {
 /** The problems a project folder or a query has, one per line, as the command line would print them. */
 class Refused extends Error {}
 
-/** Nothing came back. A change that was sent may not have been made, and a question is asked again. */
+/** Nothing came back, or the server does not know this page. A change that was sent may not have been made, and a question is asked again. */
 class Silent extends Error {
-  override message = 'The server does not answer. Try again once it is back.'
+  override message = silent === 'locked' ? 'The server has another key now. Try again with its new address.' : 'The server does not answer. Try again once it is back.'
 }
 
 /** How long to wait before the server is asked again, in milliseconds. */
 const AGAIN = 2_000
-let silent = false
+/** Why the server says nothing: it is away, or this page does not have its key, which is a new one each time it starts. */
+type Silence = 'away' | 'locked' | null
+let silent: Silence = null
 const listeners = new Set<() => void>()
-const hear = (now: boolean) => {
+const hear = (now: Silence) => {
   if (now === silent) return
+  const before = silent
   silent = now
   for (const listener of listeners) listener()
-  if (silent) window.setTimeout(knock, AGAIN)
-  else void refresh()
+  if (!before) window.setTimeout(knock, AGAIN)
+  else if (!now) void refresh()
 }
-const knock = () => void call('jobs').catch(() => silent && window.setTimeout(knock, AGAIN))
-/** Whether the server has stopped answering. It is asked until it does, and then everything is read again. */
+const knock = () => void (LIST ? call('projects', undefined, TOP) : call('jobs')).catch(() => silent && window.setTimeout(knock, AGAIN))
+/** Whether and why the server has stopped answering. It is asked until it does, and then everything is read again. */
 export const useSilent = () => useSyncExternalStore((listener) => (listeners.add(listener), () => listeners.delete(listener)), () => silent)
 
 /** What a server in front of this one answers while this one is away. */
 const AWAY = [502, 503, 504]
 
 async function call<T>(path: string, init?: RequestInit, of = './'): Promise<T> {
-  const response = await fetch(`${of}api/${path}`, init).catch(() => null)
-  hear(response === null || AWAY.includes(response.status))
+  const headers = new Headers(init?.headers)
+  headers.set('authorization', known())
+  const response = await fetch(`${of}api/${path}`, { ...init, headers }).catch(() => null)
+  hear(response === null || AWAY.includes(response.status) ? 'away' : response.status === 401 ? 'locked' : null)
   if (response === null || silent) throw new Silent()
   if (response.ok) return (response.status === 204 ? undefined : await response.json()) as T
   const text = await response.text()
