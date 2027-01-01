@@ -323,6 +323,8 @@ def test_the_command_of_an_agent_is_read_as_its_system_writes_it(command: str, w
 def test_the_address_of_an_ipv6_host_is_one_a_browser_takes(
     home, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ):
+    """It never served, so the queue of its app was never closed, and a test of what is left waiting found it."""
+    monkeypatch.setattr('workbench.cli.create_app', lambda *_, **__: None)
     monkeypatch.setattr('workbench.cli._listening', lambda *_: [socket.create_server(('127.0.0.1', 0))])
     monkeypatch.setattr('uvicorn.Server.run', lambda _, sockets: [one.close() for one in sockets])
     main(['serve', '--project', str(home.root), '--host', '::1', '--port', '0'])
