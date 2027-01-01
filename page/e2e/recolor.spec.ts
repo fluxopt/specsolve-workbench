@@ -64,3 +64,13 @@ test('a colour that cannot be saved says why, and nothing changes', async ({ pag
   await expect(page.getByRole('alert')).toHaveText('colors.yaml is not YAML')
   expect((await legend(page, 'Emissions')).base).toBe('pink')
 })
+
+test('a chart of a query has no colours to change, whatever its labels are called', async ({ page }) => {
+  await page.goto('/#/sql')
+  await page.getByLabel('Query').fill("select 'constructor' as part, 1 as n union all select 'wind', 2")
+  await page.getByRole('button', { name: 'Run' }).click()
+  await page.getByLabel('draw as').selectOption('bar')
+  for (const [channel, column] of [['x', 'part'], ['y', 'n'], ['color', 'part']] as const) await page.getByLabel(channel, { exact: true }).selectOption(column)
+  await expect(page.getByRole('list', { name: 'part' }).getByRole('listitem')).toHaveCount(2)
+  await expect(page.getByRole('button', { name: /^Colour of/ })).toHaveCount(0)
+})

@@ -640,7 +640,7 @@ function Legend({ frame: { tile, value, kinds: colours, colour, lines }, table: 
   return (
     <ul className="legend" aria-label={tile.color ?? 'What is drawn'}>
       {[...kinds.filter((kind) => !isGrey(kind)), ...greys].map((kind) => {
-        const column = tile.color === null ? undefined : columns[String(kind)]
+        const column = tile.color !== null && Object.hasOwn(columns, String(kind)) ? columns[String(kind)] : undefined
         const mark = (column || !isGrey(kind) || kind === greys[0]) && (
           <span className={tile.mark === 'line' ? 'dot line' : 'dot'} style={{ background: colour(String(kind)) }} />
         )

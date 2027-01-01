@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import re
 from collections import Counter, defaultdict
 from collections.abc import Collection
 from pathlib import Path
@@ -159,12 +158,6 @@ def _colors(
         problems += [
             f"{where}: there is no '{label}'. There are: {source.listed(there)}"
             for label in named
-            if there and label not in there and not any(_writes(text, label) for text in project.views.values())
+            if there and label not in there and not any(sql.writes(text, label) for text in project.views.values())
         ]
     return problems
-
-
-def _writes(view: str, label: str) -> bool:
-    """Whether the SQL of a *view* has *label* as a text or a number of its own."""
-    number = rf'(?<![\w.]){re.escape(label)}(?![\w.])'
-    return sql.quoted(label) in view or (label.replace('.', '', 1).isdecimal() and re.search(number, view) is not None)

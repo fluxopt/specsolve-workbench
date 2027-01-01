@@ -15,7 +15,7 @@ from typing import Any
 
 import polars as pl
 
-from workbench import runs
+from workbench import runs, source, sql
 from workbench.model import Model
 from workbench.project import COLORS, Project, ProjectError, Tile, as_printed
 from workbench.terms import TERM, Term
@@ -43,7 +43,8 @@ class Palette:
         self._aliases = _dimensions(project, archives)
         self._there = {
             dim: runs.known_labels(project, dim, imported) for dim in self._aliases if dim != project.compared
-        }
+        } | {project.compared: [*dict.fromkeys([*runs.own_cases(project), *cases])]}
+        self._views = [*project.views.values()]
         self.given = {
             dim: _filled(_labels(project, archives, dim), _known(self.named.get(dim, {}), [self.named.get(alias, {})]))
             for dim, alias in self._aliases.items()
@@ -69,10 +70,9 @@ class Palette:
         One that is a label of a sum has the colour of that label, and the
         first that the data decide, such as a load, is a field.
         """
-        data = next((one.name for one in terms if one.is_data), None)
         names = [one.name for one in terms]
         summed = [self.given.get(one.dim, {}) for one in terms if one.label is not None]
-        found = self._fill(TERM, names, _known({}, summed, names)) | {data: FIELD}
+        found = self._fill(TERM, names, _known({}, summed, names)) | {_field(terms): FIELD}
         return {one.name: found[one.name] for one in terms}
 
     def of_tile(self, tile: Tile, labels: Mapping[str, Sequence[Any]], rows: pl.DataFrame) -> list[tuple[Any, str]]:
@@ -133,7 +133,12 @@ class Palette:
     def _can_name(self, column: str, label: str) -> bool:
         """Whether ``check`` has nothing against *label* under *column*."""
         there = self._there.get(column)
-        return not there or label in there or label in self.named.get(column, {})
+        return (
+            not there
+            or label in there
+            or label in self.named.get(column, {})
+            or any(sql.writes(view, label) for view in self._views)
+        )
 
     def columns_of(self, tile: Tile, labels: Mapping[str, Sequence[Any]]) -> dict[str, str]:
         """What :meth:`column_of` has for each label that tells the parts of *tile* apart. A step of a time or of a number is none."""
@@ -143,8 +148,9 @@ class Palette:
         return {text: column for text, column in found.items() if column}
 
     def columns_of_terms(self, terms: Sequence[Term]) -> dict[str, str]:
-        """The same for each of the *terms* of a balance that is a label of a sum. Any other has no column."""
-        found = {one.name: self.column_of(one.dim, one.name) for one in terms if one.label is not None}
+        """The same for each of the *terms* of a balance that is a label of a sum. Any other has no column, nor has the field."""
+        labels = [one for one in terms if one.label is not None and one.name != _field(terms)]
+        found = {one.name: self.column_of(one.dim, one.name) for one in labels}
         return {name: column for name, column in found.items() if column}
 
     def recolored(
@@ -161,16 +167,33 @@ class Palette:
             color: Its new colour, or ``None`` to have those of all of *column* automatic again, and so none in the file.
             chart: The column of the chart that it was chosen in.
             shown: The colour of each label there.
+
+        Raises:
+            ProjectError: The data has no such label any more.
         """
         if color is None:
             return {column: {}}
+        if not self._can_name(column, label):
+            raise ProjectError(f"{column}: there is no '{label}'. There are: {source.listed(self._there[column])}")
         seen = {one: had for one, had in shown.items() if had == color or self.column_of(chart, one) == column}
         given = _known(self.named.get(column, {}), [seen if chart == column else {}, self.given.get(column, {})])
         before = {one: had for one, had in given.items() if self._can_name(column, one)}
         found = {column: _swapped(before, color, before.get(label)) | {label: color}}
-        if chart != column and chart in self.named:
-            found[chart] = _swapped(self.named[chart], color, shown.get(label))
+        if chart == column:
+            return found
+        old, own = shown.get(label), self.named.get(chart, {})
+        if own:
+            found[chart] = _swapped(own, color, None if old in own.values() else old)
+        for other in (one for one, had in shown.items() if had == color and one != label):
+            place = self.column_of(chart, other)
+            if old and place in self.given and place not in found:
+                found |= self.recolored(place, other, old, chart=place, shown=self.given[place])
         return found
+
+
+def _field(terms: Sequence[Term]) -> str | None:
+    """The first of *terms* that the data decide, which is grey."""
+    return next((one.name for one in terms if one.is_data), None)
 
 
 def _swapped(some: Mapping[str, str], color: str, other: str | None) -> dict[str, str]:

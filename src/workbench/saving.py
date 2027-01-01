@@ -204,7 +204,7 @@ def color(project: Project, runs: Path, edited: Recolored) -> None:
     A file that would say nothing is removed.
 
     Raises:
-        ProjectError: What the file would say is no mapping of labels to colours.
+        ProjectError: The label is gone, or what the file would say is no mapping of labels to colours.
     """
     file = project.root / 'colors.yaml'
     written = _loaded(file)
@@ -217,7 +217,7 @@ def color(project: Project, runs: Path, edited: Recolored) -> None:
         elif there:
             _merge(written[column], said)
         else:
-            written[column] = _flow(said)
+            written[_name(column)] = _flow(said)
     text = _dumped(file, written, Colors)
     if text == '{}\n':
         file.unlink(missing_ok=True)
@@ -226,10 +226,10 @@ def color(project: Project, runs: Path, edited: Recolored) -> None:
 
 
 def _name(label: str) -> str:
-    """*label* as a key that stays a text, in quotes where YAML would read ``NO`` as a word for false, or a number."""
+    """*label* as a key that stays a text, in quotes where YAML would read a word for false, as ``NO`` is, a number or a date."""
     try:
         return label if yaml.safe_load(label) == label else SingleQuotedScalarString(label)
-    except yaml.YAMLError:
+    except (yaml.YAMLError, ValueError):
         return SingleQuotedScalarString(label)
 
 

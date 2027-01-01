@@ -1,16 +1,17 @@
 """A click in a legend gives a label another colour in ``colors.yaml``, and no other label a new one that nobody asked for."""
 
 import re
+import shutil
 from dataclasses import replace
 from pathlib import Path
 
 import pytest
 from conftest import ask, git, serving, solve, write
 
-from workbench import Project, check, dashboards, saving
+from workbench import Project, ProjectError, check, dashboards, saving
 from workbench.palette import Palette
 from workbench.project import COLORS, Tile
-from workbench.runs import labels_of
+from workbench.runs import cases, labels_of
 from workbench.warehouse import Warehouse
 
 
@@ -100,7 +101,9 @@ def test_the_other_end_of_a_line_is_the_dimension(dispatch):
     assert text(project) == 'to_site: {south: green, north: blue}\n', 'unless the file has some for it alone'
 
 
-@pytest.mark.parametrize('label', ['NO', '2030', '1.5', 'a: b', 'x, {y}', "it's", '#1', '2030-01-01', '@home', '{', ''])
+@pytest.mark.parametrize(
+    'label', ['NO', '2030', '1.5', 'a: b', 'x, {y}', "it's", '#1', '2030-01-01', '2030-02-30', '@home', '{', '']
+)
 def test_any_label_can_be_a_key(pathway, label: str):
     project = pathway({'colors.yaml': None})
     assert recolor(project, 'source', [label, 'other'], label, 'red') == {label: 'red', 'other': 'orange'}
@@ -121,6 +124,91 @@ def test_a_label_that_only_an_older_run_has_cannot_be_in_the_file(dispatch):
     write(project.root, {'colors.yaml': 'unit: {coal: pink}\n'})
     recolor(Project(project.root), 'unit', ['gas', 'sun', 'coal'], 'gas', 'teal')
     assert text(project) == 'unit: {coal: pink, gas: teal, sun: orange}\n', 'what somebody wrote stays'
+
+
+def test_a_label_that_is_gone_by_the_time_of_the_click_is_refused(pathway):
+    project = pathway({'colors.yaml': 'generator: {wind: blue}\n'})
+    asked = saving.Recolored(column='generator', label='coal', color='red', chart='generator', shown={'coal': 'teal'})
+    with pytest.raises(ProjectError, match="there is no 'coal'"):
+        saving.color(project, project.root / 'runs', asked)
+    assert text(project) == 'generator: {wind: blue}\n'
+
+
+def test_a_case_that_is_gone_has_no_colour_to_change(pathway):
+    project = pathway({'colors.yaml': None})
+    palette = Palette(project, project.root / 'runs')
+    assert palette.column_of('scenario', 'base') == 'scenario'
+    assert palette.column_of('scenario', 'last_year') is None, 'check would say that there is no such case'
+
+
+def test_the_case_of_an_imported_run_can_change(dispatch):
+    project = ask(dispatch({}).root, impossible=None)
+    runs = project.root / 'runs'
+    solve(project, None, runs=runs)
+    (run,) = {one.run.run for one in cases(project, runs).values()}
+    shutil.copytree(runs / run, runs / 'theirs')
+    assert Palette(project, runs).column_of('scenario', 'theirs base') == 'scenario'
+
+
+def test_a_total_that_a_view_adds_to_a_dimension_can_change(pathway):
+    view = "select generator, year, value from total union all select 'all', year, sum(value) from total group by all"
+    project = pathway({'colors.yaml': None, 'views/totals.sql': view})
+    assert recolor(project, 'generator', [*TECHS, 'all'], 'all', 'red')['all'] == 'red'
+    assert check.check(Project(project.root), project.root / 'runs') == []
+
+
+def test_two_labels_of_two_dimensions_change_places(pathway):
+    project = pathway({'colors.yaml': 'generator: {solar: yellow, wind: blue, gas: teal}\nday: {winter: pink}\n'})
+    assert recolor(project, 'source', ['wind', 'winter'], 'winter', 'blue') == {'wind': 'pink', 'winter': 'blue'}
+    assert text(project).startswith('generator: {solar: yellow, wind: pink, gas: teal}\nday: {winter: blue')
+
+
+def test_a_dimension_loses_no_colour_to_a_label_that_has_none(pathway):
+    project = pathway({'colors.yaml': 'generator: {solar: yellow, wind: blue, gas: teal}\n'})
+    palette = Palette(project, project.root / 'runs')
+    said = palette.recolored('day', 'winter', 'blue', chart='source', shown={'wind': 'blue'})
+    assert 'generator' not in said, 'there is no colour to give wind in return'
+
+
+def test_a_label_gets_the_colour_of_one_that_the_file_does_not_name(pathway):
+    project = pathway({'colors.yaml': 'generator: {solar: yellow, wind: blue, gas: teal}\n'})
+    runs, labels = project.root / 'runs', ['wind', 'shed', 'gas']
+    shed = Palette(project, runs).of('source', labels)['shed']
+    found = recolor(project, 'source', labels, 'wind', shed)
+    assert found['wind'] == shed != found['shed']
+    assert text(project) == f'generator: {{solar: yellow, wind: {shed}, gas: teal}}\n', 'and shed has one that is free'
+
+
+def test_a_label_whose_colour_is_taken_in_a_chart_gets_the_one_that_is_chosen_there(pathway):
+    project = pathway({'colors.yaml': 'generator: {solar: yellow, wind: blue, gas: red}\nsource: {shed: blue}\n'})
+    assert recolor(project, 'source', ['wind', 'shed', 'gas'], 'wind', 'red')['wind'] == 'red'
+
+
+def test_two_labels_never_have_one_colour_after_somebody_else_has_changed_the_file(pathway):
+    project = pathway({'colors.yaml': 'generator: {wind: orange}\nsource: {shed: pink, other: blue}\n'})
+    seen = {'wind': 'blue', 'shed': 'pink', 'other': 'red'}
+    asked = saving.Recolored(column='generator', label='wind', color='pink', chart='source', shown=seen)
+    saving.color(project, project.root / 'runs', asked)
+    assert Project(project.root).colors.root['source'] == {'other': 'blue'}, 'shed has one that is free'
+
+
+def test_any_column_can_be_a_key(pathway):
+    project = pathway({'colors.yaml': None})
+    assert recolor(project, 'on', ['a', 'b'], 'a', 'red') == {'a': 'red', 'b': 'orange'}
+
+
+def test_a_term_that_is_always_grey_cannot_change(dispatch):
+    project = ask(dispatch({}).root, impossible=None)
+    solve(project, None, runs=project.root / 'runs')
+    warehouse = Warehouse(project, project.root / 'runs')
+    terms = warehouse.terms('balance')
+    (load,) = [one for one in terms if one.is_data]
+    labelled = [replace(load, name=site, dim='site', label=site) for site in ('north', 'south')]
+    assert warehouse.palette.columns_of_terms([*terms[:2], *labelled]) == {
+        'coal': 'unit',
+        'gas': 'unit',
+        'south': 'site',
+    }
 
 
 def test_a_term_of_a_balance_has_the_colour_of_its_label_alone(dispatch):
