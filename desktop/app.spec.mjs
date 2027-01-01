@@ -131,7 +131,7 @@ test('what is not saved is asked for before the window goes', async () => {
 
 test('the server ends with the app, also when the app is killed', async () => {
   const address = new URL(page.url()).origin
-  expect((await fetch(`${address}/api/projects`)).ok).toBe(true)
+  expect((await fetch(`${address}/api/projects`)).status, 'it is there, and answers the app alone').toBe(401)
   process.kill(running, 'SIGKILL')
   running = null
   await expect.poll(() => fetch(`${address}/api/projects`).then(() => 'there', () => 'gone'), { timeout: 20_000 }).toBe('gone')
