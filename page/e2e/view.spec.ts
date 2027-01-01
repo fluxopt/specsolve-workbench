@@ -112,11 +112,11 @@ for (const part of [0, 1, 2])
   })
 
 const DIMS: Record<string, Dimension> = {
-  year: { name: 'year', kind: 'number', is_axis: true, description: '', labels: [2030, 2045], counted_by: null, has_places: false },
-  generator: { name: 'generator', kind: 'text', is_axis: false, description: '', labels: ['solar', 'wind', 'gas'], counted_by: null, has_places: false },
-  hour: { name: 'hour', kind: 'number', is_axis: false, description: '', labels: Array.from({ length: 24 }, (_, at) => at), counted_by: null, has_places: false },
-  snapshot: { name: 'snapshot', kind: 'time', is_axis: false, description: '', labels: Array.from({ length: 8760 }, (_, at) => new Date(Date.UTC(2030, 0, 1, at)).toISOString().slice(0, 19)), counted_by: 'hours', has_places: false },
-  bus: { name: 'bus', kind: 'text', is_axis: false, description: '', labels: Array.from({ length: 30 }, (_, at) => `region ${at}`), counted_by: null, has_places: false },
+  year: { name: 'year', kind: 'number', is_axis: true, description: '', labels: [2030, 2045], colors: {}, counted_by: null, has_places: false },
+  generator: { name: 'generator', kind: 'text', is_axis: false, description: '', labels: ['solar', 'wind', 'gas'], colors: {}, counted_by: null, has_places: false },
+  hour: { name: 'hour', kind: 'number', is_axis: false, description: '', labels: Array.from({ length: 24 }, (_, at) => at), colors: {}, counted_by: null, has_places: false },
+  snapshot: { name: 'snapshot', kind: 'time', is_axis: false, description: '', labels: Array.from({ length: 8760 }, (_, at) => new Date(Date.UTC(2030, 0, 1, at)).toISOString().slice(0, 19)), colors: {}, counted_by: 'hours', has_places: false },
+  bus: { name: 'bus', kind: 'text', is_axis: false, description: '', labels: Array.from({ length: 30 }, (_, at) => `region ${at}`), colors: {}, counted_by: null, has_places: false },
 }
 const entryOf = (table: string, dims: string[], aggregation: Aggregation | null = 'sum') =>
   ({ table, dims, description: '', tex: null, uses: [], file: null, text: null, only: [], is_shared: false, unit: null, terms: null, usual: aggregation ? Object.fromEntries(dims.map((dim) => [dim, { aggregation, why: '' }])) : {} }) as Entry
@@ -201,7 +201,7 @@ test('a curve that is no longer one averages the days that it sorted', () => {
 
 const BALANCE: Entry = {
   ...entryOf('terms.balance', ['snapshot', 'bus', 'term']),
-  terms: { wind: { dim: 'generator', is_data: false }, gas: { dim: 'generator', is_data: false }, load: { dim: null, is_data: true } },
+  terms: { wind: 'blue', gas: 'teal', load: 'field' },
 }
 const BALANCED: Scope = { ...P, entry: BALANCE, dims: withTerms(DIMS, BALANCE) }
 
@@ -214,7 +214,7 @@ test('a balance is first drawn as its terms on top of each other, and they are n
 })
 
 test('more terms than there are colours are still what the first look tells apart', () => {
-  const many: Entry = { ...BALANCE, terms: Object.fromEntries(Array.from({ length: 12 }, (_, at) => [`term ${at}`, { dim: null, is_data: false }])) }
+  const many: Entry = { ...BALANCE, terms: Object.fromEntries(Array.from({ length: 12 }, (_, at) => [`term ${at}`, null])) }
   expect(arranged({ ...BALANCED, entry: many, dims: withTerms(DIMS, many) }).color).toBe('term')
 })
 
@@ -287,7 +287,7 @@ for (const [step, first, last, from, to] of [
 const DAYS: Scope = {
   ...P,
   entry: entryOf('dual.balance', ['year', 'day', 'hour'], 'mean'),
-  dims: { ...DIMS, day: { name: 'day', kind: 'text', is_axis: false, description: '', labels: ['winter', 'spring', 'summer'], counted_by: 'weight', has_places: false } },
+  dims: { ...DIMS, day: { name: 'day', kind: 'text', is_axis: false, description: '', labels: ['winter', 'spring', 'summer'], colors: {}, counted_by: 'weight', has_places: false } },
 }
 const PLACED: Scope = {
   ...P,

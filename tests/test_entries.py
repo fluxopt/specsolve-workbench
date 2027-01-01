@@ -66,6 +66,7 @@ def test_what_a_condition_a_bound_and_a_price_name_counts_as_used(dispatch, tmp_
         'is_axis': False,
         'description': '',
         'labels': [],
+        'colors': {},
         'counted_by': None,
         'has_places': False,
     }, 'nothing has run yet'

@@ -2,8 +2,9 @@
 
 from __future__ import annotations
 
+import re
 from collections import Counter, defaultdict
-from collections.abc import Collection, Mapping
+from collections.abc import Collection
 from pathlib import Path
 
 import polars as pl
@@ -46,7 +47,9 @@ def check(project: Project, folder: Path) -> list[str]:
     for archive in imported or [None]:
         try:
             model, schemas, wrong = _of_archive(folder / archive) if archive else _of_project(project)
-            dims |= source.label_columns(model.spec, model.spec.dimensions)
+            own = source.label_columns(model.spec, model.spec.dimensions)
+            dims |= own
+            columns |= {f'{dim}.{part}' for dim, dtype in own.items() if dtype == 'datetime' for part in PARTS}
             unknown -= _with_unit(model)
             prices |= {name for name in unknown if name in model.spec.constraints}
             unread -= source.columns(model.spec).keys()
@@ -121,23 +124,22 @@ def _figures(project: Project, views: dict[str, pl.Schema]) -> list[str]:
 
 
 def _colors(
-    project: Project, dims: Mapping[str, str], columns: Collection[str], archives: list[Path], cases: Collection[str]
+    project: Project, dims: Collection[str], columns: Collection[str], archives: list[Path], cases: Collection[str]
 ) -> list[str]:
     """Every column and label in ``colors.yaml`` that no chart has, and the labels of one column that have the same colour.
 
     A label that only a view makes is there once something is solved. So
     nothing is said of those of a column that views alone have, nor of one
-    that a view has in its text.
+    that a view writes.
 
     Args:
         project: The project folder.
-        dims: The columns of the labels of every model, with their dtypes.
-        columns: Those of every view.
+        dims: The columns of the labels of every model.
+        columns: Those of every view, and the parts of every time.
         archives: The imported runs.
         cases: The labels of what is compared.
     """
-    parts = [f'{dim}.{part}' for dim, dtype in dims.items() if dtype == 'datetime' for part in PARTS]
-    known = {project.compared, *dims, *parts, *columns}
+    known = {project.compared, *dims, *columns}
     problems = []
     for column, named in project.colors.root.items():
         if column not in known:
@@ -160,6 +162,12 @@ def _colors(
         problems += [
             f"{where}: there is no '{label}'. There are: {source.listed(there)}"
             for label in named
-            if there and label not in there and not any(sql.quoted(label) in text for text in project.views.values())
+            if there and label not in there and not any(_writes(text, label) for text in project.views.values())
         ]
     return problems
+
+
+def _writes(view: str, label: str) -> bool:
+    """Whether the SQL of a *view* has *label* as a text or a number of its own."""
+    number = rf'(?<![\w.]){re.escape(label)}(?![\w.])'
+    return sql.quoted(label) in view or (label.replace('.', '', 1).isdecimal() and re.search(number, view) is not None)

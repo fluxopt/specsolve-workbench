@@ -8,7 +8,7 @@ evaluates each term at the solution, so the numbers are those of the solver.
 
 from __future__ import annotations
 
-from collections.abc import Iterator, Sequence
+from collections.abc import Iterator
 from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any
@@ -22,7 +22,7 @@ from mathspec.spec import Spec
 
 from workbench import nature
 from workbench.model import Model
-from workbench.project import ProjectError
+from workbench.project import COLORS, ProjectError
 from workbench.units import Units
 
 #: The schema of the balances, each a table by the name of its constraint.
@@ -30,7 +30,7 @@ TERMS = 'terms'
 #: The column that says which term a number is of.
 TERM = 'term'
 #: How many labels a sum may have for each to be a term of its own. A chart has no more colours.
-MANY = 8
+MANY = len(COLORS)
 
 
 @dataclass(frozen=True)
@@ -65,11 +65,6 @@ class Term:
     def text(self) -> str:
         """What specsolve evaluates for it: for a label, what is added up over its dimension."""
         return spelled(self.node if self.label is None else self.node.operand)
-
-
-def as_json(terms: Sequence[Term]) -> dict[str, dict[str, Any]]:
-    """*terms* for the page: by name, the dimension each is a label of, and whether the data alone decide it."""
-    return {one.name: {'dim': None if one.label is None else one.dim, 'is_data': one.is_data} for one in terms}
 
 
 def of(model: Model, name: str) -> list[Term]:

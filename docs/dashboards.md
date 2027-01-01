@@ -45,8 +45,8 @@ tiles:
   a tile stands beside the one before it where there is room, as high as its content. Each goes
   up as far as those before it in the file let it. So moving a tile moves its lines in the file.
 - **A filter** narrows every tile that has its column, to `one` label or to `many`.
-- **A label keeps its colour** whatever a filter hides. The labels are in the order of their
-  source, and each has the next colour that is free. [`colors.yaml`](#colours) sets one.
+- **A label keeps its colour** whatever a filter hides, and has it on every page. The labels are
+  in the order of their source. [`colors.yaml`](#colours) sets the colour of one.
 
 A project has a dashboard `overview` before anybody writes one, with both summaries on
 it. Change it in the page, or write `dashboards/overview.yaml`, and it is yours.
@@ -67,14 +67,19 @@ files from the same server. Its endpoints are listed at `/docs`, and ask for the
 
 ```yaml
 generator: {solar: yellow, wind: blue, gas: teal}
-scenario: {base: pink}
+scenario: {base: purple}
 ```
 
 - **A key** is a dimension of the spec, or a column of a view.
 - **A colour** is `blue`, `orange`, `teal`, `yellow`, `pink`, `green`, `purple` or `red`. Each has
   a shade for a light page and one for a dark page.
-- **A label that is not in the file** has the next colour that is free, and is grey once all
-  eight are taken.
+- **A label that is not in the file** has the colour of its place in the dimension: the first is
+  blue, the second orange. Where the file gives that colour to another label, it has the next
+  that is free. Once all eight are taken, a label is grey.
+- **A case** has a colour that the file uses for nothing else, as long as there is one. The first
+  is pink, so that it does not look like the first label of a dimension.
+- **A label in a column of a view** has the colour that it has in its dimension, unless another
+  label of that column has it. So `wind` under `source` is as blue as `wind` under `generator`.
 - **`check` refuses** a column that no chart has, a label that is not in the data, and one colour
   for two labels of a column. What only a view makes is not in the data, so its labels are not checked.
 

@@ -23,8 +23,6 @@ export interface Project {
   solves: boolean
   views: string[]
   dashboards: Record<string, string>
-  /** The colour a label is given by name, by dimension. */
-  colors: Record<string, Record<string, string>>
   /** The case that the others are compared with, if the project names one. */
   reference: string | null
 }
@@ -119,11 +117,11 @@ export interface Entry {
   usual: Record<string, { aggregation: Aggregation; why: string }>
   /** What it is in, where units.yaml says so. */
   unit: string | null
-  /** What a balance adds up, in order, once it is solved. */
-  terms: Terms | null
+  /** What a balance adds up, in order, once it is solved, each with its colour. */
+  terms: Colours | null
 }
-/** The terms of a balance by name: the dimension that each is a label of, and whether the data alone decide it, as they do a load. */
-export type Terms = Record<string, { dim: string | null; is_data: boolean }>
+/** The colour of each label. One that is `null` or not in it is grey. */
+export type Colours = Record<string, string | null>
 export interface Dimension {
   name: string
   kind: Kind
@@ -131,6 +129,7 @@ export interface Dimension {
   is_axis: boolean
   description: string
   labels: Cell[]
+  colors: Colours
   /** The parameter that the model counts each label by, as a typical day by the days it stands for. */
   counted_by: string | null
   /** Whether a file under `places/` says where each label is, so that a map can be drawn. */
@@ -197,7 +196,8 @@ export interface DrawnRows {
   is_rate?: boolean
   /** The longitude and the latitude of each label, by the column that has it, and the file that says so. */
   places?: Record<string, { file: string; at: Record<string, [number, number]> }>
-  terms?: Terms
+  /** The colour of each label that tells its parts apart, and of each name that a Sankey starts from. One that is not in it is grey. */
+  colors: [Cell, string][]
   drawn_lines?: DrawnLine[]
 }
 export type DrawnTile = Tile & ({ problem: string } | (Table & DrawnRows))
@@ -603,7 +603,7 @@ export const useFiles = () => useGet<string[]>(['files'])
 export const useText = (file: string) => useGet<Text>(['text', file], pathOf(file))
 export const useSaveText = (file: string) => useSend((text: Text) => call<{ digest: string }>(pathOf(file), post(text, 'PUT')), () => refreshAfter('text'))
 
-export type QueryAnswer = Table & Pick<DrawnRows, 'places'> & { more: boolean; problem: string | null; labels: Labels }
+export type QueryAnswer = Table & Pick<DrawnRows, 'places' | 'colors'> & { more: boolean; problem: string | null; labels: Labels }
 export const useSql = () => useMutation({ mutationFn: (query: { sql: string; tile: Tile | null }) => call<QueryAnswer>('query', post(query)) })
 
 export const useSaveSolving = () =>

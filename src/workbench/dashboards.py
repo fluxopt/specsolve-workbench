@@ -328,11 +328,13 @@ def read(project: Project, name: str, chosen: Mapping[str, Sequence[str]], *, ru
     Returns:
         The dashboard, its ``filters`` with the labels there are and the ones
         that were ``chosen``, ``labels`` with every label of each column that is
-        no measure, in the order a chart lays them out and colours them, and
-        ``tiles``, each with its ``rows`` or the ``problem`` that kept it from
-        having any. A summary and a text have neither. A tile of an entry also
-        has what :class:`workbench.aggregate.Drawn` says of its numbers, and the
-        same of each of its ``lines`` as ``drawn_lines``, each with its ``name``.
+        no measure, in the order a chart lays them out, and ``tiles``, each with
+        its ``rows`` and its ``colors``, as
+        :meth:`workbench.palette.Palette.of_tile` has them, or the ``problem``
+        that kept it from having any. A summary and a text have neither. A tile
+        of an entry also has what :class:`workbench.aggregate.Drawn` says of its
+        numbers, and the same of each of its ``lines`` as ``drawn_lines``, each
+        with its ``name``.
 
     Raises:
         ProjectError: No dashboard by that name, or no run to read.
@@ -356,7 +358,8 @@ class Reader:
     """Reads the tiles of a dashboard over the runs as they are now.
 
     Attributes:
-        drawn_labels: Every label of each column a chart reads as labels, in order.
+        labels: Every label of each column that a filter or a chart reads as labels, in order, by which it has its colour.
+        drawn_labels: Those of a chart.
     """
 
     def __init__(self, warehouse: Warehouse, dashboard: Dashboard) -> None:
@@ -459,14 +462,19 @@ class Reader:
         else:
             drawn = aggregate.draw(self.warehouse, tile, chosen, ROWS + 1)
             found = {**vars(drawn)}
-            if tile.show in self.terms:
-                found['terms'] = terms.as_json(self.terms[tile.show])
             if tile.lines:
                 found['drawn_lines'] = [self._draw_line(tile, line, drawn, filters) for line in tile.lines]
         found |= places.of_tile(self.warehouse.project, tile, self.warehouse.aliases)
         if wrong := problem(tile.explicit, found['rows']):
             raise ProjectError(wrong)
-        return found
+        return found | {'colors': self._colors(tile, found['rows'])}
+
+    def _colors(self, tile: Tile, rows: pl.DataFrame) -> list[tuple[Any, str]]:
+        """Each label with a colour in *tile*, and that colour."""
+        palette = self.warehouse.palette
+        if tile.show in self.terms and tile.color == terms.TERM:
+            return [(name, one) for name, one in palette.of_terms(self.terms[tile.show]).items() if one]
+        return palette.of_tile(tile, self.labels, rows)
 
     def _draw_line(
         self, tile: Tile, line: Line, chart: aggregate.Drawn, filters: list[dict[str, Any]]

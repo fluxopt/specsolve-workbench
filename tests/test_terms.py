@@ -297,8 +297,9 @@ def test_the_terms_of_a_balance_are_an_entry(regional):
     assert balance.dims == ['bus', 'snapshot', 'term']
     assert balance.unit == 'MW', 'what one of its terms is in'
     assert list(balance.terms) == ['solar', 'wind', 'hydro', 'gas', 'discharge', 'charge', 'shed', 'load']
-    assert balance.terms['gas'] == {'dim': 'tech', 'is_data': False}, 'so it has the colour that gas has elsewhere'
-    assert balance.terms['load'] == {'dim': None, 'is_data': True}
+    tech = {'solar': 'yellow', 'wind': 'blue', 'hydro': 'teal', 'gas': 'orange'}
+    rest = {'discharge': 'pink', 'charge': 'green', 'shed': 'purple', 'load': 'field'}
+    assert balance.terms == tech | rest, 'a technology has its colour, and what is given is grey'
     assert balance.uses == ['primal.p', 'primal.discharge', 'primal.charge', 'primal.shed', 'source.load']
     assert (balance.usual['snapshot'].aggregation, stored.usual['snapshot'].aggregation) == ('sum', 'mean'), (
         'what is stored is a stock'
@@ -316,10 +317,11 @@ def test_terms_are_told_apart_in_the_order_of_what_they_are(regional):
         at={'scenario': 'base'},
         over={'snapshot': 'sum'},
     )
-    labels = dashboards.draw(Warehouse(*regional), tile)['labels']['term']
-    assert labels == ['solar', 'wind', 'hydro', 'gas', 'discharge', 'charge', 'shed', 'load'], (
+    found = dashboards.draw(Warehouse(*regional), tile)
+    assert found['labels']['term'] == ['solar', 'wind', 'hydro', 'gas', 'discharge', 'charge', 'shed', 'load'], (
         'technologies as in their source, and what is given last'
     )
+    assert found['colors'][0] == ('solar', 'yellow') and found['colors'][-1] == ('load', 'field')
 
 
 def test_the_terms_of_a_sweep_are_cut_by_what_it_sweeps(solved, monkeypatch):

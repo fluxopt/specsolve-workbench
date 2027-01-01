@@ -40,6 +40,7 @@ import polars as pl
 from workbench import computed, source, sql, terms
 from workbench.model import Model
 from workbench.nature import EVALUATE, Nature
+from workbench.palette import Palette
 from workbench.project import Project, ProjectError, is_name
 from workbench.runs import Case, as_text, cases, key, no_run, ordered
 from workbench.terms import TERMS, Term
@@ -333,6 +334,11 @@ class Warehouse:
     def aliases(self) -> dict[str, str]:
         """The dimensions without a table of their own in any run, each with the one whose labels it takes."""
         return {name: dim for model in self.models.values() for name, dim in model.nature.aliases.items()}
+
+    @cached_property
+    def palette(self) -> Palette:
+        """What each label of the project is drawn in, whichever cases it has."""
+        return Palette(self.project, self.runs)
 
     def _create_table(self, schema: str, name: str) -> None:
         """Create ``<schema>.<name>`` over every case that has it, an alias having the labels of its dimension."""
