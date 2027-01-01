@@ -91,7 +91,7 @@ export const expressionIn = (show: string | null) => (show === null || isName(sh
 
 /** *dims* with the terms of *entry* as one more, if it is a balance. */
 export const withTerms = (dims: Record<string, Dimension>, entry: Entry | undefined): Record<string, Dimension> =>
-  entry?.terms ? { ...dims, [TERM]: { name: TERM, kind: 'text', is_axis: false, description: 'What the balance adds up', labels: Object.keys(entry.terms), counted_by: null, has_places: false } } : dims
+  entry?.terms ? { ...dims, [TERM]: { name: TERM, kind: 'text', is_axis: false, description: 'What the balance adds up', labels: Object.keys(entry.terms), colors: entry.terms, counted_by: null, has_places: false } } : dims
 
 /** Whether one number can stand for all labels of *dim*. The terms of a balance add up to nothing, and cases are alternatives. */
 export const isAggregable = ({ entry, compared }: Scope, dim: string) => dim !== compared && !(entry.terms && dim === TERM)

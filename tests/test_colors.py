@@ -50,6 +50,20 @@ def test_a_label_that_a_view_writes_into_a_dimension_can_have_a_colour(regions):
     assert checked(project) == [], 'views/cost_parts.sql has it beside the technologies'
 
 
+@pytest.mark.parametrize(
+    ('year', 'problems'),
+    [
+        pytest.param('2050', 0, id='as it is in the view'),
+        pytest.param('205', 1, id='a piece of a number is none'),
+        pytest.param('2050.0', 0, id='as a chart prints it'),
+    ],
+)
+def test_a_number_that_a_view_writes_into_a_dimension_can_have_a_colour(pathway, year: str, problems: int):
+    view = 'select scenario, 2050 as year, 1.0 as value from cases'
+    found = checked(pathway({'views/later.sql': view, 'colors.yaml': f'year: {{{year}: blue}}'}))
+    assert len(found) == problems, found
+
+
 def test_a_view_that_is_no_query_is_reported_without_its_colours(pathway):
     (problem,) = checked(pathway({'views/fleet.sql': 'select', 'colors.yaml': 'nobody: {knows: red}'}))
     assert problem.startswith('views/fleet.sql: ')
@@ -69,10 +83,9 @@ def test_a_part_of_a_time_and_the_other_end_of_a_line_can_have_a_colour(dispatch
     assert problem == "colors.yaml: to_site: there is no 'nroth'. There are: north, south"
 
 
-def test_the_page_has_the_colours_and_asks_again_what_is_wrong_once_they_change(pathway):
+def test_the_page_asks_again_what_is_wrong_once_the_colours_change(pathway):
     project = pathway({'colors.yaml': 'year: {2030: blue}'})
     with serving(project.root, project.root / 'runs') as client:
-        assert client.get('/api/project').json()['colors'] == {'year': {'2030': 'blue'}}
         assert client.get('/api/check').json() == []
         write(project.root, {'colors.yaml': 'year: {1999: blue}'})
         assert len(client.get('/api/check').json()) == 1, 'what was found before is not remembered'

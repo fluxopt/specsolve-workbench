@@ -3,6 +3,7 @@
 import json
 import shutil
 from collections.abc import Callable
+from datetime import datetime
 from pathlib import Path
 from typing import Any
 
@@ -180,6 +181,22 @@ def test_the_labels_that_have_a_colour_are_those_of_any_archive(bags):
         "colors.yaml: run: there is no 'tiny'. There are: drawn, large, small",
         "colors.yaml: item: there is no 'rpe'. There are: book, lamp, rope, tent",
     ]
+
+
+@pytest.mark.parametrize('kinds', [('datetime', 'str'), ('str', 'datetime')], ids=['before text', 'after text'])
+def test_a_part_of_a_time_in_one_of_several_archives_can_have_a_colour(tmp_path: Path, kinds: tuple[str, str]):
+    days = pl.Series('day', [datetime(2030, 1, 1), datetime(2030, 2, 1)])
+    for name, kind in zip(('a', 'b'), kinds, strict=True):
+        spec = {
+            'dimensions': {'day': {'dtype': kind}},
+            'parameters': {'load': {'dims': ['day']}},
+            'variables': {'made': {'dims': ['day'], 'bounds': {'lower': 'load'}}},
+            'objective': {'sense': 'minimize', 'expression': 'sum(made)'},
+        }
+        own = days if kind == 'datetime' else days.cast(pl.String)
+        sources = {'day': own.to_frame(), 'load': over('day', own.to_list(), [1.0, 2.0])}
+        sps.solve(spec, sources, archive=tmp_path / 'runs' / name)
+    assert check(write(tmp_path, {'colors.yaml': 'day.month: {Jan: blue}'}), tmp_path / 'runs') == []
 
 
 def test_a_folder_with_no_run_says_how_to_have_one(tmp_path: Path):

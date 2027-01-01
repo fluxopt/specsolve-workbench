@@ -53,7 +53,7 @@ class Entry:
         only: The models that have it, by name, where that is not all of them.
         usual: How it is aggregated over each dimension, and why, where its math says so.
         unit: What it is in, where units.yaml says so.
-        terms: The terms of a balance once it is solved, in order, as :func:`workbench.terms.as_json` has them.
+        terms: The terms of a balance once it is solved, in order, with the colour of each or ``None`` for grey.
     """
 
     table: str
@@ -67,7 +67,7 @@ class Entry:
     is_shared: bool = False
     usual: dict[str, Usual] = field(default_factory=dict)
     unit: str | None = None
-    terms: dict[str, dict[str, Any]] | None = None
+    terms: dict[str, str | None] | None = None
 
 
 def read(project: Project, runs: Path) -> dict[str, Any]:
@@ -78,7 +78,7 @@ def read(project: Project, runs: Path) -> dict[str, Any]:
         with the ``kind`` of its labels; ``is_axis``, whether a sweep goes along
         it label by label; the parameter it is ``counted_by``; ``has_places``,
         whether a map knows where they are; and, once something has run, its
-        ``labels`` in order.
+        ``labels`` in order and the ``colors`` they have.
 
     Raises:
         ProjectError: No model that loads, and no archive.
@@ -108,6 +108,7 @@ def read(project: Project, runs: Path) -> dict[str, Any]:
             'is_axis': name in axes,
             'description': one.description or '',
             'labels': labels,
+            'colors': warehouse.palette.given[name] if warehouse else {},
             'counted_by': counted.get(name),
             'has_places': name in known or aliases.get(name) in known,
         })  # fmt: skip
@@ -184,7 +185,9 @@ def _complete(project: Project, warehouse: Warehouse | None, entry: Entry, solve
     entry.unit = terms.unit(project.units, model, table)
     if table.startswith(f'{terms.TERMS}.'):
         name = table.partition('.')[2]
-        entry.terms = _unless_refused(lambda: terms.as_json(warehouse.terms(name)), {}) if warehouse else {}
+        entry.terms = (
+            _unless_refused(lambda: warehouse.palette.of_terms(warehouse.terms(name)), {}) if warehouse else {}
+        )
 
 
 def _unless_refused[T](work: Callable[[], T], other: T) -> T:

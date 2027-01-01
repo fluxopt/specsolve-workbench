@@ -279,16 +279,16 @@ test.describe('by finger', () => {
 
 test('a case keeps its colour when another goes', async ({ page }) => {
   await page.goto('/#/explore?show=emissions&mark=line&x=year&color=scenario&case=base&case=carbon_cap')
-  await expect(lines(page, 'blue'), 'base is the first scenario, so it has the first colour').toHaveCount(1)
-  await expect(lines(page, 'orange'), 'carbon_cap is the second').toHaveCount(1)
+  await expect(lines(page, 'pink'), 'base is the first scenario, and no generator has its colour').toHaveCount(1)
+  await expect(lines(page, 'green'), 'carbon_cap is the second').toHaveCount(1)
   await tick(page, 'base').click()
   await expect(page).toHaveURL(/case=carbon_cap$/)
   await put(page, 'year', 'year as', 'X axis')
   await expect(tick(page, 'base')).toHaveAttribute('aria-pressed', 'false')
   await expect(tick(page, 'carbon_cap'), 'the last case stays').toBeDisabled()
   await page.goto('/#/dashboards/pathway?case=carbon_cap')
-  await expect(region(page, 'Emissions').locator('path[stroke="var(--orange)"]')).toHaveCount(1)
-  await expect(region(page, 'Emissions').locator('path[stroke="var(--blue)"]')).toHaveCount(0)
+  await expect(region(page, 'Emissions').locator('path[stroke="var(--green)"]')).toHaveCount(1)
+  await expect(region(page, 'Emissions').locator('path[stroke="var(--pink)"]')).toHaveCount(0)
 })
 
 test('a label of a dimension cuts every quantity', async ({ page }) => {
@@ -305,7 +305,7 @@ test('a label of a dimension cuts every quantity', async ({ page }) => {
 test('a tooltip names each case once', async ({ page }) => {
   await page.goto('/#/explore?show=emissions&mark=line&x=year&color=scenario&case=base&case=carbon_cap')
   const plot = page.locator('main figure svg').first()
-  await expect(lines(page, 'blue')).toHaveCount(1)
+  await expect(lines(page, 'pink')).toHaveCount(1)
   const box = (await plot.boundingBox())!
   await page.mouse.move(box.x + box.width * 0.66, box.y + box.height / 2)
   const tooltip = page.getByRole('status', { name: /^year 2040/ })
@@ -627,8 +627,8 @@ test('a query becomes a chart, and a view goes on a dashboard', async ({ page })
   await page.getByLabel('y', { exact: true }).selectOption('mw')
   await expect(page.getByRole('alert')).toContainText('several rows for year 2030')
   await page.getByLabel('color', { exact: true }).selectOption('scenario')
-  await expect(lines(page, 'blue'), 'base has the colour it has everywhere').toHaveCount(1)
-  const across = [...(await lines(page, 'blue').getAttribute('d'))!.matchAll(/[ML]([\d.]+)/g)].map((point) => Number(point[1]))
+  await expect(lines(page, 'pink'), 'base has the colour it has everywhere').toHaveCount(1)
+  const across = [...(await lines(page, 'pink').getAttribute('d'))!.matchAll(/[ML]([\d.]+)/g)].map((point) => Number(point[1]))
   expect(across, 'a line runs from left to right, whatever the order of the rows').toEqual([...across].sort((a, b) => a - b))
   expect(across, 'one point a period').toHaveLength(4)
   await expect(page.getByText('views/your_view.sql')).toBeAttached()

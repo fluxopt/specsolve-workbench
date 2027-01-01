@@ -50,6 +50,7 @@ def read(
 
     Each side has the views of its time, and the results: of a case that
     asked something else, those of the run that answered it, where there is one.
+    Both are in the colours that the project has now.
 
     Args:
         project: The project folder.
@@ -81,8 +82,14 @@ def read(
             raise ProjectError(unread or f'dashboards/{name}.yaml does not exist, and did not')
         warehouse = Warehouse(project, runs)
         now = _Side(project, name, warehouse, chosen) if name in project.dashboards else None
-        cases_before = _cases_before(project, old, warehouse, commit) if there else {}
-        before = _Side(old, name, Warehouse(old, runs, cases_before), chosen) if there else None
+        before = None
+        if there:
+            older = Warehouse(old, runs, _cases_before(project, old, warehouse, commit))
+            older.palette = warehouse.palette
+            before = _Side(old, name, older, chosen)
+        labels = _labels(now, before)
+        for side in filter(None, (now, before)):
+            side.reader.labels |= labels
         pairs = _pairs(before.dashboard.tiles if before else [], now.dashboard.tiles if now else [])
         keys = {pair: _changed_keys(before, now, *pair) for pair in pairs}
         same = [pair for pair in pairs if keys[pair] == []]
@@ -100,7 +107,7 @@ def read(
             ],
             'same': len(same),
             'moved': _moved(before, now, same) if same else 0,
-            'labels': _labels(now, before),
+            'labels': labels,
             'other_results': bool(before and now) and _has_other_results(before.warehouse, now.warehouse, chosen),
             'unread': unread,
         }

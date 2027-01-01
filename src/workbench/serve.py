@@ -423,7 +423,6 @@ def _project(app: FastAPI, name: str, root: Path, folder: Path, queue: Queue, dr
             'solves': found.solves,
             'views': list(found.views),
             'dashboards': {name: one.title for name, one in found.dashboards.items()},
-            'colors': found.colors.root,
             'reference': found.overview.reference,
         }
 
@@ -529,8 +528,10 @@ def _project(app: FastAPI, name: str, root: Path, folder: Path, queue: Queue, dr
             except ProjectError as error:
                 problem = str(error)
         labels = dashboards.labels(warehouse, tile, found) if tile and not problem else {}
+        colors = warehouse.palette.of_tile(tile, labels, found) if tile and not problem else []
         shown = found.head(ROWS if problem else most)
-        return table(shown) | {'more': found.height > shown.height, 'problem': problem, 'labels': labels} | place
+        more = found.height > shown.height
+        return table(shown) | {'more': more, 'problem': problem, 'labels': labels, 'colors': colors} | place
 
     @app.get('/api/compare')
     def compare(one: str, other: str) -> dict[str, Any]:

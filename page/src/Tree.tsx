@@ -1,9 +1,9 @@
 /** The left side: the cases, and all that the model is made of. A click shows it, a tick compares it. */
-import { Fragment, use, useState } from 'react'
+import { Fragment, useState } from 'react'
 
 import { useCancel, useSolve, type Dimension, type Entry } from './api'
 import { CaseDialog } from './Case'
-import { huesOf, painted, ProjectContext } from './chart'
+import { paint } from './chart'
 import { label, short } from './format'
 import { Mark, toggled } from './parts'
 import { SolveDialog } from './Solve'
@@ -111,8 +111,7 @@ const UNPAINTED: ViewMark[] = ['cells', 'flows', 'sankey']
 
 /** The dimensions, whose labels cut every chart of the explorer at once. */
 function Dimensions({ dimensions }: { dimensions: Dimension[] }) {
-  const { kept: { keep, range }, setKept, view, scope } = useWorkspace()
-  const { colors } = use(ProjectContext)
+  const { kept: { keep, range }, setKept, view } = useWorkspace()
   const some = Object.values(keep).some((labels) => labels.length) || Object.keys(range).length > 0
   return (
     <section aria-label="Dimensions">
@@ -122,7 +121,6 @@ function Dimensions({ dimensions }: { dimensions: Dimension[] }) {
       </h2>
       {dimensions.map((dim) => {
         const labels = dim.labels.map(String)
-        const colour = painted(labels, huesOf(dim.name, colors, scope?.entry.terms))
         const listed = labels.length <= LISTED
         const kept = keep[dim.name] ?? []
         const pick = (one: string) => {
@@ -139,7 +137,7 @@ function Dimensions({ dimensions }: { dimensions: Dimension[] }) {
               <div className="labels">
                 {labels.map((one) => (
                   <button key={one} className={kept.length && !kept.includes(one) ? 'item faded' : 'item'} aria-pressed={kept.includes(one)} onClick={() => pick(one)}>
-                    {view?.color === dim.name && !UNPAINTED.includes(view.mark!) && <span className="dot" style={{ background: colour(one) }} />}
+                    {view?.color === dim.name && !UNPAINTED.includes(view.mark!) && <span className="dot" style={{ background: paint(dim.colors[one]) }} />}
                     <span className="grow">{label(one)}</span>
                   </button>
                 ))}

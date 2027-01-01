@@ -369,7 +369,7 @@ test('on a phone both fit the page', async ({ page }) => {
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390)
 })
 
-const dim = (name: string, more: Partial<Dimension> = {}): Dimension => ({ name, kind: 'text', is_axis: false, description: '', labels: ['a', 'b', 'c'], counted_by: null, has_places: false, ...more })
+const dim = (name: string, more: Partial<Dimension> = {}): Dimension => ({ name, kind: 'text', is_axis: false, description: '', labels: ['a', 'b', 'c'], colors: {}, counted_by: null, has_places: false, ...more })
 const DIMS = Object.fromEntries([dim('origin', { has_places: true }), dim('zone', { has_places: true }), dim('fuel'), dim('snapshot', { kind: 'number', labels: [0, 1, 2] })].map((one) => [one.name, one]))
 const entryOf = (table: string, dims: string[], aggregation: Aggregation = 'sum') => ({ table, dims, usual: Object.fromEntries(dims.map((one) => [one, { aggregation, why: null }])), only: [] }) as unknown as Entry
 const SCOPE: Scope = { entry: entryOf('primal.flow', ['origin', 'zone', 'snapshot']), dims: DIMS, compared: 'scenario', cases: ['base', 'high'], keep: {}, range: {} }

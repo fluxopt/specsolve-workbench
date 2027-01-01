@@ -27,7 +27,7 @@ from contextlib import contextmanager
 from datetime import date
 from functools import cached_property
 from pathlib import Path
-from typing import Annotated, Any, Literal, Self
+from typing import Annotated, Any, Literal, Self, get_args
 from uuid import uuid4
 
 import mathspec
@@ -63,8 +63,9 @@ type Period = Literal['hour', 'day', 'week', 'month', 'quarter', 'year']
 type Aggregation = Literal['sum', 'mean', 'max', 'min']
 #: An entry by name, or an expression over some.
 type Shown = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1)]
-#: What a label may be drawn in, in the order a chart hands them out.
 type Color = Literal['blue', 'orange', 'teal', 'yellow', 'pink', 'green', 'purple', 'red']
+#: What a label may be drawn in, in the order that labels take them. The page has each of them for light and for dark.
+COLORS: tuple[Color, ...] = get_args(Color.__value__)
 #: The keys of a tile that name a column to draw by.
 CHANNELS = ('x', 'y', 'color', 'facet', 'to')
 
@@ -521,16 +522,27 @@ class Overview(Dashboard):
         return file if 'tiles' in file else {**OVERVIEW, 'filters': {file.get('compare', RUN): 'many'}, **file}
 
 
-class Colors(RootModel[Mapping[str, Mapping[Annotated[str, Field(coerce_numbers_to_str=True)], Color]]]):
+def as_printed(label: Any) -> Any:
+    """*label*, and a number as the text that a chart prints, on which ``1.0`` is 1."""
+    if isinstance(label, bool) or not isinstance(label, int | float):
+        return label
+    return f'{label:.0f}' if isinstance(label, float) and label.is_integer() else str(label)
+
+
+#: The name of a label, which may be a number in YAML.
+type Label = Annotated[str, BeforeValidator(as_printed)]
+
+
+class Colors(RootModel[Mapping[str, Mapping[Label, Color]]]):
     """``colors.yaml``: the colour that labels of a dimension, or of a column of a view, have in every chart.
 
     ``{generator: {solar: yellow, wind: blue}}`` says so of two. A label that
-    is not in it has the next colour that is free.
+    is not in it has one from :class:`workbench.palette.Palette`.
     """
 
     model_config = ConfigDict(frozen=True)
 
-    root: Mapping[str, Mapping[Annotated[str, Field(coerce_numbers_to_str=True)], Color]] = {}
+    root: Mapping[str, Mapping[Label, Color]] = {}
 
 
 #: What the overview has where nobody has written its tiles.

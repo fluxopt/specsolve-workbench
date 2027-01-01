@@ -28,7 +28,7 @@ import { scaleUtc } from '@tanstack/charts/scales/time'
 import { tooltip } from '@tanstack/charts/tooltip'
 import { createContext, lazy, Suspense, use, useMemo, useRef, useState, type PointerEvent } from 'react'
 
-import type { Cell, DrawnRows, Labels, Row, Table, Terms, Tile } from './api'
+import type { Cell, DrawnRows, Labels, Row, Table, Tile } from './api'
 import { flowing, thick, type Flow } from './flows'
 import { label, plural, quantity, tick } from './format'
 import { isIn, linesOver, withSteps, type Line } from './lines'
@@ -39,31 +39,11 @@ import { nameOf } from './view'
 const Places = lazy(() => import('./map'))
 const Sankey = lazy(() => import('./sankey'))
 
-const HUES = ['blue', 'orange', 'teal', 'yellow', 'pink', 'green', 'purple', 'red']
-const paint = (hue: string | undefined) => (hue ? `var(--${hue})` : 'var(--dim)')
+/** A colour by its name, which the stylesheet has for light and for dark. A label without one is grey. */
+export const paint = (hue: string | null | undefined) => (hue ? `var(--${hue})` : 'var(--dim)')
 
-/** What the project says for every chart: the colours of labels by name, and the compared dimension. */
-export const ProjectContext = createContext<{ colors: Record<string, Record<string, string>>; compared: string }>({ colors: {}, compared: 'run' })
-
-/**
- * The colour of each of *every* label of a dimension: its own by name, or the next that is free, in order. It goes by
- * all labels there are, so a filter never repaints one. A ninth label is grey.
- */
-export function painted(every: string[], named: Record<string, string> = {}): (label: string) => string {
-  const free = HUES.filter((hue) => !Object.values(named).includes(hue))
-  const hues = new Map(every.filter((one) => !(one in named)).map((one, at) => [one, free[at]]))
-  return (one) => paint(named[one] ?? hues.get(one))
-}
-
-/**
- * The colours that labels of *column* have by name. A term that is one label of a sum has the colour that the label has
- * wherever else it is drawn, and the first that is data, such as a load, is grey.
- */
-export function huesOf(column: string, named: Record<string, Record<string, string>>, terms: Terms | null = null): Record<string, string> {
-  if (!terms || column !== 'term') return named[column] ?? {}
-  const data = Object.keys(terms).find((one) => terms[one]!.is_data)
-  return Object.assign({}, ...Object.values(terms).map(({ dim }) => named[dim ?? '']), data && { [data]: 'field' })
-}
+/** The compared dimension of the project, for every chart. */
+export const ProjectContext = createContext<{ compared: string }>({ compared: 'run' })
 
 /** A colour between three, *t* from 0 to 1. The stylesheet picks them for light and dark. */
 const between = (t: number, low: string, high: string, top: string) =>
@@ -190,7 +170,7 @@ function axis(tile: Tile, low: number, high: number): [number, number] {
   return [from ?? (to === null || low < to ? low : to - Math.abs(to || 1)), to ?? (from === null || high > from ? high : from + Math.abs(from || 1))]
 }
 
-function framed(tile: Tile, { columns, duration_unit, is_rate: isRate = false, drawn_lines }: Charted['table'], every: Row[], labels: Labels, named: Record<string, string>, compared: string): { frame: Frame; rows: Row[] } {
+function framed(tile: Tile, { columns, duration_unit, is_rate: isRate = false, drawn_lines, colors }: Charted['table'], every: Row[], labels: Labels, compared: string): { frame: Frame; rows: Row[] } {
   const sideways = isBar(tile) && columns[tile.y!] !== 'number'
   const value = measure(tile, columns)
   const along = sideways ? tile.y! : tile.x!
@@ -215,7 +195,7 @@ function framed(tile: Tile, { columns, duration_unit, is_rate: isRate = false, d
   const noise = Math.max(most, -least) * NOISE
   const [low, high] = axis(tile, Math.abs(least) < noise ? 0 : least, Math.abs(most) < noise ? 0 : most)
   const coloured = tile.color !== null && tile.mark !== 'cells'
-  const kinds = coloured ? (labels[tile.color!] ?? distinct(every, tile.color)).map(String) : []
+  const colours = new Map(colors.map(([one, hue]) => [String(one), hue]))
   const frame = {
     tile,
     columns,
@@ -231,7 +211,7 @@ function framed(tile: Tile, { columns, duration_unit, is_rate: isRate = false, d
     beyond: amounts.filter((amount) => amount < low - noise || amount > high + noise).length,
     lines,
     kinds: coloured ? ordered(rows, tile.color!, labels) : [],
-    colour: coloured ? painted(kinds, named) : () => paint('blue'),
+    colour: (kind: string) => paint(coloured ? colours.get(kind) : 'blue'),
     durationUnit: duration_unit || (tile.duration ?? []).join(' × '),
     isRate,
     widest: Math.min(26, Math.max(8, 78 / Math.sqrt((labels[along] ?? distinct(rows, along)).length))),
@@ -445,7 +425,7 @@ interface Plot {
 
 interface Charted {
   tile: Tile
-  table: Table & Pick<DrawnRows, 'duration_unit' | 'is_rate' | 'places' | 'terms' | 'drawn_lines'>
+  table: Table & Pick<DrawnRows, 'duration_unit' | 'is_rate' | 'places' | 'colors' | 'drawn_lines'>
   labels: Labels
   height?: number
   /** Whether it takes the height that its box has, and how low the box may be: as it *wants* to be, or the *least* that can be read. */
@@ -458,25 +438,25 @@ interface Charted {
 
 /** A tile's rows as its chart: one panel, or one per label of `facet`, every panel on the same scale. */
 export function TileChart({ tile: asked, table, labels, height: tall, fills, pick, zoom }: Charted) {
-  const { colors, compared } = use(ProjectContext)
+  const { compared } = use(ProjectContext)
   const drawing = useMemo(() => {
     const tile = drawn(asked)
     const finite = table.rows.filter((row) => typeof row[measure(tile, table.columns)] === 'number')
-    const { frame, rows } = framed(tile, table, finite, labels, huesOf(tile.color ?? '', colors, table.terms), compared)
+    const { frame, rows } = framed(tile, table, finite, labels, compared)
     const sorted = sort(rows, frame)
     const panels = tile.facet === null ? [null] : ordered(rows, tile.facet, labels)
     return {
       frame,
       left: table.rows.length - finite.length,
       map: tile.mark === 'map' ? placed(frame, rows, table.places ?? {}, labels) : null,
-      sankey: tile.mark === 'sankey' ? ribboned(frame, rows, panels, labels, colors) : null,
+      sankey: tile.mark === 'sankey' ? ribboned(frame, rows, panels, labels, table.colors) : null,
       panels: panels.map((panel) => {
         const plot: Plot = { x: 0, width: 0 }
         const some = tile.facet === null ? sorted : sorted.filter((row) => row[tile.facet!] === panel)
         return { panel, plot, some, definition: tile.mark === 'map' || tile.mark === 'sankey' ? null : define(frame, some, panel, plot) }
       }),
     }
-  }, [asked, table, labels, colors, compared])
+  }, [asked, table, labels, compared])
   const { frame, map, sankey, panels, left } = drawing
   const { tile } = frame
   const below = (map ?? sankey)?.below ?? 0
@@ -554,22 +534,15 @@ function placed({ tile, value }: Frame, rows: Row[], places: NonNullable<DrawnRo
   }
 }
 
-/**
- * What runs in each of *panels*, and the colour of each name that something comes from: that of its label wherever it is
- * drawn, or the next that is free. More names than there are colours are of one colour, or grey beside those that have
- * their own.
- */
-function ribboned(frame: Frame, rows: Row[], panels: Cell[], labels: Labels, named: Record<string, Record<string, string>>) {
+/** What runs in each of *panels*, and the colour of each name that something comes from. */
+function ribboned(frame: Frame, rows: Row[], panels: Cell[], labels: Labels, colors: DrawnRows['colors']) {
   const { tile } = frame
   const found = panels.map((panel) => flowing(frame, tile.facet === null ? rows : rows.filter((row) => row[tile.facet!] === panel), labels))
-  const every = (labels[tile.x!] ?? distinct(rows, tile.x!)).map((one) => label(one))
-  const own: Record<string, string> = Object.assign({}, ...Object.values(named), named[tile.x!])
-  const hues = painted(every, own)
-  const some = every.some((one) => one in own)
+  const colours = new Map(colors.map(([one, hue]) => [label(one, stepOf(tile, tile.x!)), hue]))
   return {
     panels: found.map(({ flows }): Flow[] => flows),
     below: found.reduce((sum, one) => sum + one.below, 0),
-    colour: (name: string) => (every.length <= HUES.length ? hues(name) : some ? paint(own[name]) : paint('blue')),
+    colour: (name: string) => paint(colours.get(name)),
   }
 }
 
