@@ -7,25 +7,24 @@ import socket
 import subprocess
 import sys
 import time
-import urllib.request
 from collections.abc import Iterator
 from pathlib import Path
 
 import httpx
 import pytest
-from conftest import PATHWAY, ask, git, unix
+from conftest import PATHWAY, ask, git, serving, unix
 from fastapi.testclient import TestClient
 
 from workbench import Project, ProjectError, drafts, projects
 from workbench.check import check
 from workbench.cli import _listening, _words, main
-from workbench.serve import PAGE, create_app
+from workbench.serve import PAGE
 
 
 @pytest.fixture
 def server() -> Iterator[TestClient]:
     """A server that was started in no project."""
-    with TestClient(create_app(None, None, ['localhost'], others=True), base_url='http://localhost') as client:
+    with serving(None, None, ['localhost'], others=True) as client:
         yield client
 
 
@@ -64,7 +63,7 @@ def test_what_is_opened_is_remembered_and_forgotten(server, dispatch, home, tmp_
     other = projects.new(tmp_path / 'other', 'pathway').root
     for root in (home.root, other, home.root):
         assert server.post('/api/projects', json={'path': f' {root} '}).status_code == 201
-    with TestClient(create_app(other, other / 'runs', others=True), base_url='http://localhost') as again:
+    with serving(other, other / 'runs', others=True) as again:
         listed = again.get('/api/projects').json()
         assert [(one['name'], one['at'] == './') for one in listed['projects']] == [
             ('other', True), ('dispatch', False),
@@ -151,7 +150,7 @@ def test_windows_tells_a_folder_of_ours_from_one_of_the_system(tmp_path: Path):
 
 
 def test_a_server_that_others_reach_opens_nothing_else(home, tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
-    with TestClient(create_app(home.root, home.root / 'runs')) as client:
+    with serving(home.root, home.root / 'runs') as client:
         assert client.get('/api/drafts').json()['others'] is False
         for answer in (client.get('/api/projects'), client.post('/api/projects', json={'path': str(tmp_path)})):
             assert answer.status_code in (404, 405), 'there is no such thing to ask'
@@ -180,7 +179,7 @@ def test_the_page_is_there_for_the_list_and_for_each_project(server, tmp_path: P
 
 def test_a_home_that_cannot_be_written_keeps_no_project_from_being_served(home, machine: Path):
     (machine / 'projects.json').mkdir()
-    with TestClient(create_app(home.root, home.root / 'runs', others=True), base_url='http://localhost') as client:
+    with serving(home.root, home.root / 'runs', others=True) as client:
         assert client.get('/api/project').json()['name'] == 'dispatch'
 
 
@@ -267,10 +266,10 @@ def test_a_program_that_starts_it_is_told_where_it_is_and_stops_it(tmp_path: Pat
         cwd=tmp_path, stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True,
     )  # fmt: skip
     try:
-        address = process.stdout.readline().strip()
+        address, key = process.stdout.readline().strip().split('/#key=')
         assert address.startswith('http://localhost:') and not address.endswith(':0')
-        with urllib.request.build_opener(urllib.request.ProxyHandler({})).open(f'{address}/api/projects') as answer:
-            assert json.load(answer)['projects'] == []
+        with httpx.Client(base_url=address, headers={'authorization': f'Bearer {key}'}, trust_env=False) as client:
+            assert client.get('/api/projects').json()['projects'] == []
         process.stdin.close()
         assert process.wait(timeout=20) == 0
     finally:
@@ -285,7 +284,9 @@ def test_a_server_that_waits_for_its_input_to_close_solves_and_reviews(home):
         stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True,
     )  # fmt: skip
     try:
-        with httpx.Client(base_url=process.stdout.readline().strip(), timeout=60, trust_env=False) as client:
+        address, key = process.stdout.readline().strip().split('/#key=')
+        known = {'authorization': f'Bearer {key}'}
+        with httpx.Client(base_url=address, headers=known, timeout=60, trust_env=False) as client:
             assert client.post('/api/jobs', json={'select': {}}).json()['state'] == 'queued'
             until = time.monotonic() + 60
             while (state := client.get('/api/jobs').json()[0]['state']) in ('queued', 'running'):

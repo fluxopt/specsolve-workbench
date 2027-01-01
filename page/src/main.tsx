@@ -144,13 +144,20 @@ function Solving() {
   )
 }
 
-/** Says that the server has stopped answering, over whatever is on screen. */
+/** Says that the server has stopped answering, or does not know this page, over whatever is on screen. */
 function Away() {
-  if (!useSilent()) return null
+  const silent = useSilent()
+  if (!silent) return null
   return (
     <div className="away" role="status">
       <span className="busy" aria-hidden="true" />
-      The server does not answer. What you see may be out of date, and changes are not saved. This page asks again until it is back.
+      {silent === 'away' ? (
+        'The server does not answer. What you see may be out of date, and changes are not saved. This page asks again until it is back.'
+      ) : (
+        <span>
+          The server has a key, and this page does not have it. Open the address that <code>workbench serve</code> has printed, here or in another tab, and this page goes on.
+        </span>
+      )}
     </div>
   )
 }
