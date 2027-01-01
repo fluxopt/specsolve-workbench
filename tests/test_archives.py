@@ -169,6 +169,19 @@ def test_what_one_of_several_models_lacks_is_no_problem(bags):
     assert check(write(bags, {'dashboards/both.yaml': dashboard}), bags / 'runs') == []
 
 
+def test_the_labels_that_have_a_colour_are_those_of_any_archive(bags):
+    drawn(bags / 'runs' / 'drawn', together=False)
+    project = write(bags, {'colors.yaml': 'run: {small: blue}\nitem: {rope: teal}\ndraw: {1: red}'})
+    assert check(project, bags / 'runs') == [], 'one alone has draws'
+    wrong = write(bags, {'colors.yaml': 'run: {tiny: blue}\nitem: {rpe: teal}\ndrw: {1: red}'})
+    *labels, dims = check(wrong, bags / 'runs')
+    assert dims.startswith("colors.yaml: there is no dimension 'drw'")
+    assert labels == [
+        "colors.yaml: run: there is no 'tiny'. There are: drawn, large, small",
+        "colors.yaml: item: there is no 'rpe'. There are: book, lamp, rope, tent",
+    ]
+
+
 def test_a_folder_with_no_run_says_how_to_have_one(tmp_path: Path):
     (tmp_path / 'runs').mkdir()
     says = 'has no run yet. Solve one with workbench solve, or put an archive of specsolve there'

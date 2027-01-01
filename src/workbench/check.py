@@ -2,13 +2,15 @@
 
 from __future__ import annotations
 
-from collections import Counter
+from collections import Counter, defaultdict
+from collections.abc import Collection, Mapping
 from pathlib import Path
 
 import polars as pl
 import polars.selectors as cs
 
-from workbench import dashboards, places, runs, solving, source, warehouse
+from workbench import dashboards, places, runs, solving, source, sql, warehouse
+from workbench.aggregate import PARTS
 from workbench.model import Model
 from workbench.project import RUN, Project, ProjectError
 
@@ -22,13 +24,14 @@ def check(project: Project, folder: Path) -> list[str]:
             the dashboards are held to the archives there instead. One of them
             may lack what another has, so only what fits none is a problem.
     """
-    imported = [] if project.solves else [run.run for run in runs.every(folder) if run.is_imported]
+    beside = [run.run for run in runs.every(folder) if run.is_imported]
+    imported = [] if project.solves else beside
     if not project.solves and not imported:
         return runs.no_run(folder).problems
     try:
         if project.solves and (wrong := solving.check(project.spec, project.solving.over)):
             return wrong
-        unread, _ = set(source.files(project)), project.dashboards
+        unread, _, _ = set(source.files(project)), project.dashboards, project.colors
         unknown, prices = set(project.units.root), set()
         problems = [*places.check(project), *_compared(project)]
         known = [*runs.own_cases(project), *runs.cases(project, folder)]
@@ -37,21 +40,26 @@ def check(project: Project, folder: Path) -> list[str]:
     reference = project.overview.reference
     if reference is not None and reference not in known and not problems:
         problems.append(f"dashboards/overview.yaml: reference: there is no case '{reference}'")
+    dims: dict[str, str] = {}
+    columns: set[str] = set()
     found: Counter[str] = Counter()
     for archive in imported or [None]:
         try:
             model, schemas, wrong = _of_archive(folder / archive) if archive else _of_project(project)
+            dims |= source.label_columns(model.spec, model.spec.dimensions)
             unknown -= _with_unit(model)
             prices |= {name for name in unknown if name in model.spec.constraints}
             unread -= source.columns(model.spec).keys()
             if not wrong:
                 shapes = warehouse.Shapes.of(model, schemas, project.compared)
                 wrong, views = warehouse.check(project, shapes)
+                columns |= {column for schema in views.values() for column in schema}
                 wrong += _figures(project, views) + dashboards.check(project, views, shapes, known)
         except ProjectError as error:
             wrong = error.problems
         found.update(dict.fromkeys(wrong, 1))
     problems += [problem for problem, times in found.items() if times == max(1, len(imported))]
+    problems = problems or _colors(project, dims, columns, [folder / run for run in beside], known)
     if problems:
         return problems
     return [f"sources/{name}: spec.yaml does not declare '{name}'" for name in sorted(unread)] + [
@@ -110,3 +118,48 @@ def _figures(project: Project, views: dict[str, pl.Schema]) -> list[str]:
             f"dashboards/overview.yaml: figures: views/{name}.sql returns no column '{project.compared}', so its rows belong to none"
         ]
     return []
+
+
+def _colors(
+    project: Project, dims: Mapping[str, str], columns: Collection[str], archives: list[Path], cases: Collection[str]
+) -> list[str]:
+    """Every column and label in ``colors.yaml`` that no chart has, and the labels of one column that have the same colour.
+
+    A label that only a view makes is there once something is solved. So
+    nothing is said of those of a column that views alone have, nor of one
+    that a view has in its text.
+
+    Args:
+        project: The project folder.
+        dims: The columns of the labels of every model, with their dtypes.
+        columns: Those of every view.
+        archives: The imported runs.
+        cases: The labels of what is compared.
+    """
+    parts = [f'{dim}.{part}' for dim, dtype in dims.items() if dtype == 'datetime' for part in PARTS]
+    known = {project.compared, *dims, *parts, *columns}
+    problems = []
+    for column, named in project.colors.root.items():
+        if column not in known:
+            problems.append(
+                f"colors.yaml: there is no dimension '{column}', and no view has a column by that name. "
+                f'The dimensions are: {", ".join(dims)}'
+            )
+        where, by_color = f'colors.yaml: {column}', defaultdict(list)
+        for label, color in named.items():
+            by_color[color].append(label)
+        problems += [
+            f'{where}: {" and ".join(labels)} are {color}, so no chart tells them apart'
+            for color, labels in by_color.items()
+            if len(labels) > 1
+        ]
+        found = [runs.labels_of(project, column), *(runs.solved_labels(archive, column) for archive in archives)]
+        there = list(dict.fromkeys(label for labels in found for label in labels or []))
+        if column == project.compared:
+            there = [*cases]
+        problems += [
+            f"{where}: there is no '{label}'. There are: {source.listed(there)}"
+            for label in named
+            if there and label not in there and not any(sql.quoted(label) in text for text in project.views.values())
+        ]
+    return problems

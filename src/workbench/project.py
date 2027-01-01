@@ -5,6 +5,7 @@
     views/*.sql        queries over the runs
     places/*.sql       where the labels of a dimension are, for a map
     units.yaml         what the numbers are in
+    colors.yaml        what labels are drawn in
 
     spec.yaml          the spec, in mathspec's language
     sources/*          one per name the spec declares: a table, or a query or a function that makes it
@@ -40,6 +41,7 @@ from pydantic import (
     BeforeValidator,
     ConfigDict,
     Field,
+    RootModel,
     StrictBool,
     StrictFloat,
     StrictInt,
@@ -504,8 +506,7 @@ class Overview(Dashboard):
     ``reference`` names the case that the others are compared with, which
     comes first everywhere; without one, it is the first there is. ``figures``
     names a view with one row per case, the numbers the page puts beside
-    each; without one, they are the objective. ``colors`` gives labels of a
-    dimension a colour of their own, as ``{generator: {wind: blue}}``.
+    each; without one, they are the objective.
 
     Without ``tiles`` it has those of a project that has no such file.
     """
@@ -513,12 +514,23 @@ class Overview(Dashboard):
     compare: str = RUN
     reference: str | None = None
     figures: str | None = None
-    colors: dict[str, dict[str, Color]] = {}
 
     @model_validator(mode='before')
     @classmethod
     def _with_tiles(cls, file: dict[str, Any]) -> dict[str, Any]:
         return file if 'tiles' in file else {**OVERVIEW, 'filters': {file.get('compare', RUN): 'many'}, **file}
+
+
+class Colors(RootModel[Mapping[str, Mapping[Annotated[str, Field(coerce_numbers_to_str=True)], Color]]]):
+    """``colors.yaml``: the colour that labels of a dimension, or of a column of a view, have in every chart.
+
+    ``{generator: {solar: yellow, wind: blue}}`` says so of two. A label that
+    is not in it has the next colour that is free.
+    """
+
+    model_config = ConfigDict(frozen=True)
+
+    root: Mapping[str, Mapping[Annotated[str, Field(coerce_numbers_to_str=True)], Color]] = {}
 
 
 #: What the overview has where nobody has written its tiles.
@@ -591,8 +603,13 @@ class Project:
         return self._read(self.root / 'units.yaml', Units)
 
     @cached_property
+    def colors(self) -> Colors:
+        """What labels are drawn in, which ``colors.yaml`` says."""
+        return self._read(self.root / 'colors.yaml', Colors)
+
+    @cached_property
     def overview(self) -> Overview:
-        """The dashboard to start on, with the colours, the figures and the reference of all of them."""
+        """The dashboard to start on, with the figures and the reference of all of them."""
         return self._read(self.root / 'dashboards' / 'overview.yaml', Overview)
 
     @property
