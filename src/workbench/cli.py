@@ -11,7 +11,7 @@ workbench compare base cheap_solar           what two cases are given otherwise,
 workbench review                             what has changed since the last commit, and what it does to the results
 workbench draft new cheaper                  a copy of the project on a branch of its own, to change something in
 workbench draft propose --title "…"          a pull request of it, with what it does to the results
-workbench serve                              the page, at http://localhost:8000
+workbench serve                              the page, at http://localhost:8000 with a key behind it
 workbench new my-study                       a project to begin with, as a copy of an example
 workbench guide                              what an agent has to know to work in a project folder
 """
@@ -23,14 +23,18 @@ import errno
 import inspect
 import json
 import os
+import secrets
 import shlex
 import socket
 import sys
+import tempfile
 import threading
 import webbrowser
-from contextlib import suppress
+from collections.abc import Iterator
+from contextlib import contextmanager, nullcontext, suppress
 from pathlib import Path
 from typing import Any
+from urllib.parse import quote
 
 import polars as pl
 import uvicorn
@@ -40,6 +44,9 @@ from workbench import changes, drafts, effects, maths, projects, runs, sql, ware
 from workbench.check import check
 from workbench.project import Project, ProjectError, Tile
 from workbench.serve import create_app
+
+#: The environment variable with the key of the server, in place of a new one each time it starts.
+KEY = 'WORKBENCH_KEY'
 
 
 def main(argv: list[str] | None = None) -> None:
@@ -200,7 +207,10 @@ def _new(_: None, __: None, args: argparse.Namespace) -> dict[str, str]:
 
 
 def _serve(project: Project | None, folder: Path | None, args: argparse.Namespace) -> None:
-    """Serve the page. Bound to this machine, it answers to this machine's names alone, and opens other projects too."""
+    """Serve the page to whoever has the key, which is in the address that is printed, behind the ``#``.
+
+    Bound to this machine, it answers to this machine's names alone, and opens other projects too.
+    """
     here = args.host in ('localhost', '127.0.0.1')
     if args.agent and not here:
         raise ProjectError(
@@ -215,17 +225,34 @@ def _serve(project: Project | None, folder: Path | None, args: argparse.Namespac
     agent = _words(args.agent, windows=os.name == 'nt') if args.agent else None
     hosts = ['localhost', '127.0.0.1'] if here else None
     sockets = _listening(args.host, args.port)
-    app = create_app(project and project.root, folder, hosts, agent, others=here)
+    key = os.environ.get(KEY) or secrets.token_hex(16)
+    app = create_app(project and project.root, folder, hosts, agent, key=key, others=here)
     host = f'[{args.host}]' if ':' in args.host else args.host
-    address = f'http://{host}:{sockets[0].getsockname()[1]}'
+    address = f'http://{host}:{sockets[0].getsockname()[1]}/#key={quote(key, safe="")}'
     server = uvicorn.Server(uvicorn.Config(app, log_level='warning', timeout_graceful_shutdown=5))
     if args.stop_with_stdin:
         threading.Thread(target=_stopping, args=(server,), daemon=True).start()
     print(address, flush=True)
-    if args.open:
-        webbrowser.open(address)
-    with suppress(KeyboardInterrupt):
+    with _opened(address) if args.open else nullcontext(), suppress(KeyboardInterrupt):
         server.run(sockets)
+
+
+@contextmanager
+def _opened(address: str) -> Iterator[None]:
+    """Open *address* in the browser, by way of a file that leads there, which is gone in the end.
+
+    Everybody on a machine can read how a program was started, so the key would be
+    known to all of them from the command line of the browser. The file is for this user alone.
+    """
+    handle, name = tempfile.mkstemp(prefix='workbench-', suffix='.html')
+    file = Path(name)
+    try:
+        with open(handle, 'w', encoding='utf-8') as page:
+            page.write(f'<!doctype html><meta http-equiv="refresh" content="0; url={address}"><title>workbench</title>')
+        webbrowser.open(file.as_uri())
+        yield
+    finally:
+        file.unlink(missing_ok=True)
 
 
 def _words(command: str, *, windows: bool) -> list[str]:

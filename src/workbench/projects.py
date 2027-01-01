@@ -92,8 +92,8 @@ def ours(root: Path) -> None:
     """Hold on to a folder that somebody else on this machine has made, or has put Python in.
 
     To open a project is to run it: its sources may be Python, and git does
-    what the settings of its repository say. Everybody on a shared machine can
-    ask a server on it to open a folder, and none may have it run their own.
+    what the settings of its repository say. Whoever opens one need not know
+    whose it is, so none of another user of a shared machine is run as ours.
     What they put in a folder of ours that they may write to is theirs as well.
 
     Raises:

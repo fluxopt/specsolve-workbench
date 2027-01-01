@@ -3,14 +3,12 @@
 from pathlib import Path
 
 import pytest
-from conftest import only, write
-from fastapi.testclient import TestClient
+from conftest import only, serving, write
 from test_members import TRADE
 
 from workbench import Project, dashboards, entries, solve
 from workbench.check import check
 from workbench.project import Tile
-from workbench.serve import create_app
 from workbench.warehouse import Warehouse
 
 #: What is made in a site, runs through it, and is used there or sent on: a chain of names.
@@ -54,7 +52,7 @@ def test_a_map_of_flows_has_a_row_each_and_the_places_of_both_ends(placed):
 def test_an_alias_in_a_query_is_where_its_dimension_is(placed):
     project, runs = placed
     tile = {'title': 't', 'view': 'v', 'mark': 'map', 'x': 'site', 'to': 'to_site', 'y': 'mw'}
-    with TestClient(create_app(project.root, runs), base_url='http://localhost') as client:
+    with serving(project.root, runs) as client:
         asked = {'sql': "select 'south' as site, 'north' as to_site, 1 as mw", 'tile': tile}
         found = client.post('/api/query', json=asked).json()
     assert found['problem'] is None, found

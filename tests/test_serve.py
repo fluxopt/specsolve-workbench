@@ -11,11 +11,10 @@ from contextlib import suppress
 from pathlib import Path
 
 import pytest
-from conftest import only, unix
+from conftest import only, serving, unix
 from fastapi.testclient import TestClient
 
 from workbench import dashboards, solve
-from workbench.serve import create_app
 
 #: What asks for one scenario.
 ALONE = {name: {'select': only(name)} for name in ('base', 'carbon_cap', 'cheap_solar', 'no_new_gas')}
@@ -25,7 +24,7 @@ ALONE = {name: {'select': only(name)} for name in ('base', 'carbon_cap', 'cheap_
 def client(solved) -> Iterator[TestClient]:
     """A server over the solved pathway. It solves nothing itself, because the runs are every test's."""
     project, runs = solved
-    with TestClient(create_app(project.root, runs), base_url='http://localhost') as client:
+    with serving(project.root, runs) as client:
         yield client
 
 
@@ -33,7 +32,7 @@ def client(solved) -> Iterator[TestClient]:
 def fresh(pathway, tmp_path: Path) -> Iterator[tuple[TestClient, Path]]:
     """A server over a pathway of its own with nothing solved, and that project's folder."""
     root = pathway({}).root
-    with TestClient(create_app(root, tmp_path / 'runs'), base_url='http://localhost') as client:
+    with serving(root, tmp_path / 'runs') as client:
         yield client, root
 
 
@@ -92,7 +91,7 @@ def test_the_differences_are_those_of_the_cases_asked_for(client):
 
 def test_a_project_that_names_no_figures_has_the_objective(dispatch, tmp_path: Path):
     root = dispatch({}).root
-    with TestClient(create_app(root, tmp_path / 'runs'), base_url='http://localhost') as client:
+    with serving(root, tmp_path / 'runs') as client:
         settled(client, client.post('/api/jobs', json=ALONE['base']).json()['id'])
         found = client.get('/api/figures').json()
     assert (found['rows'], found['note']) == (
@@ -216,7 +215,7 @@ def test_a_scenario_is_solved_and_then_changed(fresh):
 
 def test_the_page_and_the_command_line_ask_for_one_run(solved, tmp_path: Path):
     project, _ = solved
-    with TestClient(create_app(project.root, tmp_path)) as client:
+    with serving(project.root, tmp_path) as client:
         job = client.post('/api/jobs', json=ALONE['cheap_solar']).json()
         assert job['label'] == 'scenario=cheap_solar'
         found = settled(client, job['id'])['run']
@@ -317,7 +316,7 @@ def test_a_query_that_takes_too_long_is_stopped(client, monkeypatch: pytest.Monk
 def test_a_page_elsewhere_cannot_reach_a_server_on_this_machine(solved):
     """A name an attacker points at this machine is refused, and so is a form, which needs no permission to be sent."""
     project, runs = solved
-    with TestClient(create_app(project.root, runs, ['localhost']), base_url='http://localhost') as client:
+    with serving(project.root, runs, ['localhost']) as client:
         assert client.get('/api/project').status_code == 200
         assert client.get('/api/project', headers={'host': 'evil.example'}).status_code == 400
         form = {'content-type': 'text/plain'}
