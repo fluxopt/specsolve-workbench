@@ -58,7 +58,7 @@ const arrows = (of: Locator): Promise<Arrow[]> =>
 /** The place on the screen of the dot of each zone. */
 const dots = (of: Locator): Promise<Record<string, Point>> =>
   of.locator('[data-ts-key="dots"] path').evaluateAll((all) =>
-    Object.fromEntries(all.map((one) => [one.getAttribute('data-ts-key')!.split(':').at(-1)!, ((box) => [box.x + box.width / 2, box.y + box.height / 2])(one.getBoundingClientRect())])),
+    Object.fromEntries(all.map((one) => [one.getAttribute('data-ts-key')!.match(/([^:]+)\|[^|]+$/)![1]!, ((box) => [box.x + box.width / 2, box.y + box.height / 2])(one.getBoundingClientRect())])),
   )
 const far = (a: Point, b: Point) => Math.hypot(a[0] - b[0], a[1] - b[1])
 const between = (a: Point, b: Point, t: number): Point => [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t]
