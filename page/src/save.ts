@@ -1,4 +1,4 @@
-/** A tile as a file for somewhere else: its numbers as CSV, what is on screen as a picture, and the script of `script.ts`. */
+/** A tile as a file for somewhere else: its numbers as CSV, what is on screen as a picture, and the code of `figure.ts`. */
 import type { Cell, Table } from './api'
 import { desktop } from './desktop'
 import { slug } from './format'
@@ -23,7 +23,7 @@ function offer(blob: Blob, name: string) {
 
 export const saveNumbers = (title: string, table: Table) => offer(new Blob(['\ufeff', csv(table)], { type: 'text/csv' }), fileName(title, 'csv'))
 
-export const saveScript = (title: string, script: string) => offer(new Blob([script], { type: 'text/x-python' }), fileName(title, 'py'))
+export const saveCode = (title: string, code: string) => offer(new Blob([code], { type: 'text/plain' }), fileName(title, 'ts'))
 
 /** The tile as it is on screen, at twice its size, without what is only there to change it. */
 export async function savePicture(title: string, tile: HTMLElement) {

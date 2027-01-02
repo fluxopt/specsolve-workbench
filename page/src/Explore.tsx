@@ -244,7 +244,7 @@ function Pinning({ scope, view, origin: { dashboard, at, tile: from, fit }, show
         </button>
       )}
       <Menu button="Export" className="btn" disabled={!shown || 'problem' in shown}>
-        {(close) => shown && <Exports title={sentence(title)} shown={{ ...shown, title: sentence(title) }} labels={shown.labels} drawn={drawn} close={close} fail={setFailure} />}
+        {(close) => shown && <Exports title={sentence(title)} shown={shown} labels={shown.labels} drawn={drawn} close={close} fail={setFailure} />}
       </Menu>
       <AddToDashboard pick={add}>
         {(close) => (

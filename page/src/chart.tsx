@@ -238,8 +238,19 @@ function ordered(rows: Row[], column: string, labels: Labels): Cell[] {
 
 type Point = ChartPoint<Row, ChartValue, ChartValue>
 
+/** What the axis of the number covers, with room for the number at a bar that lies, and whether it goes on to a round one, as it does but for an end that the tile sets. */
+export function reachOf({ tile, sideways, low, high }: Frame): { domain: [number, number]; nice: boolean } {
+  const ends = tile.axis ?? [null, null]
+  const reach = [low, high].map((end, at) => end * (sideways && tile.color === null && ends[at] === null ? 1.18 : 1))
+  const [first, last] = scaleLinear().domain(reach).nice(5).domain() as [number, number]
+  return { domain: tile.axis ? [ends[0] ?? first, ends[1] ?? last] : (reach as [number, number]), nice: tile.axis === null }
+}
+
+/** Whether a line has a dot at each of its few steps. A plot that cuts what is beyond it would cut those at its sides in half. */
+export const isDotted = ({ tile, steps, beyond }: Frame) => tile.mark === 'line' && (steps.length === 1 || (steps.length <= 12 && beyond === 0))
+
 function define(frame: Frame, rows: Row[], panel: Cell, plot: Plot) {
-  const { tile, columns, value, along, sideways, steps, down, kinds, low, high } = frame
+  const { tile, columns, value, along, sideways, steps, down, kinds } = frame
   const amount = (row: Row) => row[value] as number
   const step = (row: Row) => String(row[along])
   const name = tile.show === null ? value : nameOf(tile.show)
@@ -312,12 +323,8 @@ function define(frame: Frame, rows: Row[], panel: Cell, plot: Plot) {
   const gap = { stroke: 'var(--bg)', strokeWidth: 2 }
   const axis = { label: measured(frame) || undefined, ticks: { format: tick } }
 
-  /** The axis of the number, out to a round one but for an end that the tile sets. */
-  const amounts = (from: number, to: number) => {
-    const [first, last] = scaleLinear().domain([from, to]).nice(5).domain() as [number, number]
-    const scale = scaleLinear().domain(tile.axis ? [tile.axis[0] ?? first, tile.axis[1] ?? last] : [from, to])
-    return { scale, nice: tile.axis === null, grid: true, axis }
-  }
+  const { domain, nice } = reachOf(frame)
+  const amounts = { scale: scaleLinear().domain(domain), nice, grid: true, axis }
 
   if (tile.mark === 'cells')
     return defineChart({
@@ -330,7 +337,6 @@ function define(frame: Frame, rows: Row[], panel: Cell, plot: Plot) {
   if (sideways) {
     const single = tile.color === null
     const apart = tile.mark === 'grouped'
-    const room = (end: number, set: number | null | undefined) => end * (single && (set ?? null) === null ? 1.18 : 1)
     const bars = barX(rows, { x: amount, y: step, color: series, z: series, key, ...gap, maxThickness: 24, radius: round(!apart), ...side })
     const tips = ([[1, 'start'], [-1, 'end']] as const).map(([sign, anchor]) => {
       const some = single ? rows.filter((row) => amount(row) < 0 === sign < 0) : []
@@ -338,13 +344,13 @@ function define(frame: Frame, rows: Row[], panel: Cell, plot: Plot) {
     })
     return defineChart({
       marks: [bars, ...tips, ruleX([0], baseline)],
-      scales: { x: amounts(room(low, tile.axis?.[0]), room(high, tile.axis?.[1])), y: band(steps, 40) },
+      scales: { x: amounts, y: band(steps, 40) },
       focus: 'group-y',
       ...common,
     })
   }
 
-  const y = amounts(low, high)
+  const y = amounts
   if (isBar(tile))
     return defineChart({
       marks: [barY(rows, { x: step, y: amount, color: series, z: series, key, ...gap, maxThickness: 40, radius: round(tile.mark === 'bar'), ...side }), ...over(step), ruleY([0], baseline)],
@@ -353,12 +359,10 @@ function define(frame: Frame, rows: Row[], panel: Cell, plot: Plot) {
       ...common,
     })
 
-  /** A plot that cuts what is beyond it would cut the dots at its sides in half. */
-  const dotted = tile.mark === 'line' && (steps.length === 1 || (steps.length <= 12 && frame.beyond === 0))
   const drawing = <X extends string | number | Date>(position: (row: Row) => X) => [
     areaY(areas, { x: position, y: amount, color: series, z: (row) => `${series(row)}|${halves.has(row) && row[HALF]}`, key: (row) => `${key(row)}|${row[HALF] ?? ''}`, fillOpacity: 0.9, stroke: 'var(--bg)', strokeWidth: steps.length > 100 ? 0.5 : 1.5 }),
     lineY(tile.mark === 'line' ? rows : [], { x: position, y: amount, color: series, key, strokeWidth: 2 }),
-    dot(dotted ? rows : [], { x: position, y: amount, color: series, key, r: 4, ...gap }),
+    dot(isDotted(frame) ? rows : [], { x: position, y: amount, color: series, key, r: 4, ...gap }),
     ...over(position),
   ]
   const probe = { id: 'plot', resolve: ({ chart }: { chart: Plot }) => ((plot.x = chart.x), (plot.width = chart.width), {}) }
@@ -630,8 +634,7 @@ function sort(rows: Row[], { tile, along, steps, kinds }: Frame): Row[] {
   return rows.map((row) => [place(row), row] as const).sort((a, b) => a[0] - b[0]).map(([, row]) => row)
 }
 
-/** How high a panel is where nothing else decides it, in pixels, *tall* being the height of one chart alone. */
-export function heightOf({ tile, sideways, steps, down, kinds }: Frame, panels: number, tall = 280): number {
+function heightOf({ tile, sideways, steps, down, kinds }: Frame, panels: number, tall = 280): number {
   if (sideways) {
     const least = tile.mark === 'grouped' ? Math.max(34, kinds.length * 20) : 34
     return 48 + steps.length * Math.max(least, Math.min(60, (tall - 48) / steps.length))
@@ -648,29 +651,36 @@ function leastOf({ tile, sideways, steps, down, kinds }: Frame): number {
   return tile.mark === 'cells' ? 48 + down.length * rowOf(tile)[1] : tile.mark === 'map' ? 180 : tile.mark === 'sankey' ? 40 + steps.length * 18 : 110
 }
 
-/** Which colour is which. The labels that no colour is left for come last, after one grey mark for them all. */
-function Legend({ frame: { tile, value, kinds: colours, colour, lines }, pick }: { frame: Frame; pick?: (label: string) => void }) {
+/** The labels of a legend with the name of each. Those that no colour is left for come last, after one grey mark for them all. */
+export function legendOf({ tile, value, kinds: colours, colour }: Frame): { kind: string; name: string; isMarked: boolean }[] {
   const kinds = tile.color === null ? [tile.show === null ? value : nameOf(tile.show)] : colours
-  const words = (kind: Cell) => label(kind, tile.color === null ? undefined : stepOf(tile, tile.color))
   const isGrey = (kind: Cell) => colour(String(kind)) === paint(undefined)
   const greys = kinds.filter(isGrey)
+  return [...kinds.filter((kind) => !isGrey(kind)), ...greys].map((kind) => ({
+    kind: String(kind),
+    name: label(kind, tile.color === null ? undefined : stepOf(tile, tile.color)),
+    isMarked: !isGrey(kind) || kind === greys[0],
+  }))
+}
+
+/** Which colour is which. */
+function Legend({ frame, pick }: { frame: Frame; pick?: (label: string) => void }) {
+  const { tile, colour, lines } = frame
   return (
     <ul className="legend" aria-label={tile.color ?? 'What is drawn'}>
-      {[...kinds.filter((kind) => !isGrey(kind)), ...greys].map((kind) => {
-        const swatch = (!isGrey(kind) || kind === greys[0]) && (
-          <span className={tile.mark === 'line' ? 'dot line' : 'dot'} style={{ background: colour(String(kind)) }} />
-        )
+      {legendOf(frame).map(({ kind, name, isMarked }) => {
+        const swatch = isMarked && <span className={tile.mark === 'line' ? 'dot line' : 'dot'} style={{ background: colour(kind) }} />
         return (
-          <li key={String(kind)}>
+          <li key={kind}>
             {pick && tile.color !== null ? (
-              <button title={`Show ${words(kind)} alone, or all again`} onClick={() => pick(String(kind))}>
+              <button title={`Show ${name} alone, or all again`} onClick={() => pick(kind)}>
                 {swatch}
-                {words(kind)}
+                {name}
               </button>
             ) : (
               <span>
                 {swatch}
-                {words(kind)}
+                {name}
               </span>
             )}
           </li>

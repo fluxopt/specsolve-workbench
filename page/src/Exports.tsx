@@ -1,9 +1,9 @@
-/** What a chart is outside of the page, as the items of a menu: its numbers, a picture, and a script that draws it. */
+/** What a chart is outside of the page, as the items of a menu: its numbers, a picture, and the code that draws it. */
 import type { Cell, DrawnTile, Filter, Labels } from './api'
+import { figureOf, hasFigure } from './figure'
 import { withUnit } from './format'
 import { withLines } from './lines'
-import { fileName, saveNumbers, savePicture, saveScript } from './save'
-import { hasScript, scriptOf } from './script'
+import { fileName, saveCode, saveNumbers, savePicture } from './save'
 import { useWorkspace } from './workspace'
 
 interface Exported {
@@ -26,7 +26,7 @@ export function Exports({ title, shown, labels, filters = [], drawn, close, fail
     fail(null)
     void Promise.resolve().then(does).catch(fail)
   }
-  const script = () => {
+  const code = async () => {
     if (!('rows' in shown)) return
     const tile = withUnit(shown)
     const named = (one: Cell | Cell[] | undefined) => (one === undefined ? [] : [one].flat().map(String))
@@ -42,15 +42,15 @@ export function Exports({ title, shown, labels, filters = [], drawn, close, fail
       ...(runs.length > 0 ? [`Cases: ${runs.join(', ')}`] : []),
       ...(shown.notes ?? []).map((one) => `Note: ${one}`),
     ]
-    saveScript(title, scriptOf({ tile, table: shown, labels, compared: project.compared, file: fileName(title, 'py'), about }))
+    saveCode(title, await figureOf({ tile, table: shown, labels, compared: project.compared, file: fileName(title, 'ts'), about, drawn: drawn() }))
   }
   return (
     <>
       {'rows' in shown && <button onClick={() => save(() => saveNumbers(title, withLines(shown)))}>Numbers as CSV</button>}
       <button onClick={() => save(() => savePicture(title, drawn()))}>Picture as PNG</button>
       {'rows' in shown && shown.mark !== 'table' && (
-        <button disabled={!hasScript(shown)} title={hasScript(shown) ? 'A script with the numbers in it, which uv run draws as a PDF, an SVG and a PNG' : 'Only a chart with axes has a script'} onClick={() => save(script)}>
-          Figure as Python
+        <button disabled={!hasFigure(shown)} title={hasFigure(shown) ? 'The code of this chart with TanStack Charts, and its numbers, to change any of it and draw it as an SVG' : 'Only a chart with axes has its code'} onClick={() => save(code)}>
+          Chart as TypeScript
         </button>
       )}
     </>
