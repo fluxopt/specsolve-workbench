@@ -557,5 +557,5 @@ dialog h2 { font-size: 18px; overflow-wrap: anywhere; }
   .tile { break-inside: avoid; }
 }
 .cells rect { shape-rendering: crispEdges; }
-.sankey .over { paint-order: stroke; stroke: var(--bg); stroke-width: 3px; stroke-linejoin: round; }
+.sankey text { paint-order: stroke; stroke: var(--bg); stroke-width: 3px; stroke-linejoin: round; }
 .map text { paint-order: stroke; stroke: var(--land); stroke-width: 3px; stroke-linejoin: round; }

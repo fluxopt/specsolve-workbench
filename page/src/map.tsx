@@ -4,10 +4,11 @@
  * The borders come with the page, so a map asks nobody else for anything. They are most of a megabyte, which a page
  * without a map does not load.
  */
-import { defineChart, type SceneNode } from '@tanstack/charts'
-import { createMarkWithScaleValues } from '@tanstack/charts/mark/scale-values'
+import { defineChart, text } from '@tanstack/charts'
+import { geoShape } from '@tanstack/charts/geo'
 import { Chart } from '@tanstack/charts/react'
-import { geoAzimuthalEqualArea, geoCentroid, geoCircle, geoDistance, geoPath } from 'd3-geo'
+import { scaleLinear } from '@tanstack/charts/scales/linear'
+import { geoIdentity, geoStream, type GeoPermissibleObjects } from 'd3-geo'
 import { useMemo } from 'react'
 import { feature, mesh } from 'topojson-client'
 import type { GeometryCollection, Topology } from 'topojson-specification'
@@ -15,8 +16,9 @@ import atlas from 'world-atlas/countries-50m.json'
 
 import type { Cell, DrawnRows, Row } from './api'
 import { NOISE, shade, shareOf, type Frame } from './chart'
-import { arrow, BARE, pointOf, thick, type Found } from './flows'
+import { BARE, thick, type Found, type Spot } from './flows'
 import { label, quantity } from './format'
+import { arrow, flat, slice } from './outlines'
 import { stepOf } from './steps'
 import { nameOf } from './view'
 
@@ -24,7 +26,7 @@ const world = atlas as unknown as Topology<{ countries: GeometryCollection; land
 const LAND = feature(world, world.objects.land)
 const LINES = mesh(world, world.objects.countries)
 
-type Place = [number, number]
+type Place = Spot
 export interface Stop {
   name: string
   at: Place
@@ -38,7 +40,7 @@ interface Box {
 }
 
 /** What stands at one place: its numbers, the parts of a pie one by one, and how large and in which colour it is drawn. */
-interface Spot {
+interface Stand {
   name: string
   at: Place
   parts: { name: string; amount: number; colour: string }[]
@@ -48,53 +50,31 @@ interface Spot {
   shaded: boolean
 }
 
-/** The middle of *places* on the globe. Two that are opposite each other have none, so it is halfway along the way between. */
-function middleOf(places: Place[]): Place {
-  const [lon, lat] = geoCentroid({ type: 'MultiPoint', coordinates: places })
-  return Number.isNaN(lon) ? [places[0]![0] + 90, 0] : [lon, lat]
-}
-
-/**
- * The part of the globe that has *places*, flat, with areas as they are and north up at its middle.
- *
- * It shows a hundred kilometres around a single place, because one point alone has no size to fit. What is farther from
- * the middle than the corners are is left out before it is flat, so a map of a country does not work through the world.
- */
-function projected(places: Place[], { x, y, width, height }: Box, margin: number) {
-  const all = { type: 'MultiPoint' as const, coordinates: places }
-  const middle = middleOf(places)
-  const inset = Math.max(0, Math.min(margin, Math.min(width, height) / 2 - 1))
-  const near = geoCircle().center(middle).radius(1)()
-  const flat = geoAzimuthalEqualArea()
-    .rotate([-middle[0], -middle[1]])
-    .precision(0)
-    .fitExtent([[x + inset, y + inset], [x + width - inset, y + height - inset]], { type: 'GeometryCollection', geometries: [all, near] }) // prettier-ignore
-  const corners = [x, x + width].flatMap((left) => [y, y + height].map((top) => flat.invert!([left, top]) as Place))
-  const far = (Math.max(...corners.map((one) => geoDistance(middle, one))) / Math.PI) * 180 * 1.05
-  return flat.clipAngle(Math.min(far, 179.999)).clipExtent([[x, y], [x + width, y + height]]) // prettier-ignore
-}
-
 interface Ground {
-  box: string
-  projection: ReturnType<typeof projected>
-  nodes: SceneNode[]
+  size: string
+  projection: ReturnType<typeof flat>
+  land: GeoPermissibleObjects
+  borders: GeoPermissibleObjects
 }
 const GROUNDS = new WeakMap<Place[], Ground>()
 
-/** The land and the borders in *box*. The panels of a tile have the same *places* and the same box, so they share one drawing. */
-function grounded(places: Place[], box: Box, margin: number): Ground {
-  const of = [box.x, box.y, box.width, box.height].join()
+/** The land and the borders under *places*, in pixels. The panels of a tile have the same places and the same size, so they share one. */
+function grounded(places: Place[], width: number, height: number, margin: number): Ground {
+  const size = `${width}|${height}`
   const last = GROUNDS.get(places)
-  if (last?.box === of) return last
-  const projection = projected(places, box, margin)
-  const path = geoPath(projection)
+  if (last?.size === size) return last
+  const projection = flat(places, width, height, margin)
+  const lines = (shape: GeoPermissibleObjects) => {
+    const found: Spot[][] = []
+    const none = () => {}
+    geoStream(shape, projection.stream({ point: (x, y) => found.at(-1)!.push([x, y]), lineStart: () => found.push([]), lineEnd: none, polygonStart: none, polygonEnd: none }))
+    return found
+  }
   const ground: Ground = {
-    box: of,
+    size,
     projection,
-    nodes: [
-      { kind: 'area', key: 'land', points: [], path: path(LAND) ?? '', style: { fill: 'var(--land)' } },
-      { kind: 'area', key: 'lines', points: [], path: path(LINES) ?? '', style: { fill: 'none', stroke: 'var(--shore)', strokeWidth: 1, lineJoin: 'round' } },
-    ],
+    land: { type: 'Polygon', coordinates: lines(LAND).map((ring) => [...ring, ring[0]!]) },
+    borders: { type: 'MultiLineString', coordinates: lines(LINES) },
   }
   GROUNDS.set(places, ground)
   return ground
@@ -102,53 +82,31 @@ function grounded(places: Place[], box: Box, margin: number): Ground {
 
 const isOne = (a: Place, b: Place) => a[0] === b[0] && a[1] === b[1]
 
-const turn = 2 * Math.PI
-
-/** A slice of a pie from one share of the turn to another, clockwise from the top. */
-function slice(x: number, y: number, r: number, from: number, to: number): string {
-  const point = (one: number) => `${x + r * Math.sin(one * turn)},${y - r * Math.cos(one * turn)}`
-  return `M${x},${y}L${point(from)}A${r},${r} 0 ${to - from > 0.5 ? 1 : 0} 1 ${point(to)}Z`
-}
-
-/** The circle of *spot*, or its pie, with a ring that keeps it apart from what is under it. */
-function drawn({ name, parts, together, radius, shaded }: Spot, x: number, y: number): SceneNode[] {
-  const ring = shaded ? { stroke: 'var(--field)', strokeWidth: 1 } : { stroke: 'var(--land)', strokeWidth: 1.5 }
-  const some = shaded ? parts : parts.filter(({ amount }) => amount !== 0)
-  if (some.length === 0) return [{ kind: 'dot', key: name, x, y, radius: 3, style: { fill: 'var(--land)', stroke: 'var(--field)', strokeWidth: 1.5 } }]
-  if (some.length === 1) return [{ kind: 'dot', key: name, x, y, radius, style: { fill: some[0]!.colour, ...ring } }]
-  let done = 0
-  return some.map((part) => {
-    const from = done
-    done += part.amount / together
-    return { kind: 'area', key: `${name}|${part.name}`, points: [], path: slice(x, y, radius, from, done), style: { fill: part.colour, ...ring, strokeWidth: 1, lineJoin: 'round' } }
-  })
-}
-
 const [FONT, WIDE] = [11, 6]
 
 /** A name beside each circle where it covers no other circle and no other name, and the least of *others*, the largest circle first. */
-function names(spots: { spot: Pick<Spot, 'name' | 'radius'>; x: number; y: number }[], box: Box, others: Box[] = []): SceneNode[] {
-  const taken = spots.map(({ spot, x, y }) => ({ x: x - spot.radius, y: y - spot.radius, width: 2 * spot.radius, height: 2 * spot.radius }))
+function names(spots: { name: string; at: Place; radius: number; x: number; y: number }[], width: number, height: number, others: Box[]) {
+  const taken = spots.map(({ radius, x, y }) => ({ x: x - radius, y: y - radius, width: 2 * radius, height: 2 * radius }))
   const meet = (one: Box, other: Box) => one.x + one.width >= other.x && other.x + other.width >= one.x && one.y + one.height >= other.y && other.y + other.height >= one.y
   const isFree = (one: Box, own: number) =>
-    one.x >= box.x && one.y >= box.y && one.x + one.width <= box.x + box.width && one.y + one.height <= box.y + box.height && taken.every((other, at) => at === own || !meet(one, other))
+    one.x >= 0 && one.y >= 0 && one.x + one.width <= width && one.y + one.height <= height && taken.every((other, at) => at === own || !meet(one, other))
   const covered = (one: Box) => others.filter((other) => meet(one, other)).length
-  return spots.flatMap(({ spot, x, y }, own) => {
-    const [width, height, off] = [spot.name.length * WIDE, FONT + 2, spot.radius + 3]
+  return spots.flatMap(({ name, at, radius, x, y }, own) => {
+    const [long, high, off] = [name.length * WIDE, FONT + 2, radius + 3]
     const slant = off * Math.SQRT1_2
     const [beside] = [
-      { x: x - width / 2, y: y + off, width, height },
-      { x: x - width / 2, y: y - off - height, width, height },
-      { x: x + off, y: y - height / 2, width, height },
-      { x: x - off - width, y: y - height / 2, width, height },
-      { x: x + slant, y: y + slant, width, height },
-      { x: x + slant, y: y - slant - height, width, height },
-      { x: x - slant - width, y: y + slant, width, height },
-      { x: x - slant - width, y: y - slant - height, width, height },
+      { x: x - long / 2, y: y + off, width: long, height: high },
+      { x: x - long / 2, y: y - off - high, width: long, height: high },
+      { x: x + off, y: y - high / 2, width: long, height: high },
+      { x: x - off - long, y: y - high / 2, width: long, height: high },
+      { x: x + slant, y: y + slant, width: long, height: high },
+      { x: x + slant, y: y - slant - high, width: long, height: high },
+      { x: x - slant - long, y: y + slant, width: long, height: high },
+      { x: x - slant - long, y: y - slant - high, width: long, height: high },
     ].filter((one) => isFree(one, own)).sort((a, b) => covered(a) - covered(b)) // prettier-ignore
     if (!beside) return []
     taken.push(beside)
-    return [{ kind: 'label', key: `name|${spot.name}`, x: beside.x + width / 2, y: beside.y + height / 2, text: spot.name, anchor: 'middle', baseline: 'middle', fontSize: FONT, style: { fill: 'var(--ink)' } }]
+    return [{ name, at, x: beside.x + long / 2, y: beside.y + high / 2 }]
   })
 }
 
@@ -160,8 +118,7 @@ interface Run {
   wide: number
   side: -1 | 0 | 1
   colour: string
-  shaded: boolean
-  found: Found
+  found: Pick<Found, 'title' | 'rows'>
 }
 
 /** A tile whose rows run from one place to another. A number below zero runs the other way, but for a price or a change, whose colour says so. */
@@ -179,32 +136,15 @@ function running(frame: Frame, rows: Row[], places: Placed, print: (some: number
     const colour = isRate ? shade(frame, amount) : amount < 0 && !turned ? 'var(--orange)' : 'var(--blue)'
     const wide = thick(frame, amount)
     return [{
-      key: names.join(' to '), from: turned ? end : from, to: turned ? from : end, wide, side: both.has(`${row[to]}|${row[x]}`) ? (turned ? -1 : 1) : 0, colour, shaded: isRate,
+      key: names.join(' to '), from: turned ? end : from, to: turned ? from : end, wide, side: both.has(`${row[to]}|${row[x]}`) ? (turned ? -1 : 1) : 0, colour,
       found: { title: (turned ? names.toReversed() : names).join(' to '), rows: [{ label: tile.show === null ? value : nameOf(tile.show), value: print(turned ? -amount : amount), color: colour }] },
     }] // prettier-ignore
   })
   return runs.sort((a, b) => b.wide - a.wide)
 }
 
-/** The arrows of *runs*, the widest at the bottom, and a dot with its name at each of the places that they can run between. */
-function arrows(id: string, runs: Run[], stops: Stop[], projection: Ground['projection'], box: Box) {
-  const drawn = runs.map((run, at) => {
-    const shape = arrow(projection(run.from)!, projection(run.to)!, run.wide, run.side)
-    return { ...run, ...shape, point: pointOf(id, run.found, at, shape.along[shape.along.length >> 1]!, run.colour) }
-  })
-  const nodes: SceneNode[] = drawn.map(({ key, corners, colour, shaded, point }) => ({
-    kind: 'area', key, className: 'arrow', points: corners, interaction: { point }, style: { fill: colour, stroke: shaded ? 'var(--field)' : 'var(--land)', strokeWidth: 1, lineJoin: 'round' },
-  })) // prettier-ignore
-  const dots = stops.map(({ name, at }) => ({ spot: { name, radius: 3 }, x: projection(at)![0], y: projection(at)![1] }))
-  const covered = drawn.flatMap(({ along, wide }) => along.map(([x, y]) => ({ x: x - wide / 2, y: y - wide / 2, width: wide, height: wide })))
-  return {
-    nodes: [...nodes, ...dots.map(({ spot, x, y }): SceneNode => ({ kind: 'dot', key: `at|${spot.name}`, x, y, radius: 3, style: { fill: 'var(--field)', stroke: 'var(--land)', strokeWidth: 1.5 } })), ...names(dots, box, covered)],
-    points: drawn.map(({ point }) => point),
-  }
-}
-
-function spotted({ tile, value, along, isRate, kinds, colour, widest, ...frame }: Frame, rows: Row[], places: Placed[string]['at']): Spot[] {
-  const spots = new Map<Cell, Spot>()
+function spotted({ tile, value, along, isRate, kinds, colour, widest, ...frame }: Frame, rows: Row[], places: Placed[string]['at']): Stand[] {
+  const spots = new Map<Cell, Stand>()
   for (const kind of tile.color === null ? [null] : kinds)
     for (const row of rows) {
       const [one, amount] = [row[along] ?? null, row[value] as number]
@@ -220,45 +160,87 @@ function spotted({ tile, value, along, isRate, kinds, colour, widest, ...frame }
   return [...spots.values()].sort((a, b) => b.radius - a.radius)
 }
 
-interface Mapped {
+interface Shown {
   frame: Frame
   rows: Row[]
   places: Placed
   /** Every label there is with its place, and the places alone, so that a filter moves no map. */
   stops: Stop[]
   around: Place[]
-  height: number
-  title: string
 }
 
-export default function Places({ frame, rows, places, stops, around, height, title }: Mapped) {
-  const definition = useMemo(() => {
-    const { unit, against, x, to } = frame.tile
-    const print = (some: number) => `${against && some > 0 ? '+' : ''}${quantity(some + 0)} ${unit}`.trimEnd()
-    const [spots, runs] = to === null ? [spotted(frame, rows, places[x!]!.at), []] : [[], running(frame, rows, places, print)]
-    const found = ({ name, parts, together }: Spot): Found => {
-      const each = parts.map((part) => ({ label: part.name, value: print(part.amount), color: part.colour }))
-      return { title: name, rows: parts.length > 1 ? [...each, { label: 'together', value: print(together) }] : each }
-    }
-    const mark = createMarkWithScaleValues<Found, number, number, never, never>(({ markIndex }) => {
-      const id = `map-${markIndex}`
-      return {
-        id,
-        channels: {},
-        render: ({ chart }) => {
-          const { projection, nodes } = grounded(around, chart, frame.widest + 6)
-          if (to !== null) {
-            const over = arrows(id, runs, stops, projection, chart)
-            return { nodes: [...nodes, ...over.nodes], points: over.points }
-          }
-          const stand = spots.map((spot) => ({ spot, x: projection(spot.at)![0], y: projection(spot.at)![1] }))
-          const points = stand.map(({ spot, x, y }, at) => pointOf(id, found(spot), at, [x, y], spot.parts[0]!.colour))
-          const spotsDrawn: SceneNode[] = stand.map(({ spot, x, y }) => ({ kind: 'group', key: spot.name, className: 'spot', ariaHidden: true, children: drawn(spot, x, y) }))
-          return { nodes: [...nodes, ...spotsDrawn, ...names(stand, chart)], points }
+/** What stands on a map of this size, and where: the land, a circle or a pie at each place or the arrows between them, and the names. */
+function laid({ frame, rows, places, stops, around }: Shown, width: number, height: number) {
+  const { unit, against, x, to } = frame.tile
+  const print = (some: number) => `${against && some > 0 ? '+' : ''}${quantity(some + 0)} ${unit}`.trimEnd()
+  const { projection, ...ground } = grounded(around, width, height, frame.widest + 6)
+  const placed = <T extends { at: Place }>(one: T) => ({ ...one, x: projection(one.at)![0], y: projection(one.at)![1] })
+  const spots = to !== null ? [] : spotted(frame, rows, places[x!]!.at).map((spot) => {
+    const { name, parts, together } = spot
+    const each = parts.map((part) => ({ label: part.name, value: print(part.amount), color: part.colour }))
+    return { ...placed(spot), found: { title: name, rows: parts.length > 1 ? [...each, { label: 'together', value: print(together) }] : each, line: [projection(spot.at)!], wide: 2 * spot.radius } }
+  }) // prettier-ignore
+  const arrows = to === null ? [] : running(frame, rows, places, print).map((run) => {
+    const shape = arrow(projection(run.from)!, projection(run.to)!, run.wide, run.side)
+    return { ...run, shape, found: { ...run.found, line: shape.coordinates[0] as Spot[], wide: 0, isFilled: true } }
+  }) // prettier-ignore
+  const dots = to === null ? [] : stops.map((one) => ({ ...placed(one), radius: 3 }))
+  const covered = arrows.flatMap(({ found: { line }, wide }) => {
+    const [[leftX, leftY], , , [bx, by], , , [rightX, rightY]] = line as [Spot, Spot, Spot, Spot, Spot, Spot, Spot]
+    const [ax, ay] = [(leftX + rightX) / 2, (leftY + rightY) / 2]
+    const count = Math.max(2, Math.ceil(Math.hypot(bx - ax, by - ay) / 12))
+    return Array.from({ length: count + 1 }, (_, at) => ({ x: ax + ((bx - ax) * at) / count - wide / 2, y: ay + ((by - ay) * at) / count - wide / 2, width: wide, height: wide }))
+  })
+  return { ground, spots, arrows, dots, named: names(to === null ? spots : dots, width, height, covered) }
+}
+
+/** What is in pixels already. */
+const pixels = () => geoIdentity()
+const point = (x: number, y: number) => ({ type: 'Point' as const, coordinates: [x, y] })
+
+/** A circle, which the pointer finds, with a ring that keeps it apart from what is under it. That of a pie is under its slices, and not seen. */
+function standing({ name, at, x, y, parts, together, radius, shaded, found }: ReturnType<typeof laid>['spots'][number]) {
+  const some = shaded ? parts : parts.filter(({ amount }) => amount !== 0)
+  const isPie = some.length > 1
+  const ring = shaded || some.length === 0 ? 'var(--field)' : 'var(--land)'
+  let done = 0
+  const slices = some.map((part) => ({ ...slice(x, y, radius, done, (done += part.amount / together)), ...part }))
+  return [
+    geoShape([{ ...point(x, y), ...found }], {
+      id: `spot|${name}`, key: () => name, className: 'spot', projection: pixels, anchor: () => at, r: some.length === 0 ? 3 : radius,
+      fill: some[0]?.colour ?? 'var(--land)', fillOpacity: isPie ? 0 : 1, stroke: isPie ? 'none' : ring, strokeWidth: shaded ? 1 : 1.5,
+    }),
+    geoShape(isPie ? slices : [], { id: `pie|${name}`, key: 'name', className: 'pie', projection: pixels, anchor: () => at, fill: ({ colour }) => colour, stroke: ring, strokeWidth: 1 }),
+  ] // prettier-ignore
+}
+
+export default function Places({ height, title, ...shown }: Shown & { height: number; title: string }) {
+  const { frame, rows, places, stops, around } = shown
+  const definition = useMemo(
+    () =>
+      defineChart({
+        chart: ({ width, height }) => {
+          const { ground, spots, arrows, dots, named } = laid({ frame, rows, places, stops, around }, width, height)
+          const under = { key: ({ type }: GeoPermissibleObjects) => type, projection: pixels, anchor: (): Spot => [0, 0] }
+          return {
+            marks: [
+              geoShape([ground.land], { ...under, id: 'land', fill: 'var(--land)' }),
+              geoShape([ground.borders], { ...under, id: 'borders', stroke: 'var(--shore)', strokeWidth: 1 }),
+              geoShape(arrows.map((one) => ({ ...one, ...one.shape, ...one.found })), {
+                id: 'arrows', key: 'key', className: 'arrows', projection: pixels, anchor: ({ from }) => from, fill: ({ colour }) => colour, stroke: frame.isRate ? 'var(--field)' : 'var(--land)', strokeWidth: 1,
+              }),
+              ...spots.flatMap(standing),
+              geoShape(dots.map(({ x, y, name, at }) => ({ ...point(x, y), key: `${name}|${at.join()}` })), { id: 'dots', key: 'key', projection: pixels, anchor: () => [0, 0], r: 3, fill: 'var(--field)', stroke: 'var(--land)', strokeWidth: 1.5 }),
+              text(named, { id: 'names', key: ({ name, at }) => `${name}|${at.join()}`, x: 'x', y: 'y', text: 'name', fontSize: FONT, fill: 'var(--ink)' }),
+            ],
+            scales: { x: { scale: scaleLinear().domain([0, width]), axis: false }, y: { scale: scaleLinear().domain([height, 0]), axis: false } },
+            guides: false,
+            margin: 0,
+          } // prettier-ignore
         },
-      }
-    })
-    return defineChart({ marks: [mark], ...BARE })
-  }, [frame, rows, places, stops, around])
+        ...BARE,
+      }),
+    [frame, rows, places, stops, around],
+  )
   return <Chart definition={definition} height={height} ariaLabel={title} />
 }

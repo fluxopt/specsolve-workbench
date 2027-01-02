@@ -43,22 +43,22 @@ interface Arrow {
 }
 /** Each arrow of a map as it is drawn, the first at the bottom. */
 const arrows = (of: Locator): Promise<Arrow[]> =>
-  of.locator('path.arrow').evaluateAll((all) =>
+  of.locator('.arrows path').evaluateAll((all) =>
     all.map((one) => {
       const box = one.closest('svg')!.getBoundingClientRect()
       const corners = one.getAttribute('d')!.match(/-?[\d.]+(e-?\d+)?/g)!.map(Number)
       const at = (corner: number): [number, number] => [box.x + corners[2 * corner]!, box.y + corners[2 * corner + 1]!]
       const [left, tip, right] = [at(0), at(3), at(6)]
       return {
-        name: one.getAttribute('data-ts-key')!, from: [(left[0] + right[0]) / 2, (left[1] + right[1]) / 2] as [number, number], to: tip,
+        name: one.getAttribute('data-ts-key')!.split(':').at(-1)!, from: [(left[0] + right[0]) / 2, (left[1] + right[1]) / 2] as [number, number], to: tip,
         wide: Math.hypot(left[0] - right[0], left[1] - right[1]), fill: getComputedStyle(one).fill,
       } // prettier-ignore
     }),
   )
 /** The place on the screen of the dot of each zone. */
 const dots = (of: Locator): Promise<Record<string, Point>> =>
-  of.locator('circle[data-ts-key^="at|"]').evaluateAll((all) =>
-    Object.fromEntries(all.map((one) => [one.getAttribute('data-ts-key')!.slice(3), ((box) => [box.x + box.width / 2, box.y + box.height / 2])(one.getBoundingClientRect())])),
+  of.locator('[data-ts-key="dots"] path').evaluateAll((all) =>
+    Object.fromEntries(all.map((one) => [one.getAttribute('data-ts-key')!.match(/([^:]+)\|[^|]+$/)![1]!, ((box) => [box.x + box.width / 2, box.y + box.height / 2])(one.getBoundingClientRect())])),
   )
 const far = (a: Point, b: Point) => Math.hypot(a[0] - b[0], a[1] - b[1])
 const between = (a: Point, b: Point, t: number): Point => [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t]
@@ -125,7 +125,7 @@ test('the cards say from where to where, and the arrows are back once there are 
 
 test('two directions lie beside each other, each on the right of its way', async ({ page }) => {
   await opened(page, FLOWS, ({ rows }) => rows.forEach((row) => (row.value = 100)))
-  await expect(figure(page, 'map').locator('path.arrow')).toHaveCount(30)
+  await expect(figure(page, 'map').locator('.arrows path')).toHaveCount(30)
   const drawn = await arrows(figure(page, 'map'))
   for (const there of drawn) {
     expect(there.wide, 'the most that a row has is the widest, and not what a zone sends in all').toBeGreaterThan(15)
@@ -140,7 +140,7 @@ test('two directions lie beside each other, each on the right of its way', async
 test('a line with numbers for one direction has its arrows on it, and none is too thin to be seen', async ({ page }) => {
   const one: Record<string, number> = { 'Rhine to Elbe': 1e6, 'Rhine to Seine': -100 }
   await opened(page, FLOWS, (answer) => (answer.rows = answer.rows.filter((row) => nameOf(row) in one).map((row) => ({ ...row, value: one[nameOf(row)]! }))))
-  await expect(figure(page, 'map').locator('path.arrow')).toHaveCount(2)
+  await expect(figure(page, 'map').locator('.arrows path')).toHaveCount(2)
   const [drawn, at] = [await arrows(figure(page, 'map')), await dots(figure(page, 'map'))]
   for (const { name, from, to, wide } of drawn) {
     const [here, there] = name.split(' to ').map((zone) => at[zone]!) as [Point, Point]
@@ -149,9 +149,15 @@ test('a line with numbers for one direction has its arrows on it, and none is to
   }
 })
 
+test('two places of one name are two places', async ({ page }) => {
+  await opened(page, FLOWS, ({ places }) => (places!.zone!.at.Rhine = [20, 44]))
+  await expect(figure(page, 'map').locator('[data-ts-key="dots"] path'), 'nine zones, one of which is at two places').toHaveCount(10)
+  await expect(figure(page, 'map').locator('svg text').filter({ hasText: /^Rhine$/ }), 'and each has its name').toHaveCount(2)
+})
+
 test('a name stands where no arrow is, if there is such a place', async ({ page }) => {
   await opened(page, FLOWS, ({ rows }) => rows.forEach((row) => (row.value = ['Danube to Po', 'Rhine to Po'].includes(nameOf(row)) ? 100 : 0)))
-  await expect(figure(page, 'map').locator('path.arrow')).toHaveCount(2)
+  await expect(figure(page, 'map').locator('.arrows path')).toHaveCount(2)
   const names = await figure(page, 'map').locator('svg text').evaluateAll((all) => all.map((one) => one.getBoundingClientRect().toJSON() as DOMRect))
   for (const { name, from, to } of await arrows(figure(page, 'map')))
     for (const share of Array.from({ length: 41 }, (_, at) => at / 40)) {
@@ -162,7 +168,7 @@ test('a name stands where no arrow is, if there is such a place', async ({ page 
 
 test('the keyboard reaches every arrow', async ({ page }) => {
   await opened(page, FLOWS)
-  await expect(figure(page, 'map').locator('path.arrow').first()).toBeVisible()
+  await expect(figure(page, 'map').locator('.arrows path').first()).toBeVisible()
   const left = new Set((await arrows(figure(page, 'map'))).map(({ name }) => name))
   await figure(page, 'map').locator('svg').first().focus()
   const said = page.getByRole('status')
@@ -179,7 +185,7 @@ test('the keyboard reaches every arrow', async ({ page }) => {
 
 test('what is below zero runs the other way, and what is nothing has no arrow', async ({ page }) => {
   await opened(page, FLOWS, ({ rows }) => rows.forEach((row) => (row.value = nameOf(row) === 'Seine to Rhine' ? -400 : nameOf(row) === 'Rhine to Seine' ? 100 : 1e-7)))
-  await expect(figure(page, 'map').locator('path.arrow')).toHaveCount(2)
+  await expect(figure(page, 'map').locator('.arrows path')).toHaveCount(2)
   const [large, small] = await arrows(figure(page, 'map'))
   expect([large!.name, small!.name], 'each is a shape of its own').toEqual(['Seine to Rhine', 'Rhine to Seine'])
   const { Seine, Rhine } = await dots(figure(page, 'map'))
@@ -195,7 +201,7 @@ test('what is below zero runs the other way, and what is nothing has no arrow', 
 test('a share has a shade, and all arrows one width', async ({ page }) => {
   await page.goto('/#/explore?show=loading&case=base')
   await page.getByRole('button', { name: 'Flows', exact: true }).click()
-  await expect(figure(page, 'map').locator('path.arrow')).toHaveCount(30)
+  await expect(figure(page, 'map').locator('.arrows path')).toHaveCount(30)
   await expect(page.locator('main .scale')).toHaveText(/^01\s*$/)
   await expect(page.getByRole('button', { name: 'Sankey', exact: true }), 'shares are no parts of a whole').toHaveCount(0)
   const drawn = await arrows(figure(page, 'map'))
@@ -206,7 +212,7 @@ test('a share has a shade, and all arrows one width', async ({ page }) => {
 test('a change has a colour for more and one for less, and keeps its direction', async ({ page }) => {
   const path = `${FLOWS.replace('case=base', 'case=more_grid')}&against=base`
   await opened(page, path, ({ rows }) => rows.forEach((row) => (row.value = nameOf(row) === 'Seine to Rhine' ? -400 : nameOf(row) === 'Rhine to Elbe' ? 100 : 0)))
-  await expect(figure(page, 'map').locator('path.arrow')).toHaveCount(2)
+  await expect(figure(page, 'map').locator('.arrows path')).toHaveCount(2)
   const [less, more] = await arrows(figure(page, 'map'))
   const { Rhine, Seine } = await dots(figure(page, 'map'))
   expect(less!.fill).not.toBe(more!.fill)
@@ -222,7 +228,7 @@ test('a zone without a place is named once, and its arrows are in the table alon
     for (const { at } of Object.values(places!)) delete at.Glomma
   })
   await expect(page.getByText('Glomma has no place in places/zone.sql, and is in the table alone.')).toHaveCount(1)
-  await expect(figure(page, 'map').locator('path.arrow'), 'three lines less, in both directions').toHaveCount(24)
+  await expect(figure(page, 'map').locator('.arrows path'), 'three lines less, in both directions').toHaveCount(24)
   await expect(figure(page, 'map').locator('svg text')).toHaveCount(8)
 })
 
@@ -234,7 +240,7 @@ test('without a line that carries anything there is nothing to draw, and that is
   await expect(figure(page, 'sankey').last()).toContainText('Nothing is above zero here.')
   await page.goto(FLOWS.replace('case=base', 'case=no_trade'))
   await expect(figure(page, 'map').locator('svg text'), 'the zones are where they are').toHaveCount(9)
-  await expect(figure(page, 'map').locator('path.arrow')).toHaveCount(0)
+  await expect(figure(page, 'map').locator('.arrows path')).toHaveCount(0)
 })
 
 const total = (rows: Row[], some: (row: Row) => boolean) => rows.filter(some).reduce((sum, row) => sum + (row.value as number), 0)
@@ -252,14 +258,14 @@ test('a Sankey has a ribbon each, and a pixel is worth the same in every panel',
   for (const [at, scenario] of ['base', 'no_trade'].entries()) {
     const panel = figure(page, 'sankey').nth(at)
     const some = rows.filter((row) => row.scenario === scenario)
-    await expect(panel.locator('rect[data-ts-key*="flows-"]')).toHaveCount(6 + 9)
+    await expect(panel.locator('.ts-chart__rect rect')).toHaveCount(6 + 9)
     for (const fuel of ['wind', 'gas', 'water', 'sun']) {
       const height = Number(await panel.locator(`rect[data-ts-key$="from ${fuel}"]`).getAttribute('height'))
       worth.push(total(some, (row) => row.fuel === fuel) / height)
     }
     const box = (await panel.locator('svg').first().boundingBox())!
     for (const name of await panel.locator('svg text').all()) {
-      const { x, y, width, height } = (await name.boundingBox())!
+      const { x, y, width, height } = await name.evaluate((one) => ((letters, { e, f }) => ({ x: letters.x + e, y: letters.y + f, width: letters.width, height: letters.height }))((one as SVGTextElement).getBBox(), (one as SVGTextElement).getScreenCTM()!))
       expect(x >= box.x && x + width <= box.x + box.width && y >= box.y && y + height <= box.y + box.height, `${await name.textContent()} is inside`).toBe(true)
     }
   }
@@ -340,10 +346,10 @@ test('a chain has the colours of the fuels, and a tile with arrows opens in the 
   expect(places, 'from the fuels through the zones to the load').toEqual(places.toSorted((a, b) => a - b))
 
   const full = region('How full each line is')
-  await expect(full.locator('path.arrow')).toHaveCount(30)
+  await expect(full.locator('.arrows path')).toHaveCount(30)
   await full.getByRole('button', { name: 'Open', exact: true }).click()
   await expect(page.getByRole('button', { name: 'Flows', exact: true })).toHaveAttribute('aria-pressed', 'true')
-  await expect(page.locator('main figure.map path.arrow')).toHaveCount(30)
+  await expect(page.locator('main figure.map .arrows path')).toHaveCount(30)
 })
 
 test('of more names than there is room for, the largest are drawn', async ({ page }) => {
@@ -364,7 +370,7 @@ test('of more names than there is room for, the largest are drawn', async ({ pag
 test('on a phone both fit the page', async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 })
   await page.goto('/#/dashboards/lines?case=base')
-  await expect(page.locator('figure.map path.arrow').first()).toBeAttached()
+  await expect(page.locator('figure.map .arrows path').first()).toBeAttached()
   await expect(page.locator('figure.sankey rect').first()).toBeAttached()
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390)
 })

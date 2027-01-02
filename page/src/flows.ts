@@ -1,5 +1,5 @@
 /** What runs from one label to another, as an arrow on a map or a ribbon of a Sankey. */
-import type { ChartPoint } from '@tanstack/charts'
+import type { ChartFocusResolveContext, ChartPoint } from '@tanstack/charts'
 import { tooltip } from '@tanstack/charts/tooltip'
 
 import type { Labels, Row } from './api'
@@ -34,40 +34,45 @@ export function flowing({ tile, value }: Frame, rows: Row[], labels: Labels): { 
 /** How wide the arrow of *amount* is on a map, in pixels: a price or a share has a shade, and all arrows one width. */
 export const thick = (frame: Frame, amount: number) => (frame.isRate ? 5 : Math.max(1.5, (0.6 * frame.widest * Math.abs(amount)) / (sizeOf(frame) || 1)))
 
-/** What the tooltip says of a thing that the pointer is on. */
+export type Spot = [number, number]
+
+/** A thing that the pointer can be on: what the tooltip says of it, and where it is, in pixels. */
 export interface Found {
   title: string
   rows: { label: string; value: string; color?: string }[]
+  /** A line along its middle, or all the way around it, where it `isFilled`. */
+  line: Spot[]
+  wide: number
+  isFilled?: boolean
 }
 
-export const pointOf = (markId: string, datum: Found, datumIndex: number, [x, y]: Spot, color: string): ChartPoint<Found, number, number> => ({
-  key: `${datumIndex}|${datum.title}`, markId, group: null, groupLabel: markId, datum, datumIndex, xValue: x, yValue: y, x, y, color,
-}) // prettier-ignore
+/** How far *x* and *y* are from a thing, which is nothing on it. */
+function away({ line, wide, isFilled = false }: Found, x: number, y: number): number {
+  const edges = line.map((to, at) => [line[Math.max(0, at - 1)]!, to] as const)
+  const crossed = edges.filter(([[ax, ay], [bx, by]]) => ay > y !== by > y && x < ax + ((bx - ax) * (y - ay)) / (by - ay))
+  if (isFilled && crossed.length % 2 === 1) return 0
+  const far = edges.map(([[ax, ay], [bx, by]]) => {
+    const [across, down] = [bx - ax, by - ay]
+    const share = Math.max(0, Math.min(1, ((x - ax) * across + (y - ay) * down) / (across ** 2 + down ** 2 || 1)))
+    return Math.hypot(ax + share * across - x, ay + share * down - y)
+  })
+  return Math.max(0, Math.min(...far) - wide / 2)
+}
 
-/** A chart without axes, of which the thing nearest to the pointer says what it is. */
+/** The things of a chart. The land and the names are none, and are passed over. */
+const things = <P extends ChartPoint>(points: readonly P[]) => points.filter(({ datum }) => (datum as Partial<Found>).line !== undefined)
+
+/** A chart without axes, of which the pointer finds the thing that it is on, the upper one of two, or else the nearest. */
 export const BARE = {
-  scales: { x: null, y: null },
-  margin: 0,
-  focus: 'nearest',
-  tooltip: { use: tooltip, content: ([point]: readonly ChartPoint<Found, number, number>[]) => ({ title: point!.datum.title, rows: point!.datum.rows }) },
-} as const
-
-export type Spot = readonly [number, number]
-
-/**
- * The outline of an arrow, *wide* pixels wide, that stops short of the dots at its ends, and the line along its middle.
- *
- * *side* moves it off the line between them: 1 to its right and -1 to its left, so that two directions lie beside each other.
- */
-export function arrow([ax, ay]: Spot, [bx, by]: Spot, wide: number, side: -1 | 0 | 1): { corners: Spot[]; along: Spot[] } {
-  const far = Math.hypot(bx - ax, by - ay)
-  const [ux, uy] = [(bx - ax) / far, (by - ay) / far]
-  const gap = Math.min(7, far / 4)
-  const at = (along: number, off: number): Spot => [ax + ux * along - uy * (off + side * (wide / 2 + 1)), ay + uy * along + ux * (off + side * (wide / 2 + 1))]
-  const [start, tip] = [gap, far - gap]
-  const barb = wide / 2 + 3.5
-  const neck = Math.max(start, tip - barb * 1.5)
-  const corners = [at(start, -wide / 2), at(neck, -wide / 2), at(neck, -barb), at(tip, 0), at(neck, barb), at(neck, wide / 2), at(start, wide / 2)]
-  const count = Math.max(2, Math.ceil((tip - start) / 12))
-  return { corners, along: Array.from({ length: count + 1 }, (_, one) => at(start + ((tip - start) * one) / count, 0)) }
+  focus: {
+    resolve: <P extends ChartPoint>(points: readonly P[], { x, y, maxDistance }: ChartFocusResolveContext) => {
+      const some = things(points)
+      const far = some.map(({ datum }) => away(datum as Found, x, y))
+      const least = Math.min(...far)
+      return least <= maxDistance ? [some[far.lastIndexOf(least)]!] : []
+    },
+    group: <P extends ChartPoint>(_: readonly P[], { point }: { point: P }) => [point],
+    navigation: <P extends ChartPoint>(points: readonly P[]) => things(points).sort((a, b) => a.x - b.x || a.y - b.y),
+  },
+  tooltip: { use: tooltip, content: ([point]: readonly ChartPoint[]) => ({ title: (point!.datum as Found).title, rows: (point!.datum as Found).rows }) },
 }

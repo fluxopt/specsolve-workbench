@@ -1,12 +1,14 @@
 /** A tile of what runs from one name to another: a ribbon each, as wide as its number, with the names where they end. */
-import { defineChart, type SceneNode } from '@tanstack/charts'
-import { createMarkWithScaleValues } from '@tanstack/charts/mark/scale-values'
+import { defineChart, link, rect, text } from '@tanstack/charts'
+import { d3Curve } from '@tanstack/charts/d3/shape'
 import { sankeyDiagram, type SankeyLink, type SankeyNode } from '@tanstack/charts/network/sankey'
 import { Chart } from '@tanstack/charts/react'
+import { scaleOrdinal } from '@tanstack/charts/scales/ordinal'
+import { curveBumpX } from 'd3-shape'
 import { useMemo } from 'react'
 
 import type { Tile } from './api'
-import { BARE, pointOf, type Flow, type Found, type Spot } from './flows'
+import { BARE, type Flow, type Found, type Spot } from './flows'
 import { brief, quantity } from './format'
 import { nameOf } from './view'
 
@@ -64,12 +66,23 @@ function taken(tile: Tile, flows: Flow[], all: Flow[][], height: number): number
   return Math.min(height, Math.max(...columns(tile, flows).map(({ names, sum }) => scale * sum + apart(names))))
 }
 
-/** The line along the middle of a ribbon, as a path and as points close enough to each other to find the pointer on it. */
-function curve({ x1, y1, x2, y2 }: Drawn): { path: string; points: Spot[]; middle: Spot } {
+/** The room around the ribbons of *flows*: at the sides for the names, and below so that a pixel is worth the same in *all* panels. */
+function roomOf(tile: Tile, flows: Flow[], all: Flow[][], width: number, height: number) {
+  const side = Math.min((Math.max(...flows.flatMap(({ from, to }) => [from.length, to.length])) + 9) * LETTER, width * 0.3)
+  return { top: EDGE, right: side, bottom: height - EDGE - taken(tile, flows, all, height - 2 * EDGE), left: side }
+}
+
+/** What stands beside an end: its name, cut to the *room* there is in pixels, and its amount. */
+function named(name: string, value: number, room: number): string {
+  const amount = ` ${brief(value)}`
+  const most = Math.floor(room / LETTER) - amount.length
+  return (name.length > most ? `${name.slice(0, Math.max(1, most - 1))}…` : name) + amount
+}
+
+/** The line along the middle of a ribbon, by points that are close enough to each other to find the pointer on it. */
+function middle({ x1, y1, x2, y2 }: Drawn): Spot[] {
   const count = Math.max(4, Math.ceil(Math.abs(x2 - x1) / 10))
-  const at = (t: number): Spot => [x1 + (x2 - x1) * (1.5 * t * (1 - t) + t ** 3), y1 + (y2 - y1) * t * t * (3 - 2 * t)]
-  const half = (x1 + x2) / 2
-  return { path: `M${x1},${y1}C${half},${y1} ${half},${y2} ${x2},${y2}`, points: Array.from({ length: count + 1 }, (_, one) => at(one / count)), middle: at(0.5) }
+  return Array.from({ length: count + 1 }, (_, one) => one / count).map((t) => [x1 + (x2 - x1) * (1.5 * t * (1 - t) + t ** 3), y1 + (y2 - y1) * t * t * (3 - 2 * t)])
 }
 
 interface Drawing {
@@ -85,53 +98,43 @@ interface Drawing {
 export default function Sankey({ tile, flows, all, colour, height, title }: Drawing) {
   const definition = useMemo(() => {
     const { ends, ribbons } = graph(tile, flows)
+    const names = [...new Set(ends.map(({ name }) => name))]
     const print = (amount: number) => `${quantity(amount)} ${tile.unit}`.trimEnd()
-    const long = Math.max(...ends.map(({ name }) => name.length + 9)) * LETTER
-    const beside = (width: number) => Math.min(long, width * 0.3)
-    const mark = (boxes: readonly Box[], links: readonly Drawn[], width: number) =>
-      createMarkWithScaleValues<Found, number, number, never, never>(({ markIndex }) => {
-        const id = `flows-${markIndex}`
-        const last = Math.max(...boxes.map((one) => one.layer))
-        const letters = Math.floor(beside(width) / LETTER)
-        return {
-          id,
-          channels: {},
-          render: () => {
-            const runs = links.toSorted((a, b) => b.width - a.width).map((one, at) => {
-              const color = colour(one.sourceNode.data.name)
-              const { path, points, middle } = curve(one)
-              const found = { title: `${one.sourceNode.data.name} to ${one.targetNode.data.name}`, rows: [{ label: tile.show === null ? tile.y! : nameOf(tile.show), value: print(one.value), color }] }
-              const point = pointOf(id, found, boxes.length + at, middle, color)
-              const node: SceneNode = { kind: 'polyline', key: `${one.key}`, points, path, interaction: { point }, style: { fill: 'none', stroke: color, strokeOpacity: 0.45, strokeWidth: Math.max(1, one.width) } }
-              return { node, point }
-            })
-            const stands = boxes.map(({ key, data, x0, x1, y0, y1, x, y, incomingLinks, outgoingLinks }, at) => {
-              const sums = [['in', incomingLinks], ['out', outgoingLinks]] as const // prettier-ignore
-              const rows = sums.flatMap(([label, some]) => (some.length > 0 ? [{ label, value: print(some.reduce((sum, link) => sum + link.value, 0)) }] : []))
-              const point = pointOf(id, { title: data.name, rows }, at, [x, y], colour(data.name))
-              const node: SceneNode = { kind: 'rect', key, x: x0, y: y0, width: x1 - x0, height: Math.max(1, y1 - y0), interaction: { point }, style: { fill: colour(data.name) } }
-              return { node, point }
-            })
-            const names: SceneNode[] = boxes.map(({ key, data, layer, x0, x1, y, value }) => {
-              const amount = ` ${brief(value)}`
-              const room = letters - amount.length
-              const name = data.name.length > room ? `${data.name.slice(0, Math.max(1, room - 1))}…` : data.name
-              return { kind: 'label', key: `name|${key}`, x: layer === 0 ? x0 - 6 : x1 + 6, y, text: name + amount, anchor: layer === 0 ? 'end' : 'start', baseline: 'middle', fontSize: FONT, className: layer > 0 && layer < last ? 'over' : undefined, style: { fill: 'var(--ink)' } }
-            })
-            const drawn = [...runs, ...stands]
-            return { nodes: [...drawn.map(({ node }) => node), ...names], points: [...stands, ...runs].map(({ point }) => point) }
-          },
-        }
-      })
+    const run = (one: Drawn): Drawn & Found => {
+      const [from, to] = [one.sourceNode.data.name, one.targetNode.data.name]
+      const rows = [{ label: tile.show === null ? tile.y! : nameOf(tile.show), value: print(one.value), color: colour(from) }]
+      return { ...one, title: `${from} to ${to}`, rows, line: middle(one), wide: Math.max(1, one.width) }
+    }
+    const stand = (one: Box): Box & Found => {
+      const sums = [['in', one.incomingLinks], ['out', one.outgoingLinks]] as const // prettier-ignore
+      const rows = sums.flatMap(([label, some]) => (some.length > 0 ? [{ label, value: print(some.reduce((sum, { value }) => sum + value, 0)) }] : []))
+      return { ...one, title: one.data.name, rows, line: [[one.x, one.y0], [one.x, one.y1]], wide: one.x1 - one.x0 } // prettier-ignore
+    }
     return defineChart({
       marks: [
         sankeyDiagram({
           nodes: ends, links: ribbons, nodeKey: 'id', source: 'from', target: 'to', value: 'amount', nodeWidth: 10, nodePadding: APART,
-          inset: ({ width, height }) => ({ top: EDGE, bottom: height - EDGE - taken(tile, flows, all, height - 2 * EDGE), left: beside(width), right: beside(width) }),
-          marks: ({ nodes, links, chart }) => [mark(nodes, links, chart.width)] as const,
+          inset: ({ width, height }) => roomOf(tile, flows, all, width, height),
+          marks: ({ nodes, links, chart }) => {
+            const room = roomOf(tile, flows, all, chart.width, chart.height)
+            return [
+              link(links.toSorted((a, b) => b.width - a.width).map(run), {
+                id: 'ribbons', key: 'key', x1: 'x1', y1: 'y1', x2: 'x2', y2: 'y2', curve: d3Curve(curveBumpX),
+                stroke: ({ sourceNode }) => colour(sourceNode.data.name), strokeOpacity: 0.45, strokeWidth: ({ wide }) => wide, lineCap: 'butt',
+              }),
+              rect(nodes.map(stand), { id: 'ends', key: 'key', x1: 'x0', x2: 'x1', y1: 'y0', y2: ({ y0, y1 }) => Math.max(y0 + 1, y1), color: ({ data }) => data.name, inset: 0 }),
+              text(nodes, {
+                id: 'names', key: 'key', x: ({ layer, x0, x1 }) => (layer === 0 ? x0 - 6 : x1 + 6), y: 'y', anchor: ({ layer }) => (layer === 0 ? 'end' : 'start'), fontSize: FONT, fill: 'var(--ink)',
+                text: ({ data, value }) => named(data.name, value, room.left),
+              }),
+            ] as const // prettier-ignore
+          },
         }),
       ],
+      color: { scale: scaleOrdinal<string, string>().domain(names).range(names.map(colour)) },
+      scales: { x: null, y: null },
       guides: false,
+      margin: 0,
       ...BARE,
     }) // prettier-ignore
   }, [tile, flows, all, colour])
