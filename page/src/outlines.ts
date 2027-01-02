@@ -1,4 +1,4 @@
-/** The shapes of a map. The file of a map has them as they stand here, so each of them needs d3-geo and nothing else. */
+/** The shapes of a map that the library has no mark for. */
 import { geoAzimuthalEqualArea, geoCentroid, geoCircle, geoDistance } from 'd3-geo'
 
 /**

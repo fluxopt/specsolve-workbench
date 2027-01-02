@@ -5,11 +5,10 @@ from __future__ import annotations
 from collections.abc import Mapping
 from typing import Any
 
-import yaml
 from mathspec.spec import Spec
 
 from workbench import runs, source
-from workbench.project import Project
+from workbench.project import Project, read
 
 #: How many labels a person can choose from one by one.
 FEW = 100
@@ -116,7 +115,7 @@ def choices(project: Project) -> list[dict[str, Any]]:
         ProjectError: As :func:`workbench.runs.ask`.
     """
     spec, tables, axis = project.spec, runs.sources(project), project.solving.over
-    written = yaml.safe_load((project.root / 'spec.yaml').read_text(encoding='utf-8')).get('dimensions') or {}
+    written = read((project.root / 'spec.yaml').read_text(encoding='utf-8')).get('dimensions') or {}
     found = []
     for dim in sorted(own_labels(spec), key=[*written, *own_labels(spec)].index):
         labels, ordered = source.labels(spec, tables, dim) or [], spec.program.dimensions[dim].ordered

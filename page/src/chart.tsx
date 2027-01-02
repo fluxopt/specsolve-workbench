@@ -61,16 +61,6 @@ const time = (value: Cell | undefined) => new Date(moment(value))
 /** Every *n*th label, so that at most *most* are left to print. */
 const thinned = <T,>(labels: T[], most: number) => labels.filter((_, at) => at % Math.ceil(labels.length / most) === 0)
 
-/** The labels of *column* that are printed beside an axis, at most *most* of them, each by its name there. */
-export function ticksOf({ tile, columns }: Pick<Frame, 'tile' | 'columns'>, column: string, labels: Cell[], most: number): Map<string, string> {
-  const every = stepOf(tile, column)
-  if (columns[column] === 'time' && labels.length > 40) return calendar(labels, every)
-  return new Map(thinned(labels, every === '.hour' ? 8 : most).map((one) => [String(one), label(one, every)]))
-}
-
-/** What the axis of the number says: the unit, or the column of a view that has none. */
-export const measured = ({ tile, value }: Pick<Frame, 'tile' | 'value'>) => [tile.against && 'change', tile.unit || (tile.show === null && value)].filter(Boolean).join(', ')
-
 const months = new Intl.DateTimeFormat('en', { month: 'short', timeZone: 'UTC' })
 
 /** Where the months of a long row of *steps* start, or its years, by the name of each, January being its year. A week is of the month that has most of it, but for the last, whose days the data may not have. */
@@ -179,7 +169,7 @@ function axis(tile: Tile, low: number, high: number): [number, number] {
   return [from ?? (to === null || low < to ? low : to - Math.abs(to || 1)), to ?? (from === null || high > from ? high : from + Math.abs(from || 1))]
 }
 
-function framed(tile: Tile, { columns, duration_unit, is_rate: isRate = false, drawn_lines, colors }: Drawable, every: Row[], labels: Labels, compared: string): { frame: Frame; rows: Row[] } {
+function framed(tile: Tile, { columns, duration_unit, is_rate: isRate = false, drawn_lines, colors }: Charted['table'], every: Row[], labels: Labels, compared: string): { frame: Frame; rows: Row[] } {
   const sideways = isBar(tile) && columns[tile.y!] !== 'number'
   const value = measure(tile, columns)
   const along = sideways ? tile.y! : tile.x!
@@ -237,19 +227,8 @@ function ordered(rows: Row[], column: string, labels: Labels): Cell[] {
 
 type Point = ChartPoint<Row, ChartValue, ChartValue>
 
-/** What the axis of the number covers, with room for the number at a bar that lies, and whether it goes on to a round one, as it does but for an end that the tile sets. */
-export function reachOf({ tile, sideways, low, high }: Frame): { domain: [number, number]; nice: boolean } {
-  const ends = tile.axis ?? [null, null]
-  const reach = [low, high].map((end, at) => end * (sideways && tile.color === null && ends[at] === null ? 1.18 : 1))
-  const [first, last] = scaleLinear().domain(reach).nice(5).domain() as [number, number]
-  return { domain: tile.axis ? [ends[0] ?? first, ends[1] ?? last] : (reach as [number, number]), nice: tile.axis === null }
-}
-
-/** Whether a line has a dot at each of its few steps. A plot that cuts what is beyond it would cut those at its sides in half. */
-export const isDotted = ({ tile, steps, beyond }: Frame) => tile.mark === 'line' && (steps.length === 1 || (steps.length <= 12 && beyond === 0))
-
 function define(frame: Frame, rows: Row[], panel: Cell, plot: Plot) {
-  const { tile, columns, value, along, sideways, steps, down, kinds } = frame
+  const { tile, columns, value, along, sideways, steps, down, kinds, low, high } = frame
   const amount = (row: Row) => row[value] as number
   const step = (row: Row) => String(row[along])
   const name = tile.show === null ? value : nameOf(tile.show)
@@ -310,20 +289,25 @@ function define(frame: Frame, rows: Row[], panel: Cell, plot: Plot) {
     clip: frame.beyond > 0,
   }
   const band = (labels: Cell[], most: number, column = along) => {
-    const named = ticksOf(frame, column, labels, most)
+    const every = stepOf(tile, column)
+    const starts = columns[column] === 'time' && labels.length > 40 ? calendar(labels, every) : null
     return {
       scale: scaleBand<string>()
         .domain(labels.map(String))
         .padding(tile.mark === 'cells' ? 0 : 0.25),
-      axis: { ticks: { values: [...named.keys()], format: (one: string) => named.get(one)! } },
+      axis: { ticks: { values: starts ? [...starts.keys()] : thinned(labels.map(String), every === '.hour' ? 8 : most), format: (one: string) => starts?.get(one) ?? label(one, every) } },
     }
   }
   const baseline = { stroke: 'var(--field)' }
   const gap = { stroke: 'var(--bg)', strokeWidth: 2 }
-  const axis = { label: measured(frame) || undefined, ticks: { format: tick } }
+  const axis = { label: [...(tile.against ? ['change'] : []), tile.unit || (tile.show === null ? value : '')].filter(Boolean).join(', ') || undefined, ticks: { format: tick } }
 
-  const { domain, nice } = reachOf(frame)
-  const amounts = { scale: scaleLinear().domain(domain), nice, grid: true, axis }
+  /** The axis of the number, out to a round one but for an end that the tile sets. */
+  const amounts = (from: number, to: number) => {
+    const [first, last] = scaleLinear().domain([from, to]).nice(5).domain() as [number, number]
+    const scale = scaleLinear().domain(tile.axis ? [tile.axis[0] ?? first, tile.axis[1] ?? last] : [from, to])
+    return { scale, nice: tile.axis === null, grid: true, axis }
+  }
 
   if (tile.mark === 'cells')
     return defineChart({
@@ -336,6 +320,7 @@ function define(frame: Frame, rows: Row[], panel: Cell, plot: Plot) {
   if (sideways) {
     const single = tile.color === null
     const apart = tile.mark === 'grouped'
+    const room = (end: number, set: number | null | undefined) => end * (single && (set ?? null) === null ? 1.18 : 1)
     const bars = barX(rows, { x: amount, y: step, color: series, z: series, key, ...gap, maxThickness: 24, radius: round(!apart), ...side })
     const tips = ([[1, 'start'], [-1, 'end']] as const).map(([sign, anchor]) => {
       const some = single ? rows.filter((row) => amount(row) < 0 === sign < 0) : []
@@ -343,13 +328,13 @@ function define(frame: Frame, rows: Row[], panel: Cell, plot: Plot) {
     })
     return defineChart({
       marks: [bars, ...tips, ruleX([0], baseline)],
-      scales: { x: amounts, y: band(steps, 40) },
+      scales: { x: amounts(room(low, tile.axis?.[0]), room(high, tile.axis?.[1])), y: band(steps, 40) },
       focus: 'group-y',
       ...common,
     })
   }
 
-  const y = amounts
+  const y = amounts(low, high)
   if (isBar(tile))
     return defineChart({
       marks: [barY(rows, { x: step, y: amount, color: series, z: series, key, ...gap, maxThickness: 40, radius: round(tile.mark === 'bar'), ...side }), ...over(step), ruleY([0], baseline)],
@@ -358,10 +343,12 @@ function define(frame: Frame, rows: Row[], panel: Cell, plot: Plot) {
       ...common,
     })
 
+  /** A plot that cuts what is beyond it would cut the dots at its sides in half. */
+  const dotted = tile.mark === 'line' && (steps.length === 1 || (steps.length <= 12 && frame.beyond === 0))
   const drawing = <X extends string | number | Date>(position: (row: Row) => X) => [
     areaY(areas, { x: position, y: amount, color: series, z: (row) => `${series(row)}|${halves.has(row) && row[HALF]}`, key: (row) => `${key(row)}|${row[HALF] ?? ''}`, fillOpacity: 0.9, stroke: 'var(--bg)', strokeWidth: steps.length > 100 ? 0.5 : 1.5 }),
     lineY(tile.mark === 'line' ? rows : [], { x: position, y: amount, color: series, key, strokeWidth: 2 }),
-    dot(isDotted(frame) ? rows : [], { x: position, y: amount, color: series, key, r: 4, ...gap }),
+    dot(dotted ? rows : [], { x: position, y: amount, color: series, key, r: 4, ...gap }),
     ...over(position),
   ]
   const probe = { id: 'plot', resolve: ({ chart }: { chart: Plot }) => ((plot.x = chart.x), (plot.width = chart.width), {}) }
@@ -435,20 +422,9 @@ interface Plot {
   width: number
 }
 
-export type Drawable = Table & Pick<DrawnRows, 'duration_unit' | 'is_rate' | 'places' | 'colors' | 'colored_by' | 'drawn_lines'>
-
-/** What is drawn of a tile: its rows that have a finite number, as they came and *sorted* as they are drawn, and how many have none, which are *left* out. */
-export function laidOut(asked: Tile, table: Drawable, labels: Labels, compared: string) {
-  const tile = drawn(asked)
-  const finite = table.rows.filter((row) => typeof row[measure(tile, table.columns)] === 'number')
-  const { frame, rows } = framed(tile, table, finite, labels, compared)
-  const panels: Cell[] = tile.facet === null ? [null] : ordered(rows, tile.facet, labels)
-  return { frame, rows, sorted: sort(rows, frame), panels, left: table.rows.length - finite.length }
-}
-
 interface Charted {
   tile: Tile
-  table: Drawable
+  table: Table & Pick<DrawnRows, 'duration_unit' | 'is_rate' | 'places' | 'colors' | 'colored_by' | 'drawn_lines'>
   labels: Labels
   height?: number
   /** Whether it takes the height that its box has, and how low the box may be: as it *wants* to be, or the *least* that can be read. */
@@ -463,11 +439,14 @@ interface Charted {
 export function TileChart({ tile: asked, table, labels, height: tall, fills, pick, zoom }: Charted) {
   const { compared } = use(ProjectContext)
   const drawing = useMemo(() => {
-    const { frame, rows, sorted, panels, left } = laidOut(asked, table, labels, compared)
-    const { tile } = frame
+    const tile = drawn(asked)
+    const finite = table.rows.filter((row) => typeof row[measure(tile, table.columns)] === 'number')
+    const { frame, rows } = framed(tile, table, finite, labels, compared)
+    const sorted = sort(rows, frame)
+    const panels = tile.facet === null ? [null] : ordered(rows, tile.facet, labels)
     return {
       frame,
-      left,
+      left: table.rows.length - finite.length,
       map: tile.mark === 'map' ? placed(frame, rows, table.places ?? {}, labels) : null,
       sankey: tile.mark === 'sankey' ? ribboned(frame, rows, panels, labels, table.colors) : null,
       panels: panels.map((panel) => {
@@ -536,7 +515,7 @@ export function TileChart({ tile: asked, table, labels, height: tall, fills, pic
 }
 
 /** Where a map looks, and what of *rows* it cannot draw: labels without a place, and in a pie a number below zero. */
-export function placed({ tile, value }: Frame, rows: Row[], places: NonNullable<DrawnRows['places']>, labels: Labels) {
+function placed({ tile, value }: Frame, rows: Row[], places: NonNullable<DrawnRows['places']>, labels: Labels) {
   const columns = [...new Set([tile.x!, tile.to ?? tile.x!])].map((column) => {
     const [{ file, at }, present] = [places[column]!, distinct(rows, column)]
     const names = present.filter((one) => !(String(one) in at)).map((one) => label(one))
@@ -555,7 +534,7 @@ export function placed({ tile, value }: Frame, rows: Row[], places: NonNullable<
 }
 
 /** What runs in each of *panels*, and the colour of each name that something comes from. */
-export function ribboned(frame: Frame, rows: Row[], panels: Cell[], labels: Labels, colors: DrawnRows['colors']) {
+function ribboned(frame: Frame, rows: Row[], panels: Cell[], labels: Labels, colors: DrawnRows['colors']) {
   const { tile } = frame
   const found = panels.map((panel) => flowing(frame, tile.facet === null ? rows : rows.filter((row) => row[tile.facet!] === panel), labels))
   const colours = new Map(colors.map(([one, hue]) => [label(one, stepOf(tile, tile.x!)), paint(hue)]))
@@ -650,43 +629,35 @@ function leastOf({ tile, sideways, steps, down, kinds }: Frame): number {
   return tile.mark === 'cells' ? 48 + down.length * rowOf(tile)[1] : tile.mark === 'map' ? 180 : tile.mark === 'sankey' ? 40 + steps.length * 18 : 110
 }
 
-/** The labels of a legend with the name of each. Those that no colour is left for come last. */
-export function legendOf({ tile, value, kinds: colours, colour }: Frame): { kind: string; name: string; isGrey: boolean }[] {
+/** Which colour is which. The labels that no colour is left for come last, after one grey mark for them all, or one each where a click on it gives them another. */
+function Legend({ frame: { tile, value, kinds: colours, colour, lines }, table: { colors, colored_by: columns = {} }, pick }: { frame: Frame } & Pick<Charted, 'table' | 'pick'>) {
   const kinds = tile.color === null ? [tile.show === null ? value : nameOf(tile.show)] : colours
-  const all = kinds.map((kind) => ({
-    kind: String(kind),
-    name: label(kind, tile.color === null ? undefined : stepOf(tile, tile.color)),
-    isGrey: colour(String(kind)) === paint(null),
-  }))
-  return [...all.filter(({ isGrey }) => !isGrey), ...all.filter(({ isGrey }) => isGrey)]
-}
-
-/** Which colour is which. The labels that no colour is left for have one grey mark for them all, or one each where a click on it gives them another. */
-function Legend({ frame, table: { colors, colored_by: columns = {} }, pick }: { frame: Frame } & Pick<Charted, 'table' | 'pick'>) {
-  const { tile, colour, lines } = frame
-  const kinds = legendOf(frame)
-  const greys = kinds.filter(({ isGrey }) => isGrey)
+  const words = (kind: Cell) => label(kind, tile.color === null ? undefined : stepOf(tile, tile.color))
+  const isGrey = (kind: Cell) => colour(String(kind)) === paint(null)
+  const greys = kinds.filter(isGrey)
   return (
     <ul className="legend" aria-label={tile.color ?? 'What is drawn'}>
-      {kinds.map(({ kind, name, isGrey }) => {
-        const column = tile.color !== null && Object.hasOwn(columns, kind) ? columns[kind] : undefined
-        const mark = (column || !isGrey || kind === greys[0]!.kind) && <span className={tile.mark === 'line' ? 'dot line' : 'dot'} style={{ background: colour(kind) }} />
+      {[...kinds.filter((kind) => !isGrey(kind)), ...greys].map((kind) => {
+        const column = tile.color !== null && Object.hasOwn(columns, String(kind)) ? columns[String(kind)] : undefined
+        const mark = (column || !isGrey(kind) || kind === greys[0]) && (
+          <span className={tile.mark === 'line' ? 'dot line' : 'dot'} style={{ background: colour(String(kind)) }} />
+        )
         return (
-          <li key={kind}>
+          <li key={String(kind)}>
             {column && (
-              <Recolor label={kind} words={name} column={column} chart={tile.color!} colors={colors} size={Object.values(columns).filter((one) => one === column).length}>
+              <Recolor label={String(kind)} words={words(kind)} column={column} chart={tile.color!} colors={colors} size={Object.values(columns).filter((one) => one === column).length}>
                 {mark}
               </Recolor>
             )}
             {pick && tile.color !== null ? (
-              <button title={`Show ${name} alone, or all again`} onClick={() => pick(kind)}>
+              <button title={`Show ${words(kind)} alone, or all again`} onClick={() => pick(String(kind))}>
                 {!column && mark}
-                {name}
+                {words(kind)}
               </button>
             ) : (
               <span>
                 {!column && mark}
-                {name}
+                {words(kind)}
               </span>
             )}
           </li>
@@ -694,7 +665,7 @@ function Legend({ frame, table: { colors, colored_by: columns = {} }, pick }: { 
       })}
       {greys.length > 1 && (
         <li key="greys" className="note">
-          {greys.length} are grey and look alike.{Object.hasOwn(columns, greys[0]!.kind) && ' Click the grey to choose a colour or a scale.'}
+          {greys.length} are grey and look alike.{Object.hasOwn(columns, String(greys[0])) && ' Click the grey to choose a colour or a scale.'}
         </li>
       )}
       {lines.map(({ name, dash }) => (

@@ -67,7 +67,7 @@ function taken(tile: Tile, flows: Flow[], all: Flow[][], height: number): number
 }
 
 /** The room around the ribbons of *flows*: at the sides for the names, and below so that a pixel is worth the same in *all* panels. */
-export function roomOf(tile: Tile, flows: Flow[], all: Flow[][], width: number, height: number) {
+function roomOf(tile: Tile, flows: Flow[], all: Flow[][], width: number, height: number) {
   const side = Math.min((Math.max(...flows.flatMap(({ from, to }) => [from.length, to.length])) + 9) * LETTER, width * 0.3)
   return { top: EDGE, right: side, bottom: height - EDGE - taken(tile, flows, all, height - 2 * EDGE), left: side }
 }

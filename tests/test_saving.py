@@ -165,6 +165,30 @@ DATED = Tile(title='2030-06-01', show='load', mark='line', x='snapshot', every={
              range={'snapshot': ['2030-06-01', '2030-06-30T12:00:00']}, at={'bus': '2030-99-99'})  # fmt: skip
 
 
+@pytest.mark.parametrize('label', ['NO', 'on', 'yes', '12:30', '010', '1e3', '2030', 'true', 'null', 2030, 1.5, True])
+def test_a_label_is_read_back_as_what_it_was(mine, label):
+    """``NO`` came back as false, and ``12:30`` as 750."""
+    tile = NEW.model_copy(update={'at': {'generator': label, 'hour': [label]}})
+    save(mine, [saving.SavedTile(tile=tile)])
+    at = Project(mine).dashboards['mine'].tiles[0].at
+    assert at == tile.at
+    assert type(at['generator']) is type(label), '1 is no True'
+
+
+def test_a_country_that_somebody_has_written_is_a_text(mine):
+    file = mine / 'dashboards' / 'mine.yaml'
+    file.write_text(DASHBOARD + '    at: {country: NO}\n')
+    assert Project(mine).dashboards['mine'].tiles[1].at == {'country': 'NO'}
+
+
+def test_a_key_that_is_there_twice_is_refused_without_advice_for_a_programmer(mine):
+    (mine / 'dashboards' / 'mine.yaml').write_text(DASHBOARD + '    show: capex\n')
+    with pytest.raises(ProjectError, match=r'mine\.yaml is not YAML') as refused:
+        _ = Project(mine).dashboards
+    assert 'duplicate key "show"' in str(refused.value)
+    assert 'suppress' not in str(refused.value), 'how ruamel is told to take it is of no use to who wrote the file'
+
+
 def test_a_date_is_written_without_quotes(mine):
     save(mine, [*kept(mine), saving.SavedTile(tile=DATED)])
     assert changed(mine) == [

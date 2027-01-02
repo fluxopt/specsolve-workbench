@@ -35,7 +35,7 @@ export const withSteps = (along: string | null, rows: Row[], drawn: DrawnLine[] 
 export const isIn = (row: Row, facet: string | null, panel: Cell) => facet === null || !(facet in row) || row[facet] === panel
 
 /** The column that names the line in a file of numbers. No spec can have a dimension of that name. */
-export const OVER = 'drawn over it'
+const OVER = 'drawn over it'
 
 /** The rows of a tile, and under them those of each line over it, by its name. */
 export const withLines = ({ columns, rows, drawn_lines = [] }: Table & { drawn_lines?: DrawnLine[] }): Table =>

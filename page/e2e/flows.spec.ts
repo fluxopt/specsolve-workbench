@@ -149,6 +149,12 @@ test('a line with numbers for one direction has its arrows on it, and none is to
   }
 })
 
+test('two places of one name are two places', async ({ page }) => {
+  await opened(page, FLOWS, ({ places }) => (places!.zone!.at.Rhine = [20, 44]))
+  await expect(figure(page, 'map').locator('[data-ts-key="dots"] path'), 'nine zones, one of which is at two places').toHaveCount(10)
+  await expect(figure(page, 'map').locator('svg text').filter({ hasText: /^Rhine$/ }), 'and each has its name').toHaveCount(2)
+})
+
 test('a name stands where no arrow is, if there is such a place', async ({ page }) => {
   await opened(page, FLOWS, ({ rows }) => rows.forEach((row) => (row.value = ['Danube to Po', 'Rhine to Po'].includes(nameOf(row)) ? 100 : 0)))
   await expect(figure(page, 'map').locator('.arrows path')).toHaveCount(2)
