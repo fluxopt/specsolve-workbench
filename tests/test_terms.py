@@ -298,7 +298,7 @@ def test_the_terms_of_a_balance_are_an_entry(regional):
     assert balance.unit == 'MW', 'what one of its terms is in'
     assert list(balance.terms) == ['solar', 'wind', 'hydro', 'gas', 'discharge', 'charge', 'shed', 'load']
     tech = {'solar': 'yellow', 'wind': 'blue', 'hydro': 'teal', 'gas': 'orange'}
-    rest = {'discharge': 'pink', 'charge': 'green', 'shed': 'purple', 'load': 'field'}
+    rest = {'discharge': 'pink', 'charge': 'green', 'shed': 'purple', 'load': 'grey'}
     assert balance.terms == tech | rest, 'a technology has its colour, and what is given is grey'
     assert balance.uses == ['primal.p', 'primal.discharge', 'primal.charge', 'primal.shed', 'source.load']
     assert (balance.usual['snapshot'].aggregation, stored.usual['snapshot'].aggregation) == ('sum', 'mean'), (
@@ -321,7 +321,7 @@ def test_terms_are_told_apart_in_the_order_of_what_they_are(regional):
     assert found['labels']['term'] == ['solar', 'wind', 'hydro', 'gas', 'discharge', 'charge', 'shed', 'load'], (
         'technologies as in their source, and what is given last'
     )
-    assert found['colors'][0] == ('solar', 'yellow') and found['colors'][-1] == ('load', 'field')
+    assert found['colors'][0] == ('solar', 'yellow') and found['colors'][-1] == ('load', 'grey')
 
 
 def test_the_terms_of_a_sweep_are_cut_by_what_it_sweeps(solved, monkeypatch):

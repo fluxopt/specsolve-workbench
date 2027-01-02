@@ -25,9 +25,10 @@ import time
 from collections.abc import Callable, Collection, Iterator, Mapping
 from contextlib import contextmanager
 from datetime import date
+from difflib import get_close_matches
 from functools import cached_property
 from pathlib import Path
-from typing import Annotated, Any, Literal, Self, get_args
+from typing import Annotated, Any, Literal, Self
 from uuid import uuid4
 
 import mathspec
@@ -37,6 +38,7 @@ import yaml
 from mathspec.errors import MathSpecError
 from mathspec.spec import Spec
 from pydantic import (
+    AfterValidator,
     BaseModel,
     BeforeValidator,
     ConfigDict,
@@ -65,9 +67,32 @@ type Period = Literal['hour', 'day', 'week', 'month', 'quarter', 'year']
 type Aggregation = Literal['sum', 'mean', 'max', 'min']
 #: An entry by name, or an expression over some.
 type Shown = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1)]
-type Color = Literal['blue', 'orange', 'teal', 'yellow', 'pink', 'green', 'purple', 'red']
-#: What a label may be drawn in, in the order that labels take them. The page has each of them for light and for dark.
-COLORS: tuple[Color, ...] = get_args(Color.__value__)
+#: The colours with a name. The page has each of them for light and for dark, and as a light and a dark shade.
+HUES = ('blue', 'orange', 'teal', 'yellow', 'pink', 'green', 'purple', 'red')
+#: What labels are drawn in where nobody says so, in the order that they take them: those, then the dark shades, then the light ones.
+COLORS = (*HUES, *(f'dark {hue}' for hue in HUES), *(f'light {hue}' for hue in HUES))
+#: What is drawn beside the others, such as a load. It is the one colour that several labels of a column can have.
+GREY = 'grey'
+#: The scale that has the colours of :data:`COLORS`.
+DISTINCT = 'distinct'
+#: The scale of labels that have an order, where nobody says so.
+ORDERED = 'blues'
+#: The word in ``colors.yaml`` for every label that it does not name.
+ELSE = 'else'
+#: The sets of colours of d3-scale-chromatic, by the names that Observable Plot has for them, each with how many it has.
+SETS = {
+    'accent': 8, 'category10': 10, 'dark2': 8, 'observable10': 10, 'paired': 12, 'pastel1': 9, 'pastel2': 8,
+    'set1': 9, 'set2': 8, 'set3': 12, 'tableau10': 10,
+}  # fmt: skip
+#: The scales of the same, which have a step for any number of labels, and those sets. The page draws them.
+SCALES = (
+    *('blues', 'greens', 'greys', 'oranges', 'purples', 'reds', 'bugn', 'bupu', 'gnbu', 'orrd', 'pubu', 'pubugn'),
+    *('purd', 'rdpu', 'ylgn', 'ylgnbu', 'ylorbr', 'ylorrd'),
+    *('viridis', 'cividis', 'magma', 'inferno', 'plasma', 'turbo', 'cubehelix', 'warm', 'cool'),
+    *('brbg', 'prgn', 'piyg', 'puor', 'rdbu', 'rdgy', 'rdylbu', 'rdylgn', 'spectral'),
+    *('rainbow', 'sinebow'),
+    *SETS,
+)
 #: The keys of a tile that name a column to draw by.
 CHANNELS = ('x', 'y', 'color', 'facet', 'to')
 
@@ -535,16 +560,70 @@ def as_printed(label: Any) -> Any:
 type Label = Annotated[str, BeforeValidator(as_printed)]
 
 
-class Colors(RootModel[Mapping[str, Mapping[Label, Color]]]):
-    """``colors.yaml``: the colour that labels of a dimension, or of a column of a view, have in every chart.
+def _color(said: Any) -> str:
+    """*said* as the name of a colour, a name with ``light`` or ``dark``, or a code in small letters."""
+    if said is None:
+        raise ValueError("there is no colour. A code needs quotes, as '#7a5230', because # starts a comment")
+    shade, _, hue = str(said).rpartition(' ')
+    if hue in (*HUES, GREY) and shade in ('', 'light', 'dark'):
+        return f'{shade} {hue}'.strip()
+    if re.fullmatch(r'#[0-9a-fA-F]{6}', str(said)):
+        return str(said).lower()
+    raise ValueError(
+        f"'{said}' is no colour. There are {', '.join(HUES)} and {GREY}, each also as light or dark, such as "
+        "'dark blue', and codes such as '#7a5230'"
+    )
 
-    ``{generator: {solar: yellow, wind: blue}}`` says so of two. A label that
-    is not in it has one from :class:`workbench.palette.Palette`.
+
+def _scale(said: str) -> str:
+    if said in (DISTINCT, *SCALES):
+        return said
+    near = get_close_matches(str(said), [DISTINCT, *SCALES], 1)
+    raise ValueError(
+        f"'{said}' is no scale. {f'Is it {near[0]}? ' if near else ''}There is {DISTINCT}, and each of "
+        f'd3-scale-chromatic, such as {ORDERED}, viridis and tableau10'
+    )
+
+
+type Color = Annotated[str, BeforeValidator(_color)]
+type Scale = Annotated[str, AfterValidator(_scale)]
+
+
+class Colored(BaseModel):
+    """What the labels of one column are drawn in: some by their name, and the others by the *scale*.
+
+    A file has ``{base: grey, else: purples}``, or the name of the scale alone.
+    """
+
+    model_config = ConfigDict(frozen=True, extra='allow')
+    __pydantic_extra__: dict[str, Color] = Field(init=False)
+
+    scale: Scale | None = Field(None, alias=ELSE)
+
+    @model_validator(mode='before')
+    @classmethod
+    def _as_written(cls, said: Any) -> Any:
+        if isinstance(said, str):
+            return {ELSE: said}
+        return {as_printed(label): one for label, one in said.items()} if isinstance(said, dict) else said
+
+    @property
+    def named(self) -> dict[str, str]:
+        """The colour of each label that has one by its name."""
+        return self.__pydantic_extra__
+
+
+class Colors(RootModel[Mapping[str, Colored]]):
+    """``colors.yaml``: what the labels of a dimension, or of a column of a view, are drawn in on every chart.
+
+    ``{generator: {solar: yellow, wind: blue}, year: viridis}`` says so of two
+    labels and of a whole dimension. Any other has its colour from
+    :class:`workbench.palette.Palette`.
     """
 
     model_config = ConfigDict(frozen=True)
 
-    root: Mapping[str, Mapping[Label, Color]] = {}
+    root: Mapping[str, Colored] = {}
 
 
 #: What the overview has where nobody has written its tiles.

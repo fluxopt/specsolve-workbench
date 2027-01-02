@@ -3,7 +3,7 @@ import { Fragment, useState } from 'react'
 
 import { useCancel, useSolve, type Dimension, type Entry } from './api'
 import { CaseDialog } from './Case'
-import { paint } from './chart'
+import { paint } from './colours'
 import { label, short } from './format'
 import { Mark, toggled } from './parts'
 import { SolveDialog } from './Solve'

@@ -318,6 +318,15 @@ def test_a_model_is_written_as_it_was_typed(mine):
     assert '0.9' in str(Project(mine).spec.constraints['capacity'].expression)
 
 
+def test_the_colours_are_written_as_they_were_typed_once_they_can_be_read(mine):
+    typed = "# ours\ngenerator: {wind: '#1F5FA8', else: greys}  # the sea\n"
+    rewrite(mine, typed, file='colors.yaml')
+    assert (mine / 'colors.yaml').read_text() == typed
+    with pytest.raises(ProjectError, match=r"^colors\.yaml: generator\.wind: 'blu' is no colour"):
+        rewrite(mine, 'generator: {wind: blu}', file='colors.yaml')
+    assert (mine / 'colors.yaml').read_text() == typed
+
+
 @pytest.mark.parametrize(
     ('change', 'digest', 'message'),
     [
