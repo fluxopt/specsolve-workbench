@@ -1,6 +1,6 @@
-"""What the page writes into the project folder: dashboards, the spec, its tables and how it is solved, as the files a person would write.
+"""What the page writes into the project folder: dashboards, colours, the spec, its tables and how it is solved, as the files a person would write.
 
-Nothing else in a project folder is ever written. A dashboard and
+Nothing else in a project folder is ever written. A dashboard, ``colors.yaml`` and
 ``solve.yaml`` keep their comments and the layout of what did not change, so
 that the difference to the last commit is the change that was made. The spec
 and a table are the text a person typed.
@@ -19,17 +19,23 @@ from pathlib import Path
 from typing import Any
 
 import mathspec
+import yaml
 from pydantic import BaseModel, ValidationError
 from ruamel.yaml import YAML
 from ruamel.yaml.comments import CommentedMap, CommentedSeq
-from ruamel.yaml.scalarstring import LiteralScalarString
+from ruamel.yaml.scalarstring import LiteralScalarString, SingleQuotedScalarString
 
 from workbench import solving
+from workbench.palette import Palette
 from workbench.project import (
+    Color,
+    Colors,
+    Label,
     Project,
     ProjectError,
     Solving,
     Tile,
+    as_printed,
     dashboard_type,
     load,
     parsed,
@@ -75,6 +81,16 @@ class Arguments(BaseModel):
 
     digest: str | None
     arguments: dict[str, Any]
+
+
+class Recolored(BaseModel):
+    """A label with another colour, as :meth:`workbench.palette.Palette.recolored` takes it."""
+
+    column: str
+    label: Label
+    color: Color | None
+    chart: str
+    shown: dict[str, str]
 
 
 def digest(project: Project, name: str) -> str | None:
@@ -180,6 +196,41 @@ def arguments(project: Project, edited: Arguments) -> None:
     written = _loaded(file)
     _merge(written, now.model_dump(exclude_defaults=True))
     _put(file, _dumped(file, written, Solving))
+
+
+def color(project: Project, runs: Path, edited: Recolored) -> None:
+    """Write the colour of a label into ``colors.yaml`` as it is now, with its comments and the layout of what stays.
+
+    A file that would say nothing is removed.
+
+    Raises:
+        ProjectError: The label is gone, or what the file would say is no mapping of labels to colours.
+    """
+    file = project.root / 'colors.yaml'
+    written = _loaded(file)
+    now = Palette(project, runs).recolored(**edited.model_dump())
+    for column, colors in now.items():
+        there = {as_printed(key): key for key in written.get(column) or {}}
+        said = {there.get(label) or _name(label): one for label, one in colors.items()}
+        if not said:
+            written.pop(column, None)
+        elif there:
+            _merge(written[column], said)
+        else:
+            written[_name(column)] = _flow(said)
+    text = _dumped(file, written, Colors)
+    if text == '{}\n':
+        file.unlink(missing_ok=True)
+    else:
+        _put(file, text)
+
+
+def _name(label: str) -> str:
+    """*label* as a key that stays a text, in quotes where YAML would read a word for false, as ``NO`` is, a number or a date."""
+    try:
+        return label if yaml.safe_load(label) == label else SingleQuotedScalarString(label)
+    except (yaml.YAMLError, ValueError):
+        return SingleQuotedScalarString(label)
 
 
 def _merge(node: CommentedMap, now: dict[str, Any]) -> None:

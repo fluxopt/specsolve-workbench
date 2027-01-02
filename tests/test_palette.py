@@ -40,8 +40,9 @@ def test_a_name_moves_the_one_label_that_had_its_colour(pathway, colors: str, gi
     ('colors', 'first'),
     [
         pytest.param('{}', ['pink', 'green', 'purple', 'red', 'blue'], id='after the four of a small dimension'),
-        pytest.param('generator: {gas: pink}', ['green', 'purple', 'red', 'blue', 'orange'], id='what the file uses comes last'),
-        pytest.param('part: {gas run: green}', ['pink', 'purple', 'red', 'blue', 'orange'], id='for a column of a view too'),
+        pytest.param('generator: {gas: pink}', ['orange', 'green', 'purple', 'red', 'blue'], id='one that the file uses moves one case'),
+        pytest.param('part: {gas run: green}', ['pink', 'orange', 'purple', 'red', 'blue'], id='for a column of a view too'),
+        pytest.param('generator: {solar: blue, wind: orange, gas: teal}', ['pink', 'green', 'purple', 'red', 'yellow'], id='what the file uses comes last'),
         pytest.param('scenario: {base: blue}', ['blue', 'green', 'purple', 'red', 'pink'], id='but for a case by its name'),
     ],
 )  # fmt: skip

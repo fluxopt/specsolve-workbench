@@ -105,11 +105,12 @@ the other.
 
 ## What it writes
 
-The page writes `dashboards/<name>.yaml`, `spec.yaml`, `solve.yaml` and the CSV files under
-`sources/` and `data/`, and nothing else in the project. They are the files a person would
+The page writes `dashboards/<name>.yaml`, `colors.yaml`, `spec.yaml`, `solve.yaml` and the CSV
+files under `sources/` and `data/`, and nothing else in the project. They are the files a person would
 write: each keeps its comments, and its difference to the last commit is
 the change that was made. If somebody else has changed the file in the meantime,
-the page does not write over it. Queries and Parquet files are edited outside it.
+the page does not write over it. A [colour](dashboards.md#colours) is the exception: it is saved
+at once, into the file as it is by then. Queries and Parquet files are edited outside it.
 
 The model is edited in [mathspec-editor](https://github.com/fluxopt/mathspec-editor),
 which colours, completes and explains what the file declares. A text that mathspec

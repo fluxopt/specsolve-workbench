@@ -15,7 +15,7 @@ from typing import Any
 
 import polars as pl
 
-from workbench import runs
+from workbench import runs, source, sql
 from workbench.model import Model
 from workbench.project import COLORS, Project, ProjectError, Tile, as_printed
 from workbench.terms import TERM, Term
@@ -39,14 +39,22 @@ class Palette:
         self.named = project.colors.root
         cases = runs.cases(project, folder)
         archives = [folder / run for run in dict.fromkeys(one.run.run for one in cases.values())]
+        imported = [folder / one.run.run for one in cases.values() if one.run.is_imported]
+        self._aliases = _dimensions(project, archives)
+        self._there = {
+            dim: dict.fromkeys(runs.known_labels(project, dim, imported))
+            for dim in self._aliases
+            if dim != project.compared
+        } | {project.compared: dict.fromkeys([*runs.own_cases(project), *cases])}
+        self._views = [*project.views.values()]
         self.given = {
             dim: _filled(_labels(project, archives, dim), _known(self.named.get(dim, {}), [self.named.get(alias, {})]))
-            for dim, alias in _dimensions(project, archives).items()
+            for dim, alias in self._aliases.items()
         }
-        elsewhere = {
+        self._compared = project.compared
+        self._elsewhere = {
             color for column, some in self.named.items() if column != project.compared for color in some.values()
         }
-        self._orders = {project.compared: sorted(OF_CASES, key=lambda color: color in elsewhere)}
         own = self.named.get(project.compared, {})
         self.given[project.compared] = self._fill(project.compared, runs.ordered(project, cases), own)
 
@@ -64,10 +72,9 @@ class Palette:
         One that is a label of a sum has the colour of that label, and the
         first that the data decide, such as a load, is a field.
         """
-        data = next((one.name for one in terms if one.is_data), None)
         names = [one.name for one in terms]
         summed = [self.given.get(one.dim, {}) for one in terms if one.label is not None]
-        found = self._fill(TERM, names, _known({}, summed, names)) | {data: FIELD}
+        found = self._fill(TERM, names, _known({}, summed, names)) | {_field(terms): FIELD}
         return {one.name: found[one.name] for one in terms}
 
     def of_tile(self, tile: Tile, labels: Mapping[str, Sequence[Any]], rows: pl.DataFrame) -> list[tuple[Any, str]]:
@@ -108,22 +115,110 @@ class Palette:
         return found or dict.fromkeys(names, COLORS[0])
 
     def _fill(self, column: str, labels: Sequence[str], known: Mapping[str, str | None]) -> dict[str, str | None]:
-        return _filled(labels, known, self._orders.get(column, COLORS))
+        if column == self._compared:
+            return _filled(labels, known, OF_CASES, self._elsewhere)
+        return _filled(labels, known)
+
+    def column_of(self, column: str, label: str) -> str | None:
+        """The column of ``colors.yaml`` in which *label* of *column* is given another colour: that which it has its own from.
+
+        So ``wind`` under ``source`` is ``wind`` under ``generator``, and has
+        its new colour there too. An alias has those of its dimension. A label
+        that only an older run has is none that the file can name.
+        """
+        own = self.given.get(column) or self.named.get(column, {})
+        tables = [(column, own), *self.named.items(), *self.given.items()]
+        found = next((name for name, some in tables if label in some), column)
+        kept = found if found in self.named else self._aliases.get(found) or found
+        return kept if self._can_name(kept, label) else None
+
+    def _can_name(self, column: str, label: str) -> bool:
+        """Whether ``check`` has nothing against *label* under *column*."""
+        there = self._there.get(column)
+        return (
+            not there
+            or label in there
+            or label in self.named.get(column, {})
+            or any(sql.writes(view, label) for view in self._views)
+        )
+
+    def columns_of(self, tile: Tile, labels: Mapping[str, Sequence[Any]]) -> dict[str, str]:
+        """What :meth:`column_of` has for each label that tells the parts of *tile* apart. A step of a time or of a number is none."""
+        if tile.color is None:
+            return {}
+        found = {text: self.column_of(tile.color, text) for text in map(_text, labels.get(tile.color, []))}
+        return {text: column for text, column in found.items() if column}
+
+    def columns_of_terms(self, terms: Sequence[Term]) -> dict[str, str]:
+        """The same for each of the *terms* of a balance that is a label of a sum. Any other has no column, nor has the field."""
+        labels = [one for one in terms if one.label is not None and one.name != _field(terms)]
+        found = {one.name: self.column_of(one.dim, one.name) for one in labels}
+        return {name: column for name, column in found.items() if column}
+
+    def recolored(
+        self, column: str, label: str, color: str | None, *, chart: str, shown: Mapping[str, str]
+    ) -> dict[str, dict[str, str]]:
+        """What ``colors.yaml`` is to say of each column that changes once *label* has *color*.
+
+        Another label that has it takes the one that *label* had. Every other
+        keeps what it has, by name from then on.
+
+        Args:
+            column: Where the colour is kept, as :meth:`column_of` has it.
+            label: The label.
+            color: Its new colour, or ``None`` to have those of all of *column* automatic again, and so none in the file.
+            chart: The column of the chart that it was chosen in.
+            shown: The colour of each label there.
+
+        Raises:
+            ProjectError: The data has no such label any more.
+        """
+        if color is None:
+            return {column: {}}
+        if not self._can_name(column, label):
+            raise ProjectError(f"{column}: there is no '{label}'. There are: {source.listed([*self._there[column]])}")
+        seen = {one: had for one, had in shown.items() if had == color or self.column_of(chart, one) == column}
+        given = _known(self.named.get(column, {}), [seen if chart == column else {}, self.given.get(column, {})])
+        before = {one: had for one, had in given.items() if self._can_name(column, one)}
+        found = {column: _swapped(before, color, before.get(label)) | {label: color}}
+        if chart == column:
+            return found
+        old, own = shown.get(label), self.named.get(chart, {})
+        if own:
+            found[chart] = _swapped(own, color, None if old in own.values() else old)
+        for other in (one for one, had in shown.items() if had == color and one != label):
+            place = self.column_of(chart, other)
+            if old and place in self.given and place not in found:
+                found |= self.recolored(place, other, old, chart=place, shown=self.given[place])
+        return found
+
+
+def _field(terms: Sequence[Term]) -> str | None:
+    """The first of *terms* that the data decide, which is grey."""
+    return next((one.name for one in terms if one.is_data), None)
+
+
+def _swapped(some: Mapping[str, str], color: str, other: str | None) -> dict[str, str]:
+    """*some* with *other* in place of *color*, or without the label that had it."""
+    found = {label: other if had == color else had for label, had in some.items()}
+    return {label: had for label, had in found.items() if had}
 
 
 def _filled(
-    labels: Sequence[str], known: Mapping[str, str | None], order: Sequence[str] = COLORS
+    labels: Sequence[str], known: Mapping[str, str | None], order: Sequence[str] = COLORS, last: Collection[str] = ()
 ) -> dict[str, str | None]:
     """What is *known*, and for each other label the colour of its place in *order*, or the next free where that is taken.
 
     So a colour that somebody names moves the one label that had it, and no other. ``None`` is for those that none is left for.
+    Those in *last* are free only once every other is taken.
     """
     found = dict(known)
     for label, color in zip(labels, order, strict=False):
-        if label not in found and color not in found.values():
+        if label not in found and color not in found.values() and color not in last:
             found[label] = color
-    free = (color for color in order if color not in found.values())
-    return found | {label: next(free, None) for label in labels if label not in found}
+    free = (color for color in sorted(order, key=lambda color: color in last) if color not in found.values())
+    found |= {label: next(free, None) for label in labels if label not in found}
+    return {label: found[label] for label in dict.fromkeys([*labels, *found])}
 
 
 def _known(
