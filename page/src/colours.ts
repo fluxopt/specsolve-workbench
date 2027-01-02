@@ -4,6 +4,8 @@ import * as chromatic from 'd3-scale-chromatic'
 /** The colours that have a name, in the order in which they are given out, and grey. `project.py` has the same. */
 export const HUES = ['blue', 'orange', 'teal', 'yellow', 'pink', 'green', 'purple', 'red', 'grey']
 export const SHADES = ['light ', '', 'dark ']
+/** What labels are drawn in by themselves, in the order that they take them, as `COLORS` of `project.py` has them. */
+const COLORS = ['', 'dark ', 'light '].flatMap((shade) => HUES.slice(0, 8).map((hue) => shade + hue))
 /** The scales that a column can have, by what is the same of them, in the order of `project.py`. */
 export const SCALES = {
   'Light to dark': ['blues', 'greens', 'greys', 'oranges', 'purples', 'reds', 'bugn', 'bupu', 'gnbu', 'orrd', 'pubu', 'pubugn', 'purd', 'rdpu', 'ylgn', 'ylgnbu', 'ylorbr', 'ylorrd'],
@@ -43,14 +45,17 @@ export function paint(color: string | null | undefined): string {
   if (scale) return step(scale, Number(at), Number(of))
   const [shade, hue] = color.split(' ') as [string, string?]
   if (!hue) return `var(--${color})`
-  const mixed = (share: number, other: string) => `color-mix(in oklab, var(--${hue}) ${share}%, ${other})`
-  return shade === 'light' ? mixed(50, '#fff') : `light-dark(${mixed(60, '#000')}, ${mixed(68, '#000')})`
+  return shade === 'light' ? mixed(`var(--${hue})`, 50, '#fff') : `light-dark(${darker(`var(--${hue})`).join(', ')})`
 }
 
-/** Step *at* of the *of* that a scale has, or its colour at that place where it has a few alone. */
+const mixed = (color: string, share: number, other: string) => `color-mix(in oklab, ${color} ${share}%, ${other})`
+/** The dark shade of *color* on a light page and on a dark one. */
+const darker = (color: string) => [mixed(color, 60, '#000'), mixed(color, 68, '#000')] as const
+
+/** Step *at* of the *of* that a scale has. One of a few colours has them at the first places, and then their dark shades. */
 function step(scale: string, at: number, of: number): string {
   const set = sets.get(scale)
-  if (set) return set[at] ? seen(set[at], set[at]) : paint(null)
+  if (set) return set[at] ? seen(set[at], set[at]) : set[at - set.length] ? seen(...darker(set[at - set.length]!)) : paint(null)
   const kind = (Object.keys(SCALES) as Kind[]).find((one) => SCALES[one].includes(scale))!
   if (kind.startsWith('Round')) return seen(steps.get(scale)!(at / of), steps.get(scale)!(at / of))
   const parts = PARTS[kind]
@@ -62,7 +67,7 @@ function step(scale: string, at: number, of: number): string {
 
 /** The colours that a *scale* has for *of* labels. */
 export const sample = (scale: string, of: number) =>
-  scale === 'distinct' ? HUES.slice(0, Math.min(of, 8)).map(paint) : Array.from({ length: of }, (_, at) => paint(`${scale} ${at}/${of}`))
+  scale === 'distinct' ? COLORS.slice(0, of).map(paint) : Array.from({ length: of }, (_, at) => paint(`${scale} ${at}/${of}`))
 
 /** One colour on a light page and another on a dark one, neither as light or as dark as that is. */
 const seen = (light: string, dark: string) => `light-dark(oklch(from ${light} min(l, 0.88) c h), oklch(from ${dark} max(l, 0.43) c h))`

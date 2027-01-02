@@ -4,6 +4,8 @@ import { join } from 'node:path'
 import { expect, test, type APIRequestContext, type Page } from '@playwright/test'
 import * as chromatic from 'd3-scale-chromatic'
 
+import { paint, sample } from '../src/colours'
+
 /** A colour is chosen in the legend of a chart, and is in `colors.yaml` for every other. Each test has a draft of its own, because the project is shared. */
 test.use({ baseURL: 'http://localhost:8768' })
 test.beforeEach(({ page }) => {
@@ -116,7 +118,8 @@ test('a scale is found by its kind, by its name and by a colour that is short in
   await kind(page, 'Two-sided').click()
   await expect(search(page), 'a kind is instead of what was typed').toHaveValue('')
   await scales(page, 'generator').getByRole('button', { name: 'rdbu' }).click()
-  await expect.poll(() => said(request, 'color-sought')).toContain('\ngenerator: rdbu\n')
+  await expect(scales(page, 'generator').getByRole('button', { pressed: true })).toHaveText('rdbu')
+  expect(await said(request, 'color-sought')).toContain('\ngenerator: rdbu\n')
   await page.keyboard.press('Escape')
   await swatch(page, 'wind').click()
   await page.getByRole('button', { name: 'all of generator' }).click()
@@ -198,6 +201,14 @@ test('the server knows how many colours each set has', () => {
   )
 })
 
+test('a set of colours has each of them again as a dark shade, and no third time', () => {
+  const drawn = Array.from({ length: 18 }, (_, at) => paint(`accent ${at}/18`))
+  expect(new Set(drawn.slice(0, 16)).size).toBe(16)
+  expect(drawn[8], 'the first one, darker').toContain(`color-mix(in oklab, ${chromatic.schemeAccent[0]} 60%, #000)`)
+  expect(drawn.slice(16)).toEqual([paint(null), paint(null)])
+  expect(new Set(sample('distinct', 30)).size, 'and distinct has 24').toBe(24)
+})
+
 test('colors.yaml is typed in the page', async ({ page, request }) => {
   await start(page, request, 'color-typed')
   await page.goto('/drafts/color-typed/#/model?as=files&file=colors.yaml')
@@ -220,6 +231,36 @@ test('a colour that cannot be saved says why, and nothing changes', async ({ pag
   await colours(page, 'base').getByRole('button', { name: 'red', exact: true }).click()
   await expect(page.getByRole('alert')).toHaveText('colors.yaml is not YAML')
   expect((await legend(page, 'Emissions')).base).toBe('pink')
+})
+
+test('each of 24 labels has a colour of its own, and the legend says how many have none', async ({ page }) => {
+  await page.goto('http://localhost:8765/#/sql')
+  const query = async (many: number) => {
+    await page.getByLabel('Query').fill(`select 'item ' || (100 + i) as item, 1 as n from range(${many}) items(i)`)
+    await page.getByRole('button', { name: 'Run' }).click()
+  }
+  await query(24)
+  await page.getByLabel('draw as').selectOption('bar')
+  for (const [channel, column] of [['x', 'item'], ['y', 'n'], ['color', 'item']] as const) await page.getByLabel(channel, { exact: true }).selectOption(column)
+  const drawn = page.getByRole('list', { name: 'item' })
+  const seen = () => drawn.locator('.dot').evaluateAll((all) => new Set(all.map((one) => getComputedStyle(one).backgroundColor)).size)
+  await expect(drawn.getByRole('listitem')).toHaveCount(24)
+  expect(await seen()).toBe(24)
+  await query(27)
+  await expect(drawn.getByRole('listitem').last()).toHaveText('3 are grey and look alike.')
+})
+
+test('a grey label that can have a colour is one click away from it', async ({ page }) => {
+  await page.route('**/api/dashboards/pathway*', async (route) => {
+    const answer = await route.fetch()
+    const all = (await answer.json()) as { tiles: { title: string; colors?: unknown[] }[] }
+    for (const one of all.tiles) if (one.title === 'Standing capacity') one.colors = []
+    await route.fulfill({ response: answer, json: all })
+  })
+  await page.goto('http://localhost:8765/#/dashboards/pathway')
+  await expect(tile(page, 'Standing capacity').locator('.legend li').last()).toHaveText('3 are grey and look alike. Click the grey to choose a colour or a scale.')
+  await swatch(page, 'gas').click()
+  await expect(colours(page, 'gas')).toBeVisible()
 })
 
 test('a chart of a query has no colours to change, whatever its labels are called', async ({ page }) => {

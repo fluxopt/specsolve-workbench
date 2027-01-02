@@ -65,8 +65,10 @@ type Period = Literal['hour', 'day', 'week', 'month', 'quarter', 'year']
 type Aggregation = Literal['sum', 'mean', 'max', 'min']
 #: An entry by name, or an expression over some.
 type Shown = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1)]
-#: What labels are drawn in where nobody says so, in the order that they take them. The page has each of them for light and for dark.
-COLORS = ('blue', 'orange', 'teal', 'yellow', 'pink', 'green', 'purple', 'red')
+#: The colours with a name. The page has each of them for light and for dark, and as a light and a dark shade.
+HUES = ('blue', 'orange', 'teal', 'yellow', 'pink', 'green', 'purple', 'red')
+#: What labels are drawn in where nobody says so, in the order that they take them: those, then the dark shades, then the light ones.
+COLORS = (*HUES, *(f'dark {hue}' for hue in HUES), *(f'light {hue}' for hue in HUES))
 #: What is drawn beside the others, such as a load. It is the one colour that several labels of a column can have.
 GREY = 'grey'
 #: The scale that has the colours of :data:`COLORS`.
@@ -561,12 +563,12 @@ def _color(said: Any) -> str:
     if said is None:
         raise ValueError("there is no colour. A code needs quotes, as '#7a5230', because # starts a comment")
     shade, _, hue = str(said).rpartition(' ')
-    if hue in (*COLORS, GREY) and shade in ('', 'light', 'dark'):
+    if hue in (*HUES, GREY) and shade in ('', 'light', 'dark'):
         return f'{shade} {hue}'.strip()
     if re.fullmatch(r'#[0-9a-fA-F]{6}', str(said)):
         return str(said).lower()
     raise ValueError(
-        f"'{said}' is no colour. There are {', '.join(COLORS)} and {GREY}, each also as light or dark, such as "
+        f"'{said}' is no colour. There are {', '.join(HUES)} and {GREY}, each also as light or dark, such as "
         "'dark blue', and codes such as '#7a5230'"
     )
 

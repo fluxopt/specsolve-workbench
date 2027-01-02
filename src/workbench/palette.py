@@ -23,13 +23,13 @@ from mathspec.spec import DimensionSpec
 
 from workbench import runs, source, sql
 from workbench.model import Model
-from workbench.project import COLORS, DISTINCT, ELSE, GREY, ORDERED, SETS, Project, ProjectError, Tile, as_printed
+from workbench.project import COLORS, DISTINCT, ELSE, GREY, HUES, ORDERED, SETS, Project, ProjectError, Tile, as_printed
 from workbench.terms import TERM, Term
 
 #: How many labels of a dimension have a colour on every page. A scale of more has them in the charts alone.
 MANY = 1_000
 #: The colours in the order that cases take them, which starts where a dimension of a few labels does not get to.
-OF_CASES = (*COLORS[4:], *COLORS[:4])
+OF_CASES = tuple(color for turn in (COLORS[:8], COLORS[8:16], COLORS[16:]) for color in (*turn[4:], *turn[:4]))
 
 
 class Palette:
@@ -134,16 +134,16 @@ class Palette:
         by_text = {_text(label): label for label in steps or labels.get(column, [])}
         if steps:
             found = self._fill(column, [*by_text], self._own(column), self._said(column) or ORDERED)
-        elif tile.mark == 'sankey' and len(by_text) > len(COLORS) and self.scale_of(column) == DISTINCT:
+        elif tile.mark == 'sankey' and len(by_text) > len(HUES) and self.scale_of(column) == DISTINCT:
             found = self._of_chain(column, by_text)
         else:
             found = self.of(column, [*by_text])
         return [(label, color) for text, label in by_text.items() if (color := found.get(text))]
 
     def _of_chain(self, column: str, names: Collection[str]) -> dict[str, str | None]:
-        """The colours in a Sankey of more *names* than there are colours, which stand beside everything in it.
+        """The colours in a Sankey of more *names* than there are hues, which stand beside everything in it.
 
-        So no name has a colour that is free. It has that of the file or of its
+        So no name needs a colour that is free. It has that of the file or of its
         dimension, if every label of that has one and none of them is taken.
         Where no name has any, all have the first.
         """
@@ -157,9 +157,12 @@ class Palette:
     def _fill(
         self, column: str, labels: Sequence[str], known: Mapping[str, str | None], scale: str | None = None
     ) -> dict[str, str | None]:
-        """What is *known* of *column*, and for each other label the step at its place in the *scale*, or a colour that is free."""
+        """What is *known* of *column*, and for each other label the step at its place in the *scale*, or a colour that is free.
+
+        A set of colours has each of them twice, the second time as a dark shade. A light one too would look like another of them.
+        """
         if (scale := scale or self.scale_of(column)) != DISTINCT:
-            most = SETS.get(scale, len(labels))
+            most = 2 * SETS[scale] if scale in SETS else len(labels)
             steps = {label: f'{scale} {at}/{len(labels)}' if at < most else None for at, label in enumerate(labels)}
             return steps | dict(known)
         if column == self._compared:

@@ -22,15 +22,15 @@ from mathspec.spec import Spec
 
 from workbench import nature
 from workbench.model import Model
-from workbench.project import COLORS, ProjectError
+from workbench.project import HUES, ProjectError
 from workbench.units import Units
 
 #: The schema of the balances, each a table by the name of its constraint.
 TERMS = 'terms'
 #: The column that says which term a number is of.
 TERM = 'term'
-#: How many labels a sum may have for each to be a term of its own. A chart has no more colours.
-MANY = len(COLORS)
+#: How many labels a sum may have for each to be a term of its own. More would not be told apart at a glance.
+MANY = len(HUES)
 
 
 @dataclass(frozen=True)

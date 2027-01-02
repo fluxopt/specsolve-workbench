@@ -266,6 +266,7 @@ button.feature:hover { background: color-mix(in srgb, var(--fill) 86%, #000); }
 .legend li > .hue { padding-right: 6px; }
 .legend li > .hue ~ :is(button, span) { padding-left: 0; }
 .legend li > button:is(:hover, [aria-expanded='true']) { background: var(--side); }
+.legend .note { padding: 3px 7px; }
 .recolor { display: grid; gap: 10px; width: 330px; max-width: 100%; padding: 6px 7px; }
 .recolor > .seg button { flex: 1 1 auto; text-align: center; }
 /* Five words beside each other. */
