@@ -53,6 +53,8 @@ from pydantic import (
     field_validator,
     model_validator,
 )
+from ruamel.yaml import YAML
+from ruamel.yaml.error import YAMLError
 
 from workbench.units import Units
 
@@ -646,6 +648,15 @@ OVERVIEW = {
 }
 
 
+def read(text: str) -> Any:
+    """What the YAML *text* says, by the rules that :mod:`workbench.saving` writes it by: ``NO`` and ``12:30`` are texts.
+
+    Raises:
+        YAMLError: It is no YAML, or has a key twice.
+    """
+    return YAML(typ='safe').load(text)
+
+
 def load[F: BaseModel](where: str, text: str, kind: type[F]) -> F:
     """The *text* of the file *where*, as *kind*.
 
@@ -653,9 +664,10 @@ def load[F: BaseModel](where: str, text: str, kind: type[F]) -> F:
         ProjectError: It is no YAML, or *kind* refuses it.
     """
     try:
-        return kind.model_validate(yaml.safe_load(text) or {})
-    except yaml.YAMLError as error:
-        raise ProjectError(f'{where} is not YAML: {error}') from error
+        return kind.model_validate(read(text) or {})
+    except YAMLError as error:
+        reason = str(error).partition('\n\nTo suppress')[0]
+        raise ProjectError(f'{where} is not YAML: {reason}') from error
     except ValidationError as error:
         raise ProjectError(*(f'{where}: {problem}' for problem in problems_of(error))) from error
 

@@ -18,10 +18,8 @@ from collections.abc import Callable
 from contextlib import suppress
 from pathlib import Path
 
-import yaml
-
 from workbench import git
-from workbench.project import Project, ProjectError, whole
+from workbench.project import Project, ProjectError, read, whole
 
 #: The environment variable with the folder that the list of projects is in, in place of this system's own.
 HOME = 'WORKBENCH_HOME'
@@ -178,7 +176,7 @@ def _examples() -> Path:
 
 def _about(root: Path) -> str:
     """The first sentence of what the model of *root* says of itself."""
-    text = yaml.safe_load((root / 'spec.yaml').read_text(encoding='utf-8')).get('description', '')
+    text = read((root / 'spec.yaml').read_text(encoding='utf-8')).get('description', '')
     return re.split(r'(?<=\.)\s', ' '.join(text.split()), maxsplit=1)[0]
 
 
