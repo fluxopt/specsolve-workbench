@@ -72,7 +72,7 @@ const IMPORTS: [string, string][] = [
 const HELPERS: [string, string][] = [
   ['tick', `/** A number at an axis: in full under 10,000, and compact above. */
 const tick = (value: number) =>
-  new Intl.NumberFormat('en', Math.abs(value) < 10_000 ? { maximumFractionDigits: 3 } : { notation: 'compact', maximumFractionDigits: 1 }).format(value)`],
+  new Intl.NumberFormat('en', { signDisplay: 'negative', ...(Math.abs(value) < 10_000 ? { maximumFractionDigits: 3 } : { notation: 'compact', maximumFractionDigits: 1 }) }).format(value)`],
   ['quantity', `/** A number in the chart, with as many decimals as tell apart values of its size. */
 function quantity(value: number) {
   const size = Math.abs(value)
@@ -279,8 +279,8 @@ function marked(plan: Plan, some: string): string[] {
   if (tile.duration) return [mark('lineY', `started(${some})`, { x, y: amount, color, z: color, strokeWidth: '2', curve: 'LEVEL' }), zero]
   if (tile.mark === 'line') return [mark('lineY', some, { x, y: amount, color, strokeWidth: '2' }), ...(isDotted(frame) ? [mark('dot', some, { x, y: amount, color, r: '4', ...gap })] : []), ...over, zero]
   const crossing = crossed(plan)
-  const z = crossing.length === 0 ? color : `(row) => \`\${${seriesOf(plan)}} \${row.half}\``
-  return [mark('areaY', crossing.length === 0 ? some : `halved(${some})`, { x, y: amount, color, z, ...(crossing.length > 0 && { key: '(row) => `${key(row)} ${row.half}`' }), fillOpacity: '0.9', stroke: 'PAPER', strokeWidth: steps.length > 100 ? '0.5' : '1.5' }), ...over, zero]
+  const z = crossing.length === 0 ? color : `(row) => \`\${${seriesOf(plan)}} \${row[HALF]}\``
+  return [mark('areaY', crossing.length === 0 ? some : `halved(${some})`, { x, y: amount, color, z, ...(crossing.length > 0 && { key: '(row) => `${key(row)} ${row[HALF]}`' }), fillOpacity: '0.9', stroke: 'PAPER', strokeWidth: steps.length > 100 ? '0.5' : '1.5' }), ...over, zero]
 }
 
 /** The label of a row that decides its colour. */
@@ -332,10 +332,11 @@ function charted(plan: Plan): string[] {
     ...(crossing.length === 0 ? [] : [
       '/** What is above zero here and below it there is two areas, or one would run across all that is stacked between them. */',
       `const CROSSING = ${filled(crossing.map(quoted))}`,
+      'const HALF = Symbol()',
       `const halved = (some: typeof rows) =>
   some.flatMap((row) => {
-    if (!CROSSING.includes(${seriesOf(plan)})) return [{ ...row, half: '' }]
-    return [{ ...row, half: 'above', ${amount}: Math.max(${of(plan.value)}, 0) }, { ...row, half: 'below', ${amount}: Math.min(${of(plan.value)}, 0) }]
+    if (!CROSSING.includes(${seriesOf(plan)})) return [{ ...row, [HALF]: '' }]
+    return [{ ...row, [HALF]: 'above', ${amount}: Math.max(${of(plan.value)}, 0) }, { ...row, [HALF]: 'below', ${amount}: Math.min(${of(plan.value)}, 0) }]
   })`,
       '',
     ]),
@@ -433,7 +434,7 @@ function appended(plan: Plan): string[] {
   const own = [...new Set([tile.facet, along, value].filter((one) => one !== null))]
   const over = (some: Row[]) => panels.flatMap((panel) => some.filter((row) => isIn(row, tile.facet, panel)).map((row) => ({ ...(tile.facet && { [tile.facet]: panel }), [along]: row[along] ?? null, [value]: row.value ?? null })))
   return [
-    `/** The numbers that are drawn: ${used.join(', ')}. What is stacked is stacked in their order. */`,
+    `/** The numbers that are drawn: ${used.join(', ').replaceAll('*/', '* /')}. What is stacked is stacked in their order. */`,
     `function numbers() {\n${numbers(plan, rows, used)}\n}`,
     ...(lines.length === 0 ? [] : [
       '',

@@ -39,6 +39,25 @@ async function figure(path: string): Promise<string> {
   return readFileSync(join(cwd, name.replace(/ts$/, 'svg')), 'utf8')
 }
 
+/** Where each chart in *root* stands, and each word that is in none of them, from the first chart on. */
+const placedIn = (root: Element) => {
+  const charts = [...root.querySelectorAll<SVGSVGElement>('svg.ts-chart')].map((one) => one.getScreenCTM()!)
+  const [{ e: left, f: top }] = charts as [DOMMatrix]
+  const words: { what: string; at: number[] }[] = []
+  const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT)
+  while (walker.nextNode()) {
+    const [text, range] = [walker.currentNode, document.createRange()]
+    if (!text.parentElement!.closest('.legend, .scale, figcaption, text') || text.parentElement!.closest('svg.ts-chart')) continue
+    if (text.previousSibling?.nodeType === Node.TEXT_NODE) {
+      words.at(-1)!.what += text.textContent
+      continue
+    }
+    range.selectNodeContents(text)
+    const { x, y } = range.getBoundingClientRect()
+    words.push({ what: text.textContent!, at: [x - left, y - top] })
+  }
+  return { charts: charts.map(({ e, f }) => [e - left, f - top]), words: words.map(({ what, at }) => ({ what: what.trim(), at })).sort((a, b) => a.what.localeCompare(b.what) || a.at[0]! - b.at[0]!) }
+}
 /** What is drawn in each chart of *root*: the kind and the text of every part, its lengths, and its colours from 0 to 255. */
 const drawnIn = (root: Element) => {
   const brush = new OffscreenCanvas(1, 1).getContext('2d', { willReadFrequently: true })!
@@ -70,7 +89,7 @@ const drawnIn = (root: Element) => {
   })
 }
 /** Compare the picture *svg* with the chart that *tile* has on screen. */
-async function same(page: Page, tile: Locator, svg: string) {
+async function same(page: Page, tile: Locator, svg: string, title = '') {
   await expect(tile.locator('.waiting')).toHaveCount(0)
   const sheet = await page.evaluateHandle((text) => {
     const parsed = new DOMParser().parseFromString(text, 'image/svg+xml')
@@ -78,7 +97,13 @@ async function same(page: Page, tile: Locator, svg: string) {
   }, svg)
   await page.evaluate(() => document.fonts.ready)
   const [chart, file] = [await tile.evaluate(drawnIn), await sheet.evaluate(drawnIn)]
+  const [around, outside] = [await tile.evaluate(placedIn), await sheet.evaluate(placedIn)]
   await sheet.evaluate((one) => one.remove())
+  const words = outside.words.filter(({ what }) => what !== title)
+  expect(words.map(({ what }) => what), 'the words around the charts').toEqual(around.words.map(({ what }) => what))
+  const moved = (some: number[][], others: number[][]) => Math.max(...some.flatMap((one, nth) => one.map((value, part) => Math.abs(value - others[nth]![part]!))))
+  expect(moved(outside.charts, around.charts), 'the charts beside each other, in pixels').toBeLessThan(0.1)
+  expect(moved(words.map(({ at }) => at), around.words.map(({ at }) => at)), 'the words, whose boxes a browser rounds').toBeLessThanOrEqual(1)
   expect(chart.flat().length, 'a chart has axes, labels and marks').toBeGreaterThan(10)
   expect(file.map((some) => some.map(({ what }) => what)), 'the same parts in the same order').toEqual(chart.map((some) => some.map(({ what }) => what)))
   const apart = chart.flatMap((some, at) =>
@@ -104,7 +129,7 @@ test('a chart is the code that draws it, which draws it as it is on the page', a
   const runs = (await (await request.get('/api/cases')).json()) as { case: string; run: string }[]
   expect(code.text, 'it says which answer it is of').toContain(`base (run ${runs.find((one) => one.case === 'base')!.run.split('/')[0]}`)
   const svg = await figure(code.path)
-  await same(page, page.getByRole('region', { name: WINTER.title, exact: true }), svg)
+  await same(page, page.getByRole('region', { name: WINTER.title, exact: true }).first(), svg, WINTER.title)
   for (const word of [WINTER.title, 'base', 'carbon_cap', 'solar', 'load', 'the `peak` of ${load} &amp; &lt;b>']) expect(svg).toContain(`>${word}</text>`)
 })
 
@@ -124,7 +149,26 @@ test('every kind of chart with axes is drawn as it is on the page', async ({ pag
   for (const { title } of TILES) files.push(await saved(page, info, await menu(page, title), 'Chart as TypeScript'))
   expect(files.at(-1)!.text, 'a stack on both sides of zero').toContain('CROSSING')
   const drawn = await Promise.all(files.map(({ path }) => figure(path)))
-  for (const [nth, { title }] of TILES.entries()) await test.step(title, () => same(page, page.getByRole('region', { name: title, exact: true }), drawn[nth]!))
+  for (const [nth, { title }] of TILES.entries()) await test.step(title, () => same(page, page.getByRole('region', { name: title, exact: true }).first(), drawn[nth]!, title))
+})
+
+test('a column may have any name, and a tile says which cases it is of, whatever the dashboard keeps', async ({ page, request }, info) => {
+  test.setTimeout(120_000)
+  const rename = (text: string) => text.replaceAll('"generator"', '"half"').replaceAll('"hour"', '"*/ hour"')
+  await page.route('**/api/dashboards/named*', async (route) => {
+    if (route.request().method() !== 'GET') return route.continue()
+    const response = await route.fetch()
+    await route.fulfill({ response, body: rename(await response.text()) })
+  })
+  const title = 'Across zero'
+  const at = { year: 2045, day: 'winter' }
+  await dashboard(page, request, 'named', { title, show: 'p', mark: 'area', x: 'hour', color: 'generator', facet: 'scenario', at, against: 'base' }, { title: 'One case', show: 'p', mark: 'line', x: 'hour', color: 'generator', at: { ...at, scenario: 'base' } })
+  const code = await saved(page, info, await menu(page, title), 'Chart as TypeScript')
+  expect(code.text).toContain('CROSSING')
+  await same(page, page.getByRole('region', { name: title, exact: true }).first(), await figure(code.path), title)
+  const one = await saved(page, info, await menu(page, 'One case'), 'Chart as TypeScript')
+  expect(one.text).toMatch(/Cases: base \(run \w+\)\n/)
+  expect(one.text, 'the tile has its own case, and the filter changes nothing').not.toContain('Kept of scenario')
 })
 
 test('a dark page gives the code of a light chart, and a tile that shows its table says what to do', async ({ page, request }, info) => {
@@ -153,7 +197,7 @@ test('the explorer gives its chart as the same files, without a dashboard', asyn
   await page.waitForLoadState('networkidle')
   const open = async () => (await page.getByRole('button', { name: 'Export' }).click(), page.locator('.pop'))
   const code = await saved(page, info, await open(), 'Chart as TypeScript')
-  await same(page, page.locator('main'), await figure(code.path))
+  await same(page, page.locator('main'), await figure(code.path), 'emissions')
   expect((await saved(page, info, await open(), 'Numbers as CSV')).text.trim().split('\r\n')).toHaveLength(1 + 2 * 4)
   const picture = readFileSync((await saved(page, info, await open(), 'Picture as PNG')).path)
   const { width, height } = (await page.locator('main .panels').boundingBox())!

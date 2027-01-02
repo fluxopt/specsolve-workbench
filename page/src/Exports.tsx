@@ -30,7 +30,7 @@ export function Exports({ title, shown, labels, filters = [], drawn, close, fail
     if (!('rows' in shown)) return
     const tile = withUnit(shown)
     const named = (one: Cell | Cell[] | undefined) => (one === undefined ? [] : [one].flat().map(String))
-    const kept = filters.filter(({ column, pick, chosen, options }) => (pick === 'one' || chosen.length < options.length) && (column in shown.columns || (shown.show !== null && column === project.compared)))
+    const kept = filters.filter(({ column, pick, chosen, options }) => !(column in shown.at) && (pick === 'one' || chosen.length < options.length) && (column in shown.columns || (shown.show !== null && column === project.compared)))
     const compared = project.compared in shown.columns ? shown.rows.map((row) => String(row[project.compared])) : [...named(shown.at[project.compared]), ...kept.flatMap(({ column, chosen }) => (column === project.compared ? chosen.map(String) : []))]
     const runs = allCases.filter(({ name, run }) => run !== null && (compared.includes(name) || name === shown.against)).map(({ name, run }) => `${name} (run ${run!.split('/')[0]})`)
     const about = [
