@@ -148,9 +148,11 @@ The first lines of the file say where the numbers are from: the project, what is
 aggregated, and the run of each case. The packages have a fixed version, so a later one does not
 change the figure. The colours are the light ones, also from a dark page.
 
-The file is a copy. A later solve does not change it, and it changes no dashboard. A map, a Sankey
-and a table have none. Keep it out of the folder of a JavaScript project, where Deno looks for the
-packages in that project.
+The file of a map has where each place is, and where its name stands beside it, so that you can move
+a name by hand. Deno fetches the land and its borders with the packages.
+
+The file is a copy. A later solve does not change it, and it changes no dashboard. Keep it out of the
+folder of a JavaScript project, where Deno looks for the packages in that project.
 
 ## What it writes
 

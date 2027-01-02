@@ -66,6 +66,19 @@ function taken(tile: Tile, flows: Flow[], all: Flow[][], height: number): number
   return Math.min(height, Math.max(...columns(tile, flows).map(({ names, sum }) => scale * sum + apart(names))))
 }
 
+/** The room around the ribbons of *flows*: at the sides for the names, and below so that a pixel is worth the same in *all* panels. */
+export function roomOf(tile: Tile, flows: Flow[], all: Flow[][], width: number, height: number) {
+  const side = Math.min((Math.max(...flows.flatMap(({ from, to }) => [from.length, to.length])) + 9) * LETTER, width * 0.3)
+  return { top: EDGE, right: side, bottom: height - EDGE - taken(tile, flows, all, height - 2 * EDGE), left: side }
+}
+
+/** What stands beside an end: its name, cut to the *room* there is in pixels, and its amount. */
+function named(name: string, value: number, room: number): string {
+  const amount = ` ${brief(value)}`
+  const most = Math.floor(room / LETTER) - amount.length
+  return (name.length > most ? `${name.slice(0, Math.max(1, most - 1))}…` : name) + amount
+}
+
 /** The line along the middle of a ribbon, by points that are close enough to each other to find the pointer on it. */
 function middle({ x1, y1, x2, y2 }: Drawn): Spot[] {
   const count = Math.max(4, Math.ceil(Math.abs(x2 - x1) / 10))
@@ -87,8 +100,6 @@ export default function Sankey({ tile, flows, all, colour, height, title }: Draw
     const { ends, ribbons } = graph(tile, flows)
     const names = [...new Set(ends.map(({ name }) => name))]
     const print = (amount: number) => `${quantity(amount)} ${tile.unit}`.trimEnd()
-    const long = Math.max(...names.map((name) => name.length + 9)) * LETTER
-    const beside = (width: number) => Math.min(long, width * 0.3)
     const run = (one: Drawn): Drawn & Found => {
       const [from, to] = [one.sourceNode.data.name, one.targetNode.data.name]
       const rows = [{ label: tile.show === null ? tile.y! : nameOf(tile.show), value: print(one.value), color: colour(from) }]
@@ -103,9 +114,9 @@ export default function Sankey({ tile, flows, all, colour, height, title }: Draw
       marks: [
         sankeyDiagram({
           nodes: ends, links: ribbons, nodeKey: 'id', source: 'from', target: 'to', value: 'amount', nodeWidth: 10, nodePadding: APART,
-          inset: ({ width, height }) => ({ top: EDGE, bottom: height - EDGE - taken(tile, flows, all, height - 2 * EDGE), left: beside(width), right: beside(width) }),
+          inset: ({ width, height }) => roomOf(tile, flows, all, width, height),
           marks: ({ nodes, links, chart }) => {
-            const letters = Math.floor(beside(chart.width) / LETTER)
+            const room = roomOf(tile, flows, all, chart.width, chart.height)
             return [
               link(links.toSorted((a, b) => b.width - a.width).map(run), {
                 id: 'ribbons', key: 'key', x1: 'x1', y1: 'y1', x2: 'x2', y2: 'y2', curve: d3Curve(curveBumpX),
@@ -114,11 +125,7 @@ export default function Sankey({ tile, flows, all, colour, height, title }: Draw
               rect(nodes.map(stand), { id: 'ends', key: 'key', x1: 'x0', x2: 'x1', y1: 'y0', y2: ({ y0, y1 }) => Math.max(y0 + 1, y1), color: ({ data }) => data.name, inset: 0 }),
               text(nodes, {
                 id: 'names', key: 'key', x: ({ layer, x0, x1 }) => (layer === 0 ? x0 - 6 : x1 + 6), y: 'y', anchor: ({ layer }) => (layer === 0 ? 'end' : 'start'), fontSize: FONT, fill: 'var(--ink)',
-                text: ({ data, value }) => {
-                  const amount = ` ${brief(value)}`
-                  const room = letters - amount.length
-                  return (data.name.length > room ? `${data.name.slice(0, Math.max(1, room - 1))}…` : data.name) + amount
-                },
+                text: ({ data, value }) => named(data.name, value, room.left),
               }),
             ] as const // prettier-ignore
           },

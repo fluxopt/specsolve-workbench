@@ -43,7 +43,7 @@ interface Box {
 interface Stand {
   name: string
   at: Place
-  parts: { name: string; amount: number; colour: string }[]
+  parts: { kind: string; name: string; amount: number; colour: string }[]
   together: number
   radius: number
   /** Whether it is a shade, of which the lightest is hardly another than the land, and has a line around it. */
@@ -84,14 +84,14 @@ const isOne = (a: Place, b: Place) => a[0] === b[0] && a[1] === b[1]
 
 const [FONT, WIDE] = [11, 6]
 
-/** A name beside each circle where it covers no other circle and no other name, and the least of *others*, the largest circle first. */
-function names(spots: { name: string; radius: number; x: number; y: number }[], width: number, height: number, others: Box[]): { name: string; x: number; y: number }[] {
+/** A name beside each circle where it covers no other circle and no other name, and the least of *others*, the largest circle first. `off` is how far it is from its place. */
+function names(spots: { name: string; at: Place; radius: number; x: number; y: number }[], width: number, height: number, others: Box[]) {
   const taken = spots.map(({ radius, x, y }) => ({ x: x - radius, y: y - radius, width: 2 * radius, height: 2 * radius }))
   const meet = (one: Box, other: Box) => one.x + one.width >= other.x && other.x + other.width >= one.x && one.y + one.height >= other.y && other.y + other.height >= one.y
   const isFree = (one: Box, own: number) =>
     one.x >= 0 && one.y >= 0 && one.x + one.width <= width && one.y + one.height <= height && taken.every((other, at) => at === own || !meet(one, other))
   const covered = (one: Box) => others.filter((other) => meet(one, other)).length
-  return spots.flatMap(({ name, radius, x, y }, own) => {
+  return spots.flatMap(({ name, at, radius, x, y }, own) => {
     const [long, high, off] = [name.length * WIDE, FONT + 2, radius + 3]
     const slant = off * Math.SQRT1_2
     const [beside] = [
@@ -106,13 +106,17 @@ function names(spots: { name: string; radius: number; x: number; y: number }[], 
     ].filter((one) => isFree(one, own)).sort((a, b) => covered(a) - covered(b)) // prettier-ignore
     if (!beside) return []
     taken.push(beside)
-    return [{ name, x: beside.x + long / 2, y: beside.y + high / 2 }]
+    const middle = { x: beside.x + long / 2, y: beside.y + high / 2 }
+    return [{ name, at, ...middle, off: [middle.x - x, middle.y - y] as const }]
   })
 }
 
 /** What runs from one place to another, and how its arrow looks. Two can run the same way, so `key` has the ends of the row. */
 interface Run {
   key: string
+  /** The names of the two, and the number. */
+  ends: [string, string]
+  amount: number
   from: Place
   to: Place
   wide: number
@@ -132,11 +136,12 @@ function running(frame: Frame, rows: Row[], places: Placed, print: (some: number
     const [from, end] = [places[x]!.at[String(row[x])], places[to]!.at[String(row[to])]]
     if (!from || !end || isOne(from, end) || (!isRate && shareOf(frame, amount) <= NOISE)) return []
     const turned = amount < 0 && !isRate && !tile.against
-    const names = [x, to].map((column) => label(row[column], stepOf(tile, column)))
+    const names = [x, to].map((column) => label(row[column], stepOf(tile, column))) as [string, string]
+    const [first, last] = names
     const colour = isRate ? shade(frame, amount) : amount < 0 && !turned ? 'var(--orange)' : 'var(--blue)'
     const wide = thick(frame, amount)
     return [{
-      key: names.join(' to '), from: turned ? end : from, to: turned ? from : end, wide, side: both.has(`${row[to]}|${row[x]}`) ? (turned ? -1 : 1) : 0, colour,
+      key: names.join(' to '), ends: turned ? [last, first] : names, amount: turned ? -amount : amount, from: turned ? end : from, to: turned ? from : end, wide, side: both.has(`${row[to]}|${row[x]}`) ? (turned ? -1 : 1) : 0, colour,
       found: { title: (turned ? names.toReversed() : names).join(' to '), rows: [{ label: tile.show === null ? value : nameOf(tile.show), value: print(turned ? -amount : amount), color: colour }] },
     }] // prettier-ignore
   })
@@ -152,7 +157,7 @@ function spotted({ tile, value, along, isRate, kinds, colour, widest, ...frame }
       if (!at || (kind !== null && (row[tile.color!] !== kind || amount < 0))) continue
       const spot = spots.get(one) ?? { name: label(one, stepOf(tile, along)), at, parts: [], together: 0, radius: 0, shaded: isRate }
       const paint = kind !== null ? colour(String(kind)) : isRate ? shade(frame, amount) : amount < 0 ? 'var(--orange)' : 'var(--blue)'
-      spot.parts.push({ name: kind === null ? (tile.show === null ? value : nameOf(tile.show)) : label(kind, stepOf(tile, tile.color!)), amount, colour: paint })
+      spot.parts.push({ kind: String(kind), name: kind === null ? (tile.show === null ? value : nameOf(tile.show)) : label(kind, stepOf(tile, tile.color!)), amount, colour: paint })
       spot.together += amount
       spots.set(one, spot)
     }
@@ -230,8 +235,8 @@ export default function Places({ height, title, ...shown }: Shown & { height: nu
                 id: 'arrows', key: 'key', className: 'arrows', projection: pixels, anchor: ({ from }) => from, fill: ({ colour }) => colour, stroke: frame.isRate ? 'var(--field)' : 'var(--land)', strokeWidth: 1,
               }),
               ...spots.flatMap(standing),
-              geoShape(dots.map(({ x, y, name }) => ({ ...point(x, y), name })), { id: 'dots', key: 'name', projection: pixels, anchor: () => [0, 0], r: 3, fill: 'var(--field)', stroke: 'var(--land)', strokeWidth: 1.5 }),
-              text(named, { id: 'names', key: 'name', x: 'x', y: 'y', text: 'name', fontSize: FONT, fill: 'var(--ink)' }),
+              geoShape(dots.map(({ x, y, name, at }) => ({ ...point(x, y), key: `${name}|${at.join()}` })), { id: 'dots', key: 'key', projection: pixels, anchor: () => [0, 0], r: 3, fill: 'var(--field)', stroke: 'var(--land)', strokeWidth: 1.5 }),
+              text(named, { id: 'names', key: ({ name, at }) => `${name}|${at.join()}`, x: 'x', y: 'y', text: 'name', fontSize: FONT, fill: 'var(--ink)' }),
             ],
             scales: { x: { scale: scaleLinear().domain([0, width]), axis: false }, y: { scale: scaleLinear().domain([height, 0]), axis: false } },
             guides: false,

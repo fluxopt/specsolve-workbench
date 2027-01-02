@@ -1,6 +1,6 @@
 /** What a chart is outside of the page, as the items of a menu: its numbers, a picture, and the code that draws it. */
 import type { Cell, DrawnTile, Filter, Labels } from './api'
-import { figureOf, hasFigure } from './figure'
+import { figureOf } from './figure'
 import { withUnit } from './format'
 import { withLines } from './lines'
 import { fileName, saveCode, saveNumbers, savePicture } from './save'
@@ -49,7 +49,7 @@ export function Exports({ title, shown, labels, filters = [], drawn, close, fail
       {'rows' in shown && <button onClick={() => save(() => saveNumbers(title, withLines(shown)))}>Numbers as CSV</button>}
       <button onClick={() => save(() => savePicture(title, drawn()))}>Picture as PNG</button>
       {'rows' in shown && shown.mark !== 'table' && (
-        <button disabled={!hasFigure(shown)} title={hasFigure(shown) ? 'The code of this chart with TanStack Charts, and its numbers, to change any of it and draw it as an SVG' : 'Only a chart with axes has its code'} onClick={() => save(code)}>
+        <button title="The code of this chart with TanStack Charts, and its numbers, to change any of it and draw it as an SVG" onClick={() => save(code)}>
           Chart as TypeScript
         </button>
       )}
