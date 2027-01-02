@@ -19,7 +19,9 @@ async function dashboard(page: Page, request: APIRequestContext, name: string, t
   await expect(page.locator('.tile figure').first()).toBeVisible()
   await page.waitForLoadState('networkidle')
 }
-const legend = (page: Page, name: string) => page.getByRole('list', { name, exact: true }).locator('li')
+const legend = (page: Page, name: string) => page.getByRole('list', { name, exact: true }).locator('li:not(.note)')
+/** What a legend says of labels that look alike. */
+const note = (page: Page) => page.locator('.legend .note')
 /** How each line of the chart is dashed, by its colour. */
 const dashes = (page: Page) =>
   page.locator('main figure .ts-chart__line path').evaluateAll((all) => all.map((one) => [one.getAttribute('stroke'), one.getAttribute('stroke-dasharray')]))
@@ -98,6 +100,8 @@ test('a column can have the colour and the pattern, in one legend', async ({ pag
   const said = await legend(page, 'generator').locator('path').evaluateAll((all) => all.map((one) => [one.getAttribute('stroke'), one.getAttribute('stroke-dasharray')]))
   expect(said).toEqual([['var(--yellow)', null], ['var(--blue)', '7 4'], ['var(--teal)', '2 3']])
   expect(await dashes(page)).toEqual(said)
+  await page.getByRole('button', { name: 'Colour of wind' }).locator('svg').click()
+  await expect(page.getByRole('group', { name: 'Colours for wind' }), 'the dash is what a click changes the colour of').toBeVisible()
 })
 
 test('a picture of the tile has the texture', async ({ page, request }) => {
@@ -140,7 +144,7 @@ test('the explorer puts a column in a pattern, on a chart that has some', async 
   await expect(row(page, 'scenario as').getByRole('button')).toHaveText([/^X axis/, /^Y axis/, /^Panels/])
 })
 
-test('with more regions than patterns they start again, and the chart warns of it', async ({ page }) => {
+test('with more regions than patterns they start again, and the legend warns of it', async ({ page }) => {
   await page.goto('http://localhost:8766/#/explore?show=primal.p&mark=line&x=snapshot&color=tech&pattern=scenario&over.bus=sum&case=base')
   await expect(page.locator('main figure')).toHaveCount(1)
   await pull(page, page.locator('.unused[data-channel="pattern"]'), column(page, 'bus'))
@@ -149,26 +153,37 @@ test('with more regions than patterns they start again, and the chart warns of i
   const dashed = await legend(page, 'bus').locator('path').evaluateAll((all) => all.map((one) => one.getAttribute('stroke-dasharray')))
   expect(dashed.slice(5), 'the sixth is as the first').toEqual(dashed.slice(0, 5))
   expect(new Set(dashed).size).toBe(5)
-  await expect(page.getByText('10 labels of bus share 5 dashes, so some look the same. The table tells them apart.')).toBeVisible()
+  await expect(note(page)).toHaveText('10 share 5 dashes, and some look alike.')
 })
 
-for (const [name, tile, words] of [
-  ['more hours than textures', { mark: 'bar', show: 'weight * load', x: 'year', pattern: 'hour', at: { scenario: 'base', day: 'winter' } }, '24 labels of hour share 8 textures'],
-  ['more grey labels than textures', { mark: 'bar', show: 'weight * load', x: 'year', color: 'hour', pattern: 'hour', at: { scenario: 'base', day: 'winter' } }, '24 labels of hour share 8 textures'],
-  ['twelve hours, of which eight have a colour', { mark: 'bar', show: 'weight * load', x: 'year', color: 'hour', pattern: 'hour', range: { hour: [0, 11] }, at: { scenario: 'base', day: 'winter' } }, null],
-  ['hours that have a panel each', { mark: 'bar', show: 'load', x: 'year', facet: 'hour', pattern: 'hour', range: { hour: [0, 9] }, at: { scenario: 'base', day: 'winter' } }, null],
-  ['hours that have a bar each', { mark: 'bar', show: 'load', x: 'hour', pattern: 'hour', at: { scenario: 'base', day: 'winter', year: 2045 } }, null],
+const WINTER = { mark: 'bar', show: 'weight * load', x: 'year', pattern: 'hour', at: { scenario: 'base', day: 'winter' } }
+const PLANTS = { mark: 'bar', show: 'p', x: 'scenario', color: 'plant', pattern: 'plant', over: { snapshot: 'sum' } }
+const TRADE = 'http://localhost:8769'
+for (const [name, tile, said, origin] of [
+  ['more hours than textures', WINTER, '24 share 8 textures, and some look alike.'],
+  ['hours that have a colour each too', { ...WINTER, color: 'hour' }, null],
+  ['hours that have a bar each', { ...WINTER, show: 'load', x: 'hour', at: { ...WINTER.at, year: 2045 } }, null],
+  ['hours that have a panel each', { ...WINTER, show: 'load', facet: 'hour', range: { hour: [0, 9] } }, null],
+  ['39 plants, of which 15 are grey', PLANTS, '39 share 8 textures, and some look alike.', TRADE],
 ] as const)
-  test(`a tile ${words ? 'warns' : 'does not warn'} of labels that look the same: ${name}`, async ({ page, request }) => {
-    await dashboard(page, request, `same-${name.replaceAll(/\W+/g, '-')}`, { title: 'Load', ...tile }, '?case=base')
-    await expect(legend(page, 'hour').first()).toBeVisible()
-    if (words) await expect(page.locator('.note.warning')).toContainText(`${words}, so some look the same`)
-    else await expect(page.locator('.note.warning')).toHaveCount(0)
+  test(`a legend says whether labels look alike: ${name}`, async ({ page, request }) => {
+    await dashboard(page, request, `alike-${name.replaceAll(/\W+/g, '-')}`, { title: 'Alike', ...tile }, '?case=base', origin)
+    await expect(legend(page, tile.pattern).first()).toBeVisible()
+    await expect(note(page)).toHaveText(said === null ? [] : [said])
   })
 
+test('a texture tells grey labels apart, so the legend does not say that they look alike', async ({ page, request }) => {
+  const plants = (await (await request.get(`${TRADE}/api/entries`)).json()).dimensions.find(({ name }: { name: string }) => name === 'plant').labels.slice(0, 30)
+  await dashboard(page, request, 'grey', { title: 'Grey', ...PLANTS, pattern: null, at: { plant: plants } }, '?case=base', TRADE)
+  await expect(note(page)).toContainText('6 are grey and look alike.')
+  await dashboard(page, request, 'grey-in-textures', { title: 'Grey', ...PLANTS, at: { plant: plants } }, '?case=base', TRADE)
+  await expect(legend(page, 'plant')).toHaveCount(30)
+  await expect(note(page)).toHaveCount(0)
+})
+
 test('a colour of the same name at the other end tells no two textures apart', async ({ page, request }) => {
-  await dashboard(page, request, 'ends', { title: 'Room', show: 'room', mark: 'grouped', x: 'scenario', color: 'origin', pattern: 'zone' }, '?case=base', 'http://localhost:8769')
-  await expect(page.locator('.note.warning')).toContainText('9 labels of zone share 8 textures, so some look the same')
+  await dashboard(page, request, 'ends', { title: 'Room', show: 'room', mark: 'grouped', x: 'scenario', color: 'origin', pattern: 'zone' }, '?case=base', TRADE)
+  await expect(note(page)).toHaveText('9 share 8 textures, and some look alike.')
 })
 
 test('a table has a row for each two labels that there is a number of', async ({ page, request }) => {

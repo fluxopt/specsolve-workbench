@@ -28,23 +28,22 @@ import { scaleUtc } from '@tanstack/charts/scales/time'
 import { tooltip } from '@tanstack/charts/tooltip'
 import { createContext, lazy, Suspense, use, useId, useMemo, useRef, useState, type PointerEvent } from 'react'
 
-import type { Cell, DrawnRows, Labels, Row, Table, Tile } from './api'
+import type { Cell, DrawnRows, Labels, Project, Row, Table, Tile } from './api'
+import { paint } from './colours'
 import { flowing, thick, type Flow } from './flows'
 import { label, plural, quantity, tick } from './format'
 import { isIn, linesOver, withSteps, type Line } from './lines'
 import { useSize } from './parts'
 import { dashOf, patternsFor, patternsOf, Swatch, textureOf, Textures } from './patterns'
+import { Recolor } from './Recolor'
 import { moment, stepOf } from './steps'
 import { nameOf } from './view'
 
 const Places = lazy(() => import('./map'))
 const Sankey = lazy(() => import('./sankey'))
 
-/** A colour by its name, which the stylesheet has for light and for dark. A label without one is grey. */
-export const paint = (hue: string | null | undefined) => (hue ? `var(--${hue})` : 'var(--dim)')
-
-/** The compared dimension of the project, for every chart. */
-export const ProjectContext = createContext<{ compared: string }>({ compared: 'run' })
+/** The compared dimension of the project and what `colors.yaml` has, for every chart. */
+export const ProjectContext = createContext<Pick<Project, 'compared' | 'colored'>>({ compared: 'run', colored: {} })
 
 /** A colour between three, *t* from 0 to 1. The stylesheet picks them for light and dark. */
 const between = (t: number, low: string, high: string, top: string) =>
@@ -204,7 +203,7 @@ function framed(tile: Tile, { columns, duration_unit, is_rate: isRate = false, d
   const noise = Math.max(most, -least) * NOISE
   const [low, high] = axis(tile, Math.abs(least) < noise ? 0 : least, Math.abs(most) < noise ? 0 : most)
   const coloured = tile.color !== null && tile.mark !== 'cells'
-  const colours = new Map(colors.map(([one, hue]) => [String(one), hue]))
+  const colours = new Map(colors.map(([one, hue]) => [String(one), paint(hue)]))
   const kinds = coloured ? ordered(rows, tile.color!, labels) : []
   const patterned = tile.pattern === null ? [] : ordered(rows, tile.pattern, labels)
   const patterns = patternsOf(patterned, labels[tile.pattern ?? ''] ?? patterned, patternsFor(tile.mark === 'line'))
@@ -225,7 +224,7 @@ function framed(tile: Tile, { columns, duration_unit, is_rate: isRate = false, d
     beyond: amounts.filter((amount) => amount < low - noise || amount > high + noise).length,
     lines,
     kinds,
-    colour: (kind: string) => paint(coloured ? colours.get(kind) : 'blue'),
+    colour: (kind: string) => (coloured ? colours.get(kind) ?? paint(null) : paint('blue')),
     patterns,
     id,
     series: tile.pattern === null ? kinds.map(String) : [...series].sort(([, a], [, b]) => place(a) - place(b)).map(([one]) => one),
@@ -460,7 +459,7 @@ interface Plot {
 
 interface Charted {
   tile: Tile
-  table: Table & Pick<DrawnRows, 'duration_unit' | 'is_rate' | 'places' | 'colors' | 'drawn_lines'>
+  table: Table & Pick<DrawnRows, 'duration_unit' | 'is_rate' | 'places' | 'colors' | 'colored_by' | 'drawn_lines'>
   labels: Labels
   height?: number
   /** Whether it takes the height that its box has, and how low the box may be: as it *wants* to be, or the *least* that can be read. */
@@ -503,7 +502,7 @@ export function TileChart({ tile: asked, table, labels, height: tall, fills, pic
   const titled = (panel: Cell) => (panel === null ? tile.title : `${tile.title}, ${label(panel, stepOf(tile, tile.facet!))}`)
   return (
     <>
-      {tile.mark === 'cells' || frame.isRate ? <Ramp frame={frame} /> : tile.color !== null || frame.lines.length > 0 ? <Legend frame={frame} pick={pick} /> : null}
+      {tile.mark === 'cells' || frame.isRate ? <Ramp frame={frame} /> : tile.color !== null || frame.lines.length > 0 ? <Legend frame={frame} table={table} pick={pick} /> : null}
       {map && !frame.isRate && <Sizes frame={frame} />}
       {sankey && tile.unit && <p className="scale">in {tile.unit}</p>}
       {tile.pattern !== null && <Textures id={id} />}
@@ -536,11 +535,6 @@ export function TileChart({ tile: asked, table, labels, height: tall, fills, pic
       {frame.beyond > 0 && (
         <p className="note warning">
           {plural(frame.beyond, 'number')} {frame.beyond === 1 ? 'is' : 'are'} beyond the {tile.mark === 'cells' ? 'colours' : 'axis'}. The table has all of them.
-        </p>
-      )}
-      {areAlike(frame) && (
-        <p className="note warning">
-          {frame.patterns.size} labels of {tile.pattern} share {patternsFor(tile.mark === 'line')} {tile.mark === 'line' ? 'dashes' : 'textures'}, so some look the same. The table tells them apart.
         </p>
       )}
       {map?.nowhere.map(({ file, names }) => (
@@ -581,11 +575,11 @@ function placed({ tile, value }: Frame, rows: Row[], places: NonNullable<DrawnRo
 function ribboned(frame: Frame, rows: Row[], panels: Cell[], labels: Labels, colors: DrawnRows['colors']) {
   const { tile } = frame
   const found = panels.map((panel) => flowing(frame, tile.facet === null ? rows : rows.filter((row) => row[tile.facet!] === panel), labels))
-  const colours = new Map(colors.map(([one, hue]) => [label(one, stepOf(tile, tile.x!)), hue]))
+  const colours = new Map(colors.map(([one, hue]) => [label(one, stepOf(tile, tile.x!)), paint(hue)]))
   return {
     panels: found.map(({ flows }): Flow[] => flows),
     below: found.reduce((sum, one) => sum + one.below, 0),
-    colour: (name: string) => paint(colours.get(name)),
+    colour: (name: string) => colours.get(name) ?? paint(null),
   }
 }
 
@@ -673,36 +667,50 @@ function leastOf({ tile, sideways, steps, down, series }: Frame): number {
   return tile.mark === 'cells' ? 48 + down.length * rowOf(tile)[1] : tile.mark === 'map' ? 180 : tile.mark === 'sankey' ? 40 + steps.length * 18 : 110
 }
 
-/** Which colour is which. The labels that no colour is left for come last, after one grey mark for them all. */
-function Legend({ frame: { tile, value, kinds: colours, colour, patterns, id, lines }, pick }: { frame: Frame; pick?: (label: string) => void }) {
+/** Which colour is which. The labels that no colour is left for come last, after one grey mark for them all, or one each where a click on it gives them another. */
+function Legend({ frame, table: { colors, colored_by: columns = {} }, pick }: { frame: Frame } & Pick<Charted, 'table' | 'pick'>) {
+  const { tile, value, kinds: colours, colour, patterns, id, lines } = frame
+  const isPatterned = tile.pattern !== null && tile.pattern === tile.color
   const kinds = tile.color === null ? [tile.show === null ? value : nameOf(tile.show)] : colours
   const words = (kind: Cell) => label(kind, tile.color === null ? undefined : stepOf(tile, tile.color))
-  const isGrey = (kind: Cell) => colour(String(kind)) === paint(undefined)
+  const isGrey = (kind: Cell) => colour(String(kind)) === paint(null)
   const greys = kinds.filter(isGrey)
   return (
     <ul className="legend" aria-label={tile.color ?? 'What is drawn'}>
       {[...kinds.filter((kind) => !isGrey(kind)), ...greys].map((kind) => {
-        const swatch = tile.pattern !== null && tile.pattern === tile.color ? (
+        const column = tile.color !== null && Object.hasOwn(columns, String(kind)) ? columns[String(kind)] : undefined
+        const mark = isPatterned ? (
           <Swatch id={id} pattern={patterns.get(String(kind))!} color={colour(String(kind))} isLine={tile.mark === 'line'} />
-        ) : (!isGrey(kind) || kind === greys[0]) && (
+        ) : (column || !isGrey(kind) || kind === greys[0]) && (
           <span className={tile.mark === 'line' ? 'dot line' : 'dot'} style={{ background: colour(String(kind)) }} />
         )
         return (
           <li key={String(kind)}>
+            {column && (
+              <Recolor label={String(kind)} words={words(kind)} column={column} chart={tile.color!} colors={colors} size={Object.values(columns).filter((one) => one === column).length}>
+                {mark}
+              </Recolor>
+            )}
             {pick && tile.color !== null ? (
               <button title={`Show ${words(kind)} alone, or all again`} onClick={() => pick(String(kind))}>
-                {swatch}
+                {!column && mark}
                 {words(kind)}
               </button>
             ) : (
               <span>
-                {swatch}
+                {!column && mark}
                 {words(kind)}
               </span>
             )}
           </li>
         )
       })}
+      {isPatterned && <Shared frame={frame} />}
+      {!isPatterned && greys.length > 1 && (
+        <li key="greys" className="note">
+          {greys.length} are grey and look alike.{Object.hasOwn(columns, String(greys[0])) && ' Click the grey to choose a colour or a scale.'}
+        </li>
+      )}
       {lines.map(({ name, dash }) => (
         <li key={`line ${name}`}>
           <span>
@@ -717,15 +725,17 @@ function Legend({ frame: { tile, value, kinds: colours, colour, patterns, id, li
   )
 }
 
-/** Whether two labels have the same pattern, and neither a colour nor a place of their own. */
-function areAlike({ tile, along, patterns, colour }: Frame): boolean {
-  if (tile.pattern === along || tile.pattern === tile.facet) return false
-  const looks = [...patterns].map(([one, pattern]) => `${pattern} ${tile.pattern === tile.color ? colour(one) : ''}`)
-  return new Set(looks).size < looks.length
+/** What a legend says once two labels have the same pattern, and neither a colour nor a place of their own. */
+function Shared({ frame: { tile, along, patterns, colour } }: { frame: Frame }) {
+  const isLine = tile.mark === 'line'
+  const looks = new Set([...patterns].map(([one, pattern]) => `${pattern} ${tile.pattern === tile.color ? colour(one) : ''}`))
+  if (tile.pattern === along || tile.pattern === tile.facet || looks.size === patterns.size) return null
+  return <li className="note">{`${patterns.size} share ${patternsFor(isLine)} ${isLine ? 'dashes' : 'textures'}, and some look alike.`}</li>
 }
 
 /** Which pattern is which, in no colour where the colours say something else. */
-function Patterns({ frame: { tile, colour, patterns, id } }: { frame: Frame }) {
+function Patterns({ frame }: { frame: Frame }) {
+  const { tile, colour, patterns, id } = frame
   return (
     <ul className="legend" aria-label={tile.pattern!}>
       {[...patterns].map(([one, pattern]) => (
@@ -736,6 +746,7 @@ function Patterns({ frame: { tile, colour, patterns, id } }: { frame: Frame }) {
           </span>
         </li>
       ))}
+      <Shared frame={frame} />
     </ul>
   )
 }

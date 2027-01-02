@@ -50,9 +50,9 @@ tiles:
 - **`pattern: scenario`** dashes a line, and gives an area or a bar a texture. Beside `color`, one
   chart has the technologies in colour and the scenarios in dashes. On the same column as `color`,
   the chart can be read without its colours. There are five dashes and eight textures. With more
-  labels than that they start again, and the page warns where two labels look the same. Cases in a
-  pattern on a stacked `bar` or an `area` are refused, because they do not add up. Put the bars side
-  by side with `mark: grouped`.
+  labels than that they start again, and the legend says so where some look alike. Cases in a pattern
+  on a stacked `bar` or an `area` are refused, because they do not add up. Put the bars side by side
+  with `mark: grouped`.
 
 A project has a dashboard `overview` before anybody writes one, with both summaries on
 it. Change it in the page, or write `dashboards/overview.yaml`, and it is yours.
@@ -72,22 +72,59 @@ files from the same server. Its endpoints are listed at `/docs`, and ask for the
 `colors.yaml` says what labels are drawn in, on every chart of the project:
 
 ```yaml
-generator: {solar: yellow, wind: blue, gas: teal}
-scenario: {base: purple}
+generator: {solar: yellow, wind: blue, gas: '#7a5230'}
+year: viridis
+scenario: {base: grey, else: purples}
 ```
 
-- **A key** is a dimension of the spec, or a column of a view.
-- **A colour** is `blue`, `orange`, `teal`, `yellow`, `pink`, `green`, `purple` or `red`. Each has
-  a shade for a light page and one for a dark page.
-- **A label that is not in the file** has the colour of its place in the dimension: the first is
-  blue, the second orange. Where the file gives that colour to another label, it has the next
-  that is free. Once all eight are taken, a label is grey.
+Each line is about a dimension of the spec, or a column of a view. It has a colour for some
+labels, a scale for all of them, or both. Then `else` is the scale of the others.
+
+Nobody has to write it. A click on a colour in the legend of a chart opens a panel. There the
+label gets another colour, or all labels of its dimension get another scale. If another label
+has that colour, the two change places. The file then has every label of the dimension as it is
+on the page, unless the others are in a scale. *automatic* takes the dimension out of the file
+again. The panel also says which labels are hard to tell apart, for everybody or for people who
+are colour-blind. To type the file, open it in *Files* on the Model page.
+
+- **A colour** is `blue`, `orange`, `teal`, `yellow`, `pink`, `green`, `purple`, `red` or `grey`,
+  each also as `light blue` or `dark blue`. Each looks a little different on a light and on a
+  dark page. Or it is a code of your own such as `'#7a5230'`, in quotes. A dark page draws one
+  lighter that is too dark for it.
+- **A scale** is `distinct`, which has a colour for each of 24 labels, or one of the list below.
+- **A dimension with an order** goes from light to dark by itself, in `blues`, unless its labels are
+  the cases. So do the steps of a time and of a number. An order is `ordered: true` in the spec.
+  `year: distinct` gives each year a colour of its own.
+- **Any other label that is not in the file** has the colour of its place in the dimension: the
+  first is blue, the second orange. Where the file gives that colour to another label, it has the
+  next that is free. After the first eight come their dark shades and then their light ones, so that
+  24 labels have a colour of their own. No colour comes twice: any label after that is grey, and the
+  legend says how many are.
 - **A case** has a colour that the file uses for nothing else, as long as there is one. The first
-  is pink, so that it does not look like the first label of a dimension.
+  is pink, so that it does not look like the first label of a dimension. A case whose colour the
+  file gives to something else has the next that is free, and the others keep theirs.
 - **A label in a column of a view** has the colour that it has in its dimension, unless another
-  label of that column has it. So `wind` under `source` is as blue as `wind` under `generator`.
+  label of that column has it. So `wind` under `source` is as blue as `wind` under `generator`,
+  and a click that changes one changes both.
 - **`check` refuses** a column that no chart has, a label that is not in the data, and one colour
-  for two labels of a column. What only a view makes is not in the data, so its labels are not checked.
+  but grey for two labels of a column. What only a view makes is not in the data, so its labels are
+  not checked.
+
+*all of generator* in that panel has the scales. *Common* has the few that most charts need, and
+*Ordered*, *Two-sided*, *Round* and *Distinct* have all others. The search looks through every kind,
+by a name, by what a scale is for, or by a colour: `blue` finds `bugn` and `rdylbu` too.
+
+The scales are those of [d3-scale-chromatic](https://d3js.org/d3-scale-chromatic), where each has a
+picture. A page leaves out the ends that could not be seen on it.
+
+| For labels that | Scales |
+| --- | --- |
+| have an order, in one colour | `blues`, `greens`, `greys`, `oranges`, `purples`, `reds` |
+| have an order, in two or three | `bugn`, `bupu`, `gnbu`, `orrd`, `pubu`, `pubugn`, `purd`, `rdpu`, `ylgn`, `ylgnbu`, `ylorbr`, `ylorrd` |
+| have an order, in many, which tell more labels apart | `viridis`, `cividis`, `magma`, `inferno`, `plasma`, `turbo`, `cubehelix`, `warm`, `cool` |
+| are on two sides of a middle | `brbg`, `prgn`, `piyg`, `puor`, `rdbu`, `rdgy`, `rdylbu`, `rdylgn`, `spectral` |
+| start again after the last, as hours do | `rainbow`, `sinebow` |
+| have no order, and are few: eight to twelve, and as many again in dark shades | `accent`, `category10`, `dark2`, `observable10`, `paired`, `pastel1`, `pastel2`, `set1`, `set2`, `set3`, `tableau10` |
 
 ## How numbers are aggregated
 

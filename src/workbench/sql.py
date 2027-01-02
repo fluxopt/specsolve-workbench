@@ -8,6 +8,7 @@ another.
 from __future__ import annotations
 
 import json
+import re
 from collections.abc import Iterable
 from pathlib import Path
 from typing import Any
@@ -31,6 +32,12 @@ def lock(con: duckdb.DuckDBPyConnection, *folders: Path) -> None:
 def quoted(text: str) -> str:
     """*text* as an SQL string."""
     return "'" + text.replace("'", "''") + "'"
+
+
+def writes(text: str, label: str) -> bool:
+    """Whether the query *text* has *label* as a text or a number of its own."""
+    number = rf'(?<![\w.]){re.escape(label)}(?![\w.])'
+    return quoted(label) in text or (label.replace('.', '', 1).isdecimal() and re.search(number, text) is not None)
 
 
 def name(text: str) -> str:

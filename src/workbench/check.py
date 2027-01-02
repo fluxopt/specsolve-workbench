@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import re
 from collections import Counter, defaultdict
 from collections.abc import Collection
 from pathlib import Path
@@ -13,7 +12,7 @@ import polars.selectors as cs
 from workbench import dashboards, places, runs, solving, source, sql, warehouse
 from workbench.aggregate import PARTS
 from workbench.model import Model
-from workbench.project import RUN, Project, ProjectError
+from workbench.project import GREY, RUN, Project, ProjectError
 
 
 def check(project: Project, folder: Path) -> list[str]:
@@ -141,33 +140,24 @@ def _colors(
     """
     known = {project.compared, *dims, *columns}
     problems = []
-    for column, named in project.colors.root.items():
+    for column, one in project.colors.root.items():
         if column not in known:
             problems.append(
                 f"colors.yaml: there is no dimension '{column}', and no view has a column by that name. "
                 f'The dimensions are: {", ".join(dims)}'
             )
         where, by_color = f'colors.yaml: {column}', defaultdict(list)
-        for label, color in named.items():
+        for label, color in one.named.items():
             by_color[color].append(label)
         problems += [
             f'{where}: {" and ".join(labels)} are {color}, so no chart tells them apart'
             for color, labels in by_color.items()
-            if len(labels) > 1
+            if len(labels) > 1 and color != GREY
         ]
-        found = [runs.labels_of(project, column), *(runs.solved_labels(archive, column) for archive in archives)]
-        there = list(dict.fromkeys(label for labels in found for label in labels or []))
-        if column == project.compared:
-            there = [*cases]
+        there = [*cases] if column == project.compared else runs.known_labels(project, column, archives)
         problems += [
             f"{where}: there is no '{label}'. There are: {source.listed(there)}"
-            for label in named
-            if there and label not in there and not any(_writes(text, label) for text in project.views.values())
+            for label in one.named
+            if there and label not in there and not any(sql.writes(text, label) for text in project.views.values())
         ]
     return problems
-
-
-def _writes(view: str, label: str) -> bool:
-    """Whether the SQL of a *view* has *label* as a text or a number of its own."""
-    number = rf'(?<![\w.]){re.escape(label)}(?![\w.])'
-    return sql.quoted(label) in view or (label.replace('.', '', 1).isdecimal() and re.search(number, view) is not None)

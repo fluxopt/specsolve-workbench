@@ -339,7 +339,8 @@ def read(project: Project, name: str, chosen: Mapping[str, Sequence[str]], *, ru
         that were ``chosen``, ``labels`` with every label of each column that is
         no measure, in the order a chart lays them out, and ``tiles``, each with
         its ``rows`` and its ``colors``, as
-        :meth:`workbench.palette.Palette.of_tile` has them, or the ``problem``
+        :meth:`workbench.palette.Palette.of_tile` has them, with where they are
+        kept as ``colored_by``, or the ``problem``
         that kept it from having any. A summary and a text have neither. A tile
         of an entry also has what :class:`workbench.aggregate.Drawn` says of its
         numbers, and the same of each of its ``lines`` as ``drawn_lines``, each
@@ -476,14 +477,19 @@ class Reader:
         found |= places.of_tile(self.warehouse.project, tile, self.warehouse.aliases)
         if wrong := problem(tile.explicit, found['rows']):
             raise ProjectError(wrong)
-        return found | {'colors': self._colors(tile, found['rows'])}
+        return found | self._colors(tile, found['rows'])
 
-    def _colors(self, tile: Tile, rows: pl.DataFrame) -> list[tuple[Any, str]]:
-        """Each label with a colour in *tile*, and that colour."""
+    def _colors(self, tile: Tile, rows: pl.DataFrame) -> dict[str, Any]:
+        """Each label with a colour in *tile* and that colour, and the column of ``colors.yaml`` that can give it another."""
         palette = self.warehouse.palette
         if tile.show in self.terms and tile.color == terms.TERM:
-            return [(name, one) for name, one in palette.of_terms(self.terms[tile.show]).items() if one]
-        return palette.of_tile(tile, self.labels, rows)
+            some = self.terms[tile.show]
+            colors = [(name, one) for name, one in palette.of_terms(some).items() if one]
+            return {'colors': colors, 'colored_by': palette.columns_of_terms(some)}
+        return {
+            'colors': palette.of_tile(tile, self.labels, rows),
+            'colored_by': palette.columns_of(tile, self.labels),
+        }
 
     def _draw_line(
         self, tile: Tile, line: Line, chart: aggregate.Drawn, filters: list[dict[str, Any]]

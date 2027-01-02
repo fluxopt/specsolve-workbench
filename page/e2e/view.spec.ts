@@ -202,7 +202,7 @@ test('a curve that is no longer one averages the days that it sorted', () => {
 
 const BALANCE: Entry = {
   ...entryOf('terms.balance', ['snapshot', 'bus', 'term']),
-  terms: { wind: 'blue', gas: 'teal', load: 'field' },
+  terms: { wind: 'blue', gas: 'teal', load: 'grey' },
 }
 const BALANCED: Scope = { ...P, entry: BALANCE, dims: withTerms(DIMS, BALANCE) }
 

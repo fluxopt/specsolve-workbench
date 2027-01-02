@@ -335,6 +335,12 @@ def labels_of(project: Project, dim: str) -> list[str] | None:
     return _NAMES.recall(project.root, QUESTION, ('labels', dim), work)
 
 
+def known_labels(project: Project, dim: str, imported: Iterable[Path]) -> list[str]:
+    """The labels of *dim* that a file of the project can name: those of the data, and those of the *imported* archives."""
+    found = [labels_of(project, dim), *(solved_labels(archive, dim) for archive in imported)]
+    return list(dict.fromkeys(label for labels in found for label in labels or []))
+
+
 def own_cases(project: Project) -> dict[str, dict[str, list[str]]]:
     """The cases that the project itself has, solved or not, each with what it selects: a label of what is compared, or else the whole model."""
     if not project.solves:
