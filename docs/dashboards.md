@@ -47,6 +47,12 @@ tiles:
 - **A filter** narrows every tile that has its column, to `one` label or to `many`.
 - **A label keeps its colour** whatever a filter hides, and has it on every page. The labels are
   in the order of their source. [`colors.yaml`](#colours) sets the colour of one.
+- **`pattern: scenario`** dashes a line, and gives an area or a bar a texture. Beside `color`, one
+  chart has the technologies in colour and the scenarios in dashes. On the same column as `color`,
+  the chart can be read without its colours. There are five dashes and eight textures. With more
+  labels than that they start again, and the legend says so where some look alike. Cases in a pattern
+  on a stacked `bar` or an `area` are refused, because they do not add up. Put the bars side by side
+  with `mark: grouped`.
 
 A project has a dashboard `overview` before anybody writes one, with both summaries on
 it. Change it in the page, or write `dashboards/overview.yaml`, and it is yours.

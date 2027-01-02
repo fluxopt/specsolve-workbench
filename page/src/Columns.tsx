@@ -6,11 +6,11 @@ import { label } from './format'
 import { Menu } from './parts'
 import { isPart, PARTS } from './steps'
 import { narrowed, Values } from './Values'
-import { across, again, CHANNELS, chosen, drawnAs, held, isDrawn, isFree, isLong, keeping, kindOf, labels, marks, misfit, moved, several, stepping, aggregated, traded, settled, usualLabel, without, type Channel, type ViewMark, type Remembered, type Scope, type View } from './view'
+import { across, again, CHANNELS, chosen, drawnAs, held, isDrawn, isFree, isLong, keeping, kindOf, labels, marks, misfit, moved, several, stepping, aggregated, takes, traded, settled, usualLabel, without, type Channel, type ViewMark, type Remembered, type Scope, type View } from './view'
 import { useWorkspace } from './workspace'
 
 export const MARKS: Record<ViewMark, string> = { area: 'Area', line: 'Line', duration: 'Duration curve', bar: 'Bars', cells: 'Heat map', days: 'Hour by day', map: 'Map', flows: 'Flows', sankey: 'Sankey', table: 'Table' }
-const FEATURES: Record<Channel, string> = { x: 'X axis', color: 'Colour', facet: 'Panels' }
+const FEATURES: Record<Channel, string> = { x: 'X axis', color: 'Colour', pattern: 'Pattern', facet: 'Panels' }
 /** What a channel is called where it is not what its name says. */
 const OTHERS: Partial<Record<ViewMark, Partial<Record<Channel, string>>>> = {
   cells: { color: 'Y axis' }, days: { color: 'Y axis' }, duration: { x: 'Sorted' }, map: { x: 'Place', color: 'Slices' }, flows: { x: 'From', color: 'To' }, sankey: { x: 'From', color: 'To' }, table: { x: 'Across', color: 'Down' },
@@ -298,7 +298,7 @@ function Ways({ dim, scope, view, moves }: { dim: string; scope: Scope; view: Vi
       </Way>
       {!isOne && (
         <Way title="As" name={`${dim} as`} note={off ? undefined : `${dim === scope.compared ? 'Cases' : 'Terms'} are never aggregated. Choose one alone to take them off the chart.`}>
-          {CHANNELS.map((one) => {
+          {CHANNELS.filter((one) => takes(view, one)).map((one) => {
             const next = channel === one ? view : moved(view, dim, one, scope, remembered)
             return <Option key={one} words={feature(view, one)} on={channel === one} pick={() => turn(next)} small={channel === one ? '' : other(next)} icon />
           })}
@@ -422,6 +422,7 @@ const ICONS: Record<string, ReactNode> = {
   'X axis': <path d="M2.5 2v9.5H14M11.5 9l2.5 2.5-2.5 2.5" />,
   'Y axis': <path d="M4.5 14.5V2.5M2 5l2.5-2.5L7 5M4.5 13H14" />,
   Colour: <g fill="currentColor" stroke="none"><circle cx="8" cy="5" r="3" /><circle cx="4.5" cy="11" r="3" opacity=".75" /><circle cx="11.5" cy="11" r="3" opacity=".5" /></g>,
+  Pattern: <path d="M2 3.5h12M2 8h3.5M7.2 8h3.5M12.4 8H14M2 12.5h1M5 12.5h1M8 12.5h1M11 12.5h1M13.5 12.5h.5" />,
   Panels: <path d="M2 3h5v10H2zM9 3h5v10H9z" />,
   Sorted: <path d="M3 13V3M7 13V6M11 13V9" />,
   Place: <path d="M8 14.5S3.5 10 3.5 6.5a4.5 4.5 0 0 1 9 0C12.5 10 8 14.5 8 14.5zM8 7.2v-.1" />,

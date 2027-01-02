@@ -11,7 +11,7 @@ import { useWorkspace } from './workspace'
 
 const FIRST = 'select * from cases'
 const MARKS: Mark[] = ['table', 'bar', 'grouped', 'line', 'area', 'cells', 'map', 'sankey']
-const CHANNELS = ['x', 'y', 'color', 'facet', 'to'] as const
+const CHANNELS = ['x', 'y', 'color', 'pattern', 'facet', 'to'] as const
 const NONE: Tile = { ...BLANK, title: 'Your chart', view: 'your_view' }
 
 /** What was typed outlives a visit to another tab, and a tile of a dashboard can be opened here. */

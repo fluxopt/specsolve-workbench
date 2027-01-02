@@ -26,7 +26,7 @@ import { scaleOrdinal } from '@tanstack/charts/scales/ordinal'
 import { scalePoint } from '@tanstack/charts/scales/point'
 import { scaleUtc } from '@tanstack/charts/scales/time'
 import { tooltip } from '@tanstack/charts/tooltip'
-import { createContext, lazy, Suspense, use, useMemo, useRef, useState, type PointerEvent } from 'react'
+import { createContext, lazy, Suspense, use, useId, useMemo, useRef, useState, type PointerEvent } from 'react'
 
 import type { Cell, DrawnRows, Labels, Project, Row, Table, Tile } from './api'
 import { paint } from './colours'
@@ -34,6 +34,7 @@ import { flowing, thick, type Flow } from './flows'
 import { label, plural, quantity, tick } from './format'
 import { isIn, linesOver, withSteps, type Line } from './lines'
 import { useSize } from './parts'
+import { dashOf, patternsFor, patternsOf, Swatch, textureOf, Textures } from './patterns'
 import { Recolor } from './Recolor'
 import { moment, stepOf } from './steps'
 import { nameOf } from './view'
@@ -105,6 +106,11 @@ export interface Frame {
   kinds: Cell[]
   /** The colour of one of them, by its place among all there are. */
   colour: (kind: string) => string
+  /** The pattern of each label that has one, in order, and the id of the textures. */
+  patterns: Map<string, number>
+  id: string
+  /** What `seriesOf` the rows comes to, in order. */
+  series: string[]
   /** What the length of a duration curve is in, or the dimensions whose labels it counts. */
   durationUnit: string
   /** Whether the numbers of a map are prices or shares, which have a shade and no size. */
@@ -169,7 +175,10 @@ function axis(tile: Tile, low: number, high: number): [number, number] {
   return [from ?? (to === null || low < to ? low : to - Math.abs(to || 1)), to ?? (from === null || high > from ? high : from + Math.abs(from || 1))]
 }
 
-function framed(tile: Tile, { columns, duration_unit, is_rate: isRate = false, drawn_lines, colors }: Charted['table'], every: Row[], labels: Labels, compared: string): { frame: Frame; rows: Row[] } {
+/** What tells one line, area or bar from the others at the same place: its colour and its pattern. */
+const seriesOf = ({ color, pattern }: Tile, value: string, row: Row) => [color === null ? value : row[color], ...(pattern === null ? [] : [row[pattern]])].map(String).join('|')
+
+function framed(tile: Tile, { columns, duration_unit, is_rate: isRate = false, drawn_lines, colors }: Charted['table'], every: Row[], labels: Labels, compared: string, id: string): { frame: Frame; rows: Row[] } {
   const sideways = isBar(tile) && columns[tile.y!] !== 'number'
   const value = measure(tile, columns)
   const along = sideways ? tile.y! : tile.x!
@@ -195,6 +204,11 @@ function framed(tile: Tile, { columns, duration_unit, is_rate: isRate = false, d
   const [low, high] = axis(tile, Math.abs(least) < noise ? 0 : least, Math.abs(most) < noise ? 0 : most)
   const coloured = tile.color !== null && tile.mark !== 'cells'
   const colours = new Map(colors.map(([one, hue]) => [String(one), paint(hue)]))
+  const kinds = coloured ? ordered(rows, tile.color!, labels) : []
+  const patterned = tile.pattern === null ? [] : ordered(rows, tile.pattern, labels)
+  const patterns = patternsOf(patterned, labels[tile.pattern ?? ''] ?? patterned, patternsFor(tile.mark === 'line'))
+  const place = (row: Row) => (coloured ? kinds.indexOf(row[tile.color!] ?? null) : 0) * patterns.size + [...patterns.keys()].indexOf(String(row[tile.pattern ?? '']))
+  const series = new Map(rows.map((row) => [seriesOf(tile, value, row), row]))
   const frame = {
     tile,
     columns,
@@ -209,8 +223,11 @@ function framed(tile: Tile, { columns, duration_unit, is_rate: isRate = false, d
     around: tile.against !== null || low < 0,
     beyond: amounts.filter((amount) => amount < low - noise || amount > high + noise).length,
     lines,
-    kinds: coloured ? ordered(rows, tile.color!, labels) : [],
+    kinds,
     colour: (kind: string) => (coloured ? colours.get(kind) ?? paint(null) : paint('blue')),
+    patterns,
+    id,
+    series: tile.pattern === null ? kinds.map(String) : [...series].sort(([, a], [, b]) => place(a) - place(b)).map(([one]) => one),
     durationUnit: duration_unit || (tile.duration ?? []).join(' × '),
     isRate,
     widest: Math.min(26, Math.max(8, 78 / Math.sqrt((labels[along] ?? distinct(rows, along)).length))),
@@ -233,12 +250,19 @@ function define(frame: Frame, rows: Row[], panel: Cell, plot: Plot) {
   const step = (row: Row) => String(row[along])
   const name = tile.show === null ? value : nameOf(tile.show)
   const isBalance = tile.show?.startsWith('terms.')
-  const series = (row: Row) => (tile.color === null ? value : String(row[tile.color]))
+  const hue = (row: Row) => (tile.color === null ? value : String(row[tile.color]))
+  const series = (row: Row) => seriesOf(tile, value, row)
+  const patternOf = (row: Row) => frame.patterns.get(String(row[tile.pattern ?? ''])) ?? 0
+  /** *some* of the rows with how the lines of them are dashed, which a mark has one way alone. */
+  const dashed = (some: Row[]) => [...new Set(tile.pattern === null ? [0] : frame.patterns.values())].map((pattern) => ({ dash: dashOf(pattern), rows: some.filter((row) => patternOf(row) === pattern) }))
+  /** The same shapes once more with their texture alone, which lies over the colour. */
+  const textured = tile.pattern !== null && tile.mark !== 'line'
+  const texture = (row: Row) => textureOf(frame.id, patternOf(row))
   const key = (row: Row) => `${step(row)}|${tile.mark === 'cells' ? row[tile.y!] : series(row)}`
   const names = kinds.map(String)
   const signed = (some: number) => `${tile.against && some > 0 ? '+' : ''}${quantity(some + 0)} ${tile.unit}`.trimEnd()
   const stacked = tile.mark === 'bar' || tile.mark === 'area'
-  const side = tile.mark === 'grouped' ? { layout: group({ scale: scaleBand<string>().domain(names).padding(0.06) }) } : {}
+  const side = tile.mark === 'grouped' ? { layout: group({ scale: scaleBand<string>().domain(frame.series).padding(0.06) }) } : {}
   const round = (stack: boolean) => ({ end: 4, ...(stack && { stack: 'outer' as const }) })
 
   const [areas, halves] = tile.mark === 'area' ? halved(rows, value, series) : [[], new Map<Row, Row>()]
@@ -261,6 +285,7 @@ function define(frame: Frame, rows: Row[], panel: Cell, plot: Plot) {
     if (tile.duration) return `for ${tick(Math.min(...shown.map((row) => row.duration as number)))} ${frame.durationUnit}, at least`
     return tile.mark === 'cells' ? `${heading(tile.x!, shown[0]!, tile)}, ${heading(tile.y!, shown[0]!, tile)}` : heading(along, shown[0]!, tile)
   }
+  const told = (row: Row) => [...new Set([tile.color, tile.pattern])].flatMap((column) => (column === null ? [] : label(row[column], stepOf(tile, column)))).join(', ') || name
   const content = (points: readonly Point[]) => {
     const all = [...new Set(points.map((point) => halves.get(point.datum) ?? point.datum))]
     const [shown, over] = [all.filter((row) => !lineOf.has(row)), all.filter((row) => lineOf.has(row))]
@@ -269,9 +294,9 @@ function define(frame: Frame, rows: Row[], panel: Cell, plot: Plot) {
       title: titled(all),
       rows: [
         ...shown.map((datum) => ({
-          label: tile.mark === 'cells' || tile.color === null ? name : label(datum[tile.color], stepOf(tile, tile.color)),
+          label: tile.mark === 'cells' ? name : told(datum),
           value: signed(amount(datum)),
-          color: tile.mark === 'cells' ? shade(frame, amount(datum)) : frame.colour(series(datum)),
+          color: tile.mark === 'cells' ? shade(frame, amount(datum)) : frame.colour(hue(datum)),
         })),
         ...together,
         ...over.map((row) => ({ label: lineOf.get(row)!, value: signed(amount(row)), color: 'var(--ink)' })),
@@ -318,16 +343,17 @@ function define(frame: Frame, rows: Row[], panel: Cell, plot: Plot) {
     })
 
   if (sideways) {
-    const single = tile.color === null
+    const single = tile.color === null && tile.pattern === null
     const apart = tile.mark === 'grouped'
     const room = (end: number, set: number | null | undefined) => end * (single && (set ?? null) === null ? 1.18 : 1)
-    const bars = barX(rows, { x: amount, y: step, color: series, z: series, key, ...gap, maxThickness: 24, radius: round(!apart), ...side })
+    const shape = { x: amount, y: step, color: hue, z: series, key, maxThickness: 24, radius: round(!apart), ...side }
+    const bars = [barX(rows, { ...shape, ...gap }), ...(textured ? [decorative(barX(rows, { ...shape, fill: texture }))] : [])]
     const tips = ([[1, 'start'], [-1, 'end']] as const).map(([sign, anchor]) => {
       const some = single ? rows.filter((row) => amount(row) < 0 === sign < 0) : []
       return decorative(text(some, { x: amount, y: step, text: (row) => quantity(amount(row)), anchor, dx: 6 * sign, fill: 'var(--ink)', fontSize: 12 }))
     })
     return defineChart({
-      marks: [bars, ...tips, ruleX([0], baseline)],
+      marks: [...bars, ...tips, ruleX([0], baseline)],
       scales: { x: amounts(room(low, tile.axis?.[0]), room(high, tile.axis?.[1])), y: band(steps, 40) },
       focus: 'group-y',
       ...common,
@@ -335,30 +361,36 @@ function define(frame: Frame, rows: Row[], panel: Cell, plot: Plot) {
   }
 
   const y = amounts(low, high)
-  if (isBar(tile))
+  if (isBar(tile)) {
+    const shape = { x: step, y: amount, color: hue, z: series, key, maxThickness: 40, radius: round(tile.mark === 'bar'), ...side }
     return defineChart({
-      marks: [barY(rows, { x: step, y: amount, color: series, z: series, key, ...gap, maxThickness: 40, radius: round(tile.mark === 'bar'), ...side }), ...over(step), ruleY([0], baseline)],
+      marks: [barY(rows, { ...shape, ...gap }), ...(textured ? [decorative(barY(rows, { ...shape, fill: texture }))] : []), ...over(step), ruleY([0], baseline)],
       scales: { x: band(steps, 12), y },
       focus: 'group-x',
       ...common,
     })
+  }
 
   /** A plot that cuts what is beyond it would cut the dots at its sides in half. */
   const dotted = tile.mark === 'line' && (steps.length === 1 || (steps.length <= 12 && frame.beyond === 0))
-  const drawing = <X extends string | number | Date>(position: (row: Row) => X) => [
-    areaY(areas, { x: position, y: amount, color: series, z: (row) => `${series(row)}|${halves.has(row) && row[HALF]}`, key: (row) => `${key(row)}|${row[HALF] ?? ''}`, fillOpacity: 0.9, stroke: 'var(--bg)', strokeWidth: steps.length > 100 ? 0.5 : 1.5 }),
-    lineY(tile.mark === 'line' ? rows : [], { x: position, y: amount, color: series, key, strokeWidth: 2 }),
-    dot(dotted ? rows : [], { x: position, y: amount, color: series, key, r: 4, ...gap }),
-    ...over(position),
-  ]
+  const drawing = <X extends string | number | Date>(position: (row: Row) => X) => {
+    const shape = { x: position, y: amount, color: hue, z: (row: Row) => `${series(row)}|${halves.has(row) && row[HALF]}`, key: (row: Row) => `${key(row)}|${row[HALF] ?? ''}` }
+    return [
+      areaY(areas, { ...shape, fillOpacity: 0.9, stroke: 'var(--bg)', strokeWidth: steps.length > 100 ? 0.5 : 1.5 }),
+      ...(textured ? [decorative(areaY(areas, { ...shape, fill: texture, fillOpacity: 1 }))] : []),
+      ...dashed(tile.mark === 'line' ? rows : []).map(({ dash, rows }) => lineY(rows, { x: position, y: amount, color: hue, z: series, key, strokeWidth: 2, ...dashing(dash) })),
+      dot(dotted ? rows : [], { x: position, y: amount, color: hue, z: series, key, r: 4, ...gap }),
+      ...over(position),
+    ]
+  }
   const probe = { id: 'plot', resolve: ({ chart }: { chart: Plot }) => ((plot.x = chart.x), (plot.width = chart.width), {}) }
   const rest = { focus: 'group-x', maxFocusDistance: Number.POSITIVE_INFINITY, controls: [probe], ...common } as const
   const guides = [ruleY([0], baseline), crosshair({ x: { label: false }, y: false })]
   if (tile.duration) {
     const starts = rows.filter((row, at) => at === 0 || series(row) !== series(rows[at - 1]!)).map((row) => ({ ...row, duration: 0 }))
-    const curves = lineY([...starts, ...rows], { x: (row) => row.duration as number, y: amount, color: series, z: series, key, strokeWidth: 2, curve: LEVEL })
+    const curves = dashed([...starts, ...rows]).map(({ dash, rows }) => lineY(rows, { x: (row) => row.duration as number, y: amount, color: hue, z: series, key, strokeWidth: 2, curve: LEVEL, ...dashing(dash) }))
     const x = { scale: scaleLinear, axis: { label: frame.durationUnit, ticks: { spacing: 70, format: tick } } }
-    return defineChart({ marks: [curves, ...guides], scales: { x, y }, ...rest, focus: holding })
+    return defineChart({ marks: [...curves, ...guides], scales: { x, y }, ...rest, focus: holding })
   }
   if (columns[along] === 'time')
     return defineChart({ marks: [...drawing((row) => time(row[along])), ...guides], scales: { x: { scale: scaleUtc, axis: { ticks: { spacing: 60 } } }, y }, ...rest })
@@ -368,6 +400,9 @@ function define(frame: Frame, rows: Row[], panel: Cell, plot: Plot) {
   }
   return defineChart({ marks: [...drawing(step), ...guides], scales: { x: { scale: scalePoint<string>().domain(steps.map(String)) }, y }, ...rest })
 }
+
+/** A line with a *dash*, whose pieces are as long as it says. A whole line has round ends. */
+const dashing = (dash: string | undefined) => (dash ? { strokeDasharray: dash, lineCap: 'butt' as const } : {})
 
 /** The column that says which half of a series a row of `halved` is of. No spec can have a dimension of that name. */
 const HALF = 'its half'
@@ -438,10 +473,11 @@ interface Charted {
 /** A tile's rows as its chart: one panel, or one per label of `facet`, every panel on the same scale. */
 export function TileChart({ tile: asked, table, labels, height: tall, fills, pick, zoom }: Charted) {
   const { compared } = use(ProjectContext)
+  const id = useId()
   const drawing = useMemo(() => {
     const tile = drawn(asked)
     const finite = table.rows.filter((row) => typeof row[measure(tile, table.columns)] === 'number')
-    const { frame, rows } = framed(tile, table, finite, labels, compared)
+    const { frame, rows } = framed(tile, table, finite, labels, compared, id)
     const sorted = sort(rows, frame)
     const panels = tile.facet === null ? [null] : ordered(rows, tile.facet, labels)
     return {
@@ -455,7 +491,7 @@ export function TileChart({ tile: asked, table, labels, height: tall, fills, pic
         return { panel, plot, some, definition: tile.mark === 'map' || tile.mark === 'sankey' ? null : define(frame, some, panel, plot) }
       }),
     }
-  }, [asked, table, labels, compared])
+  }, [asked, table, labels, compared, id])
   const { frame, map, sankey, panels, left } = drawing
   const { tile } = frame
   const below = (map ?? sankey)?.below ?? 0
@@ -469,6 +505,8 @@ export function TileChart({ tile: asked, table, labels, height: tall, fills, pic
       {tile.mark === 'cells' || frame.isRate ? <Ramp frame={frame} /> : tile.color !== null || frame.lines.length > 0 ? <Legend frame={frame} table={table} pick={pick} /> : null}
       {map && !frame.isRate && <Sizes frame={frame} />}
       {sankey && tile.unit && <p className="scale">in {tile.unit}</p>}
+      {tile.pattern !== null && <Textures id={id} />}
+      {tile.pattern !== null && tile.pattern !== tile.color && <Patterns frame={frame} />}
       <Panels frame={frame} count={panels.length} tall={tall} fills={fills}>
         {(height) =>
           panels.map(({ panel, plot, some, definition }, at) => (
@@ -605,16 +643,16 @@ function Zoom({ frame: { steps, columns, along, tile }, plot, zoom, children }: 
 }
 
 /** By series and then along the axis: a line runs in the order of its rows, and a stack piles up in it. */
-function sort(rows: Row[], { tile, along, steps, kinds }: Frame): Row[] {
+function sort(rows: Row[], { tile, value, along, steps, series }: Frame): Row[] {
   const step = new Map(steps.map((one, at) => [one, at]))
-  const kind = new Map(kinds.map((one, at) => [one, at]))
-  const place = (row: Row) => (kind.get(row[tile.color ?? ''] ?? null) ?? 0) * steps.length + (step.get(row[along] ?? null) ?? 0)
+  const nth = new Map(series.map((one, at) => [one, at]))
+  const place = (row: Row) => (nth.get(seriesOf(tile, value, row)) ?? 0) * steps.length + (step.get(row[along] ?? null) ?? 0)
   return rows.map((row) => [place(row), row] as const).sort((a, b) => a[0] - b[0]).map(([, row]) => row)
 }
 
-function heightOf({ tile, sideways, steps, down, kinds }: Frame, panels: number, tall = 280): number {
+function heightOf({ tile, sideways, steps, down, series }: Frame, panels: number, tall = 280): number {
   if (sideways) {
-    const least = tile.mark === 'grouped' ? Math.max(34, kinds.length * 20) : 34
+    const least = tile.mark === 'grouped' ? Math.max(34, series.length * 20) : 34
     return 48 + steps.length * Math.max(least, Math.min(60, (tall - 48) / steps.length))
   }
   if (tile.mark === 'cells') return 48 + down.length * rowOf(tile)[0]
@@ -624,13 +662,15 @@ function heightOf({ tile, sideways, steps, down, kinds }: Frame, panels: number,
 }
 
 /** The lowest that a chart can still be read at. */
-function leastOf({ tile, sideways, steps, down, kinds }: Frame): number {
-  if (sideways) return 48 + steps.length * (tile.mark === 'grouped' ? Math.max(20, kinds.length * 10) : 20)
+function leastOf({ tile, sideways, steps, down, series }: Frame): number {
+  if (sideways) return 48 + steps.length * (tile.mark === 'grouped' ? Math.max(20, series.length * 10) : 20)
   return tile.mark === 'cells' ? 48 + down.length * rowOf(tile)[1] : tile.mark === 'map' ? 180 : tile.mark === 'sankey' ? 40 + steps.length * 18 : 110
 }
 
 /** Which colour is which. The labels that no colour is left for come last, after one grey mark for them all, or one each where a click on it gives them another. */
-function Legend({ frame: { tile, value, kinds: colours, colour, lines }, table: { colors, colored_by: columns = {} }, pick }: { frame: Frame } & Pick<Charted, 'table' | 'pick'>) {
+function Legend({ frame, table: { colors, colored_by: columns = {} }, pick }: { frame: Frame } & Pick<Charted, 'table' | 'pick'>) {
+  const { tile, value, kinds: colours, colour, patterns, id, lines } = frame
+  const isPatterned = tile.pattern !== null && tile.pattern === tile.color
   const kinds = tile.color === null ? [tile.show === null ? value : nameOf(tile.show)] : colours
   const words = (kind: Cell) => label(kind, tile.color === null ? undefined : stepOf(tile, tile.color))
   const isGrey = (kind: Cell) => colour(String(kind)) === paint(null)
@@ -639,7 +679,9 @@ function Legend({ frame: { tile, value, kinds: colours, colour, lines }, table: 
     <ul className="legend" aria-label={tile.color ?? 'What is drawn'}>
       {[...kinds.filter((kind) => !isGrey(kind)), ...greys].map((kind) => {
         const column = tile.color !== null && Object.hasOwn(columns, String(kind)) ? columns[String(kind)] : undefined
-        const mark = (column || !isGrey(kind) || kind === greys[0]) && (
+        const mark = isPatterned ? (
+          <Swatch id={id} pattern={patterns.get(String(kind))!} color={colour(String(kind))} isLine={tile.mark === 'line'} />
+        ) : (column || !isGrey(kind) || kind === greys[0]) && (
           <span className={tile.mark === 'line' ? 'dot line' : 'dot'} style={{ background: colour(String(kind)) }} />
         )
         return (
@@ -663,7 +705,8 @@ function Legend({ frame: { tile, value, kinds: colours, colour, lines }, table: 
           </li>
         )
       })}
-      {greys.length > 1 && (
+      {isPatterned && <Shared frame={frame} />}
+      {!isPatterned && greys.length > 1 && (
         <li key="greys" className="note">
           {greys.length} are grey and look alike.{Object.hasOwn(columns, String(greys[0])) && ' Click the grey to choose a colour or a scale.'}
         </li>
@@ -678,6 +721,32 @@ function Legend({ frame: { tile, value, kinds: colours, colour, lines }, table: 
           </span>
         </li>
       ))}
+    </ul>
+  )
+}
+
+/** What a legend says once two labels have the same pattern, and neither a colour nor a place of their own. */
+function Shared({ frame: { tile, along, patterns, colour } }: { frame: Frame }) {
+  const isLine = tile.mark === 'line'
+  const looks = new Set([...patterns].map(([one, pattern]) => `${pattern} ${tile.pattern === tile.color ? colour(one) : ''}`))
+  if (tile.pattern === along || tile.pattern === tile.facet || looks.size === patterns.size) return null
+  return <li className="note">{`${patterns.size} share ${patternsFor(isLine)} ${isLine ? 'dashes' : 'textures'}, and some look alike.`}</li>
+}
+
+/** Which pattern is which, in no colour where the colours say something else. */
+function Patterns({ frame }: { frame: Frame }) {
+  const { tile, colour, patterns, id } = frame
+  return (
+    <ul className="legend" aria-label={tile.pattern!}>
+      {[...patterns].map(([one, pattern]) => (
+        <li key={one}>
+          <span>
+            <Swatch id={id} pattern={pattern} color={tile.color === null ? colour(one) : 'var(--dim)'} isLine={tile.mark === 'line'} />
+            {label(one, stepOf(tile, tile.pattern!))}
+          </span>
+        </li>
+      ))}
+      <Shared frame={frame} />
     </ul>
   )
 }

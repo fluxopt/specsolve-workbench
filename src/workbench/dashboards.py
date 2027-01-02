@@ -130,6 +130,15 @@ def _alternatives(tile: Tile, compared: str) -> str | None:
         return (
             f'color: a pie has the parts of a whole, and no {compared} is part of another. Give each a map with facet'
         )
+    if tile.pattern == compared and tile.mark in ('bar', 'area') and compared not in (tile.x, tile.facet):
+        what, instead = {
+            'bar': ('bars', 'Put them side by side with mark: grouped'),
+            'area': ('areas', 'Draw lines instead'),
+        }[tile.mark]
+        return (
+            f'pattern: {what} are stacked, and one {compared} is an alternative to another. '
+            f'{instead}, or give each {compared} a chart with facet'
+        )
     return None
 
 

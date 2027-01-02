@@ -27,12 +27,12 @@ of are on the left. Tick two cases, and every chart compares them.
   *Add to dashboard* puts a chart of yours on one.
 - **Explore** draws any parameter, variable, expression or dual of the spec, without SQL
   and without a file. Each of its columns is a card, and what a chart has to show
-  them with are the blue features: the X axis, colour and panels. Drag a feature to
-  another column, and the two change places. The cards say what comes of it before
+  them with are the blue features: the X axis, colour, pattern and panels. Drag a feature
+  to another column, and the two change places. The cards say what comes of it before
   you let go, and no other column changes. A click on a card asks up to three things:
   which of its *Values* are drawn, *As* what, and how to *Aggregate* them. One value
-  alone leaves nothing else to ask, and what has a colour or a panel each is not
-  aggregated. A line under the chart says what was done to the numbers. Beside it are
+  alone leaves nothing else to ask, and what has a colour, a pattern or a panel each is
+  not aggregated. A line under the chart says what was done to the numbers. Beside it are
   the entry's math, what it is made from, and for a parameter the query that made its source.
   *Shown* takes an expression as well, such as `sum(weight * p, over=day)`, and draws it
   from the answers there are, without another solve.

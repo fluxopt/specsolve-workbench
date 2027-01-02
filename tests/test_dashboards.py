@@ -74,6 +74,7 @@ STACKED = """
             ', color: generator', {}, 'several rows for year 2030, generator gas', id='two scenarios in one bar'
         ),
         pytest.param(', color: generator, facet: scenario', {}, None, id='told apart by a facet'),
+        pytest.param(', color: generator, pattern: scenario', {}, None, id='told apart by a pattern'),
         pytest.param(', color: generator', {'scenario': ['base']}, None, id='told apart by a filter'),
     ],
 )

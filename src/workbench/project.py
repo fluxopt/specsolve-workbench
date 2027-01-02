@@ -94,7 +94,7 @@ SCALES = (
     *SETS,
 )
 #: The keys of a tile that name a column to draw by.
-CHANNELS = ('x', 'y', 'color', 'facet', 'to')
+CHANNELS = ('x', 'y', 'color', 'pattern', 'facet', 'to')
 
 
 class ProjectError(Exception):
@@ -278,6 +278,8 @@ class Tile(_File):
     ``sankey``. A chart names columns. ``bar`` stacks what ``color`` tells apart
     and lies on its side where ``y`` is text, ``grouped`` puts it side by side,
     and ``cells`` gives each x and y a colour by the number in ``color``.
+    ``pattern`` tells its labels apart as ``color`` does, by how a line is dashed or
+    by the texture of an area and of bars, so a chart can have both.
     ``facet`` repeats the chart per label.
 
     With ``view``, the columns are the view's. With ``show``, an entry such as
@@ -348,6 +350,7 @@ class Tile(_File):
     x: str | None = None
     y: str | None = None
     color: str | None = None
+    pattern: str | None = None
     facet: str | None = None
     to: str | None = None
     at: dict[str, Label | Annotated[list[Label], Field(min_length=1)]] = {}
@@ -374,7 +377,7 @@ class Tile(_File):
             raise ValueError(f"'duration' is drawn as a line, so 'mark' is 'line' and not '{self.mark}'")
         if self.x is not None:
             raise ValueError('how long a number lasts is drawn as x, so leave x out')
-        if twice := {self.color, self.facet, *self.over, *self.parts.values()} & set(self.duration):
+        if twice := {self.color, self.pattern, self.facet, *self.over, *self.parts.values()} & set(self.duration):
             raise ValueError(f"'{min(twice)}' is sorted along 'duration', so it is on no channel and not in 'over'")
 
     def _check_to(self) -> None:
@@ -391,6 +394,11 @@ class Tile(_File):
             raise ValueError(
                 "a sankey has the parts of a whole, and a change can be below zero. Draw 'against' on a map"
             )
+
+    def _check_pattern(self) -> None:
+        """Refuse a pattern on a chart that has neither a line to dash nor an area or a bar with a texture."""
+        if self.pattern is not None and self.mark not in ('bar', 'grouped', 'line', 'area'):
+            raise ValueError(f"a {self.mark} has no 'pattern': only a bar, a line and an area can have one")
 
     def _check_lines(self) -> None:
         """Refuse a line over a chart that has no axis to share with it, and two that a legend would not tell apart."""
@@ -495,6 +503,7 @@ class Tile(_File):
         if self.against is not None and self.mark == 'map' and self.color is not None:
             raise ValueError('a pie has the parts of a whole, and a change can be below zero, so leave color out')
         self._check_to()
+        self._check_pattern()
         self._check_lines()
         needed = {'table': [], 'cells': ['x', 'y', 'color'], 'sankey': ['x', 'to', 'y']}.get(self.mark, ['x', 'y'])
         if missing := [channel for channel in needed if getattr(self.explicit, channel) is None]:
@@ -510,7 +519,9 @@ class Tile(_File):
                 f"so cut it into steps with 'every', as {{{min(whole)}: day}}"
             )
         if off := self.every.keys() - channels:
-            raise ValueError(f"'every' cuts '{min(off)}' into steps to draw, so name it as x, y, color or facet")
+            raise ValueError(
+                f"'every' cuts '{min(off)}' into steps to draw, so name it as x, y, color, pattern or facet"
+            )
         if both := self.range.keys() & self.at.keys():
             raise ValueError(f"'at' and 'range' both say which labels of '{min(both)}' to keep. Name one of them")
         return self
