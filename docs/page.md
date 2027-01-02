@@ -42,7 +42,7 @@ of are on the left. Tick two cases, and every chart compares them.
   view has, before and now. Two cases compare the same way.
 - **More** has the *Model*, which is the spec as math and as YAML, and *SQL*, a query over
   every run for what one entry cannot say. *Files* on the Model page changes `spec.yaml`,
-  `solve.yaml` and the CSV files under `sources/` and `data/`.
+  `solve.yaml`, `colors.yaml` and the CSV files under `sources/` and `data/`.
 
 ## Change a dashboard
 
@@ -156,11 +156,12 @@ folder of a JavaScript project, where Deno looks for the packages in that projec
 
 ## What it writes
 
-The page writes `dashboards/<name>.yaml`, `spec.yaml`, `solve.yaml` and the CSV files under
-`sources/` and `data/`, and nothing else in the project. They are the files a person would
+The page writes `dashboards/<name>.yaml`, `colors.yaml`, `spec.yaml`, `solve.yaml` and the CSV
+files under `sources/` and `data/`, and nothing else in the project. They are the files a person would
 write: each keeps its comments, and its difference to the last commit is
 the change that was made. If somebody else has changed the file in the meantime,
-the page does not write over it. Queries and Parquet files are edited outside it.
+the page does not write over it. A [colour](dashboards.md#colours) is the exception: it is saved
+at once, into the file as it is by then. Queries and Parquet files are edited outside it.
 
 The model is edited in [mathspec-editor](https://github.com/fluxopt/mathspec-editor),
 which colours, completes and explains what the file declares. A text that mathspec

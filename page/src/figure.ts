@@ -136,10 +136,11 @@ function seen(box: HTMLElement, frame: Frame) {
     /** How far the titles of the axes are from them. */
     under: under && round(base(under.getBoundingClientRect(), under) - svg.getBoundingClientRect().y - y),
     beside: beside && round(x - attribute(beside, 'x')),
-    legend: [...box.querySelectorAll('.legend li > *')].map((one, at) => {
+    legend: [...box.querySelectorAll('.legend li:not(.note)')].map((one, at) => {
       const mark = one.querySelector('.dot, svg')?.getBoundingClientRect()
+      const name = one.lastElementChild!
       const kind = legendOf(frame)[at]
-      return { kind, line: frame.lines[at - legendOf(frame).length], mark: mark && { x: mark.x - left, y: mark.y - top, width: mark.width, height: mark.height }, ...words(one, mark ? 1 : 0, one.childNodes.length) }
+      return { kind, line: frame.lines[at - legendOf(frame).length], mark: mark && { x: mark.x - left, y: mark.y - top, width: mark.width, height: mark.height }, ...words(name, name.childNodes.length - 1, name.childNodes.length) }
     }),
     scale: [...box.querySelectorAll('.scale > i')].map((ramp) => {
       const [of, rect] = [ramp.parentElement!, ramp.getBoundingClientRect()]
