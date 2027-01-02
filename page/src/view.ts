@@ -1,8 +1,8 @@
 /**
  * What the explorer draws, and the rules that keep it drawable.
  *
- * A view puts each dimension of an entry, and the compared one, in one place: across, in colour, one panel each, held at a
- * label, or aggregated into a sum or a mean. `settled` repairs any other arrangement, so a click, a link and a drag
+ * A view puts each dimension of an entry, and the compared one, in one place: across, in colour, in a pattern, one panel each,
+ * held at a label, or aggregated into a sum or a mean. `settled` repairs any other arrangement, so a click, a link and a drag
  * need no rule of their own. A move changes the two dimensions that trade places, and leaves every other as it is. A
  * scale with more labels than a chart has room for is drawn in steps, such as days.
  */
@@ -11,7 +11,7 @@ import { finer, isPart, partsOf, stepsOf, within, type Step } from './steps'
 
 /** A tile that says nothing yet. */
 export const BLANK: Tile = {
-  title: '', text: null, summary: null, view: null, show: null, mark: 'table', x: null, y: null, color: null, facet: null, to: null,
+  title: '', text: null, summary: null, view: null, show: null, mark: 'table', x: null, y: null, color: null, pattern: null, facet: null, to: null,
   at: {}, range: {}, every: {}, over: {}, duration: null, lasts: null, against: null, lines: [], axis: null, order: null, unit: '', description: '', place: { left: null, width: null, height: null },
 } // prettier-ignore
 
@@ -21,14 +21,15 @@ export const BLANK: Tile = {
  */
 export type ViewMark = 'area' | 'line' | 'duration' | 'bar' | 'cells' | 'days' | 'map' | 'flows' | 'sankey' | 'table'
 type Running = 'flows' | 'sankey'
-export type Channel = 'x' | 'color' | 'facet'
-export const CHANNELS: Channel[] = ['x', 'color', 'facet']
+export type Channel = 'x' | 'color' | 'pattern' | 'facet'
+export const CHANNELS: Channel[] = ['x', 'color', 'pattern', 'facet']
 
 export interface View {
   show: string
   mark: ViewMark | null
   x: string | null
   color: string | null
+  pattern: string | null
   facet: string | null
   /** What a duration curve sorts beside *x*, as the days beside the hours of each. */
   sorted: string[]
@@ -62,6 +63,10 @@ export interface Scope extends Kept {
 const TERM = 'term'
 const ORDER: ViewMark[] = ['area', 'line', 'duration', 'bar', 'cells', 'days', 'map', 'flows', 'sankey', 'table']
 const COLOURS = 8
+/** How many labels a pattern can tell apart, as the server says of a tile. */
+const PATTERNS = 5
+/** The marks with a line to dash, or with an area or a bar that can have a texture. */
+const PATTERNED: ViewMark[] = ['area', 'line', 'duration', 'bar']
 const PANELS = 4
 /** How many steps of a scale fit where, by the mark for what runs across. */
 const ROOM: Record<ViewMark, number> = { area: 800, line: 800, duration: Infinity, cells: 370, days: 370, map: 370, flows: 370, sankey: 370, table: 370, bar: 60 }
@@ -115,20 +120,23 @@ export const across = (view: View) => [...(view.x === null ? [] : [view.x]), ...
 export function asDuration(view: View, scope: Scope): View {
   const sorted = scope.entry.dims.filter((dim) => dim !== view.x && !view.over[dim] && lasts(scope, dim))
   const kept = (dim: string | null) => (dim !== null && sorted.includes(dim) ? null : dim)
-  return { ...view, mark: 'duration', sorted, color: kept(view.color), facet: kept(view.facet) }
+  return { ...view, mark: 'duration', sorted, color: kept(view.color), pattern: kept(view.pattern), facet: kept(view.facet) }
 }
 
 const isPeak = ({ over }: View) => Object.values(over).some((one) => one === 'max' || one === 'min')
 
-/** Whether the numbers of the colours add up: the output of two technologies does, and two cases, prices, peaks or means of a day do not. */
-export function stacks(view: View, scope: Scope): boolean {
-  const { color, over } = view
-  if (color === null || scope.entry.usual[color]?.aggregation !== 'sum' || isPeak(view)) return false
-  return over[color] === 'sum' || stepping(view, scope, color).on === null
-}
+/** The dimensions that colours and patterns tell apart at one place across. */
+const beside = ({ color, pattern }: View) => [color, pattern].filter((dim) => dim !== null)
+
+/** Whether the numbers of two labels of *dim* add up: the output of two technologies does, and two cases, prices, peaks or means of a day do not. */
+const adds = (view: View, scope: Scope, dim: string) =>
+  scope.entry.usual[dim]?.aggregation === 'sum' && !isPeak(view) && (view.over[dim] === 'sum' || stepping(view, scope, dim).on === null)
+
+/** Whether there is something to stack at each place across, and all of it adds up. */
+export const stacks = (view: View, scope: Scope): boolean => beside(view).length > 0 && beside(view).every((dim) => adds(view, scope, dim))
 
 /** Whether the colours are the parts of a whole, as the slices of a pie are. A change can be below zero, and so can a term. */
-const isWhole = (view: View, scope: Scope) => stacks(view, scope) && !view.against && !scope.entry.terms
+const isWhole = (view: View, scope: Scope) => view.color !== null && adds(view, scope, view.color) && !view.against && !scope.entry.terms
 
 /** The dimension of *view* that a map knows the places of: the one across, or else the first of its entry. */
 const placeDim = ({ x }: View, { entry, dims }: Scope) => [x, ...entry.dims].find((dim) => dim !== null && dims[dim]?.has_places) ?? null
@@ -138,15 +146,15 @@ const usually = ({ entry }: Scope, dims: string[]) => Object.fromEntries(dims.fl
 
 /** *view* as a *mark* of *x* and *color* alone. Of the rest, the cases or the first of *panels* get a panel a label, and the others are aggregated. */
 function only(view: View, scope: Scope, mark: ViewMark, x: string | null, color: string | null, panels: (string | null)[]): View {
-  const rest = [view.facet, view.color, ...across(view)].filter((dim) => dim !== null && dim !== x && dim !== color) as string[]
+  const rest = [view.facet, ...beside(view), ...across(view)].filter((dim) => dim !== null && dim !== x && dim !== color) as string[]
   const facet = [scope.compared, ...panels].find((dim) => dim !== null && rest.includes(dim)) ?? null
-  return { ...view, mark, x, color, facet, over: { ...view.over, ...usually(scope, rest.filter((dim) => dim !== facet)) } }
+  return { ...view, mark, x, color, pattern: null, facet, over: { ...view.over, ...usually(scope, rest.filter((dim) => dim !== facet)) } }
 }
 
 /** *view* on a map: a circle for each label that has a place, and the colours as its slices if they add up. Other ones get a panel each. */
 function asMap(view: View, scope: Scope): View {
   const color = view.color === null ? null : ([view.facet, view.color].findLast((dim) => isWhole({ ...view, color: dim }, scope)) ?? null)
-  return only(view, scope, 'map', placeDim(view, scope), color, [view.facet, view.color])
+  return only(view, scope, 'map', placeDim(view, scope), color, [view.facet, ...beside(view)])
 }
 
 /** Whether something can run from or to the labels of *dim*: to a place, or in parts of a whole that stand beside each other. */
@@ -181,8 +189,8 @@ export function stepping(view: View, scope: Scope, dim: string): { on: Step | nu
   const of = [...steps, ...partsOf(steps).filter(({ every }) => whole || every !== '.hour')]
   const drawn = (one: string | null) => (one === null || one === dim ? 1 : (stepping(view, scope, one).on?.points ?? labels(scope, one).length) || 1)
   const runs = view.x === dim
-  const apart = runs ? drawn(view.color) * drawn(view.facet) * (whole ? 1 : 24) : 1
-  const most = runs ? ROOM[view.mark ?? 'line'] / (whole ? 1 : drawn(view.facet)) : view.facet === dim ? APART : view.mark === 'cells' || view.mark === 'table' ? DOWN : COLOURS
+  const apart = runs ? drawn(view.color) * drawn(view.pattern) * drawn(view.facet) * (whole ? 1 : 24) : 1
+  const most = runs ? ROOM[view.mark ?? 'line'] / (whole ? 1 : drawn(view.facet)) : view.facet === dim ? APART : view.pattern === dim ? PATTERNS : view.mark === 'cells' || view.mark === 'table' ? DOWN : COLOURS
   const chosen = view.every[dim]
   const room = Math.floor(MOST / apart)
   if (chosen === '1') return { on: null, of, room, whole }
@@ -191,10 +199,18 @@ export function stepping(view: View, scope: Scope, dim: string): { on: Step | nu
   return { on, of, room, whole }
 }
 
+/** Whether *dim* can be on *channel* in *view*. Some charts have no pattern, and no chart has many. */
+export function takes(view: View, scope: Scope, dim: string, channel: Channel): boolean {
+  if (channel !== 'pattern') return true
+  const off = (one: string | null) => (one === dim ? null : one)
+  const { on } = stepping({ ...view, x: off(view.x), color: off(view.color), pattern: dim, facet: off(view.facet), sorted: view.sorted.filter((one) => one !== dim) }, scope, dim)
+  return (view.mark === null || PATTERNED.includes(view.mark)) && (on?.points ?? labels(scope, dim).length) <= PATTERNS
+}
+
 /** The marks that say something true of *view*. */
 export function marks(view: View, scope: Scope): ViewMark[] {
   const ordered = isOrdered(scope, view.x)
-  return [
+  const all: ViewMark[] = [
     ...(ordered && stacks(view, scope) ? (['area'] as const) : []),
     ...(ordered ? (['line'] as const) : []),
     ...(lasts(scope, view.x) ? (['duration'] as const) : []),
@@ -205,6 +221,7 @@ export function marks(view: View, scope: Scope): ViewMark[] {
     ...(['flows', 'sankey'] as const).filter((mark) => [view.x, view.color].every((dim) => isEnd(view, scope, mark, dim))),
     'table',
   ]
+  return view.pattern === null ? all : all.filter((mark) => PATTERNED.includes(mark))
 }
 
 const isRunning = (mark: ViewMark): mark is Running => mark === 'flows' || mark === 'sankey'
@@ -213,7 +230,8 @@ const PEAKS = 'highest and lowest values do not add up'
 
 /** Why *mark* says nothing true of *view*, in the words of its dimensions. It is asked of a mark that `marks` leaves out. */
 export function misfit(mark: ViewMark, view: View, scope: Scope): string {
-  const { x, color } = view
+  const { x, color, pattern } = view
+  if (pattern !== null && !PATTERNED.includes(mark)) return `${pattern} has a pattern`
   if (mark === 'cells') return 'nothing is on its Y axis'
   if (mark === 'days') return color === null ? `${x} has no days with hours` : `${color} is on its Y axis`
   if (mark === 'map') return scope.dims[x ?? '']?.has_places ? `${color} is no part of a whole` : `${x} has no places`
@@ -227,9 +245,9 @@ export function misfit(mark: ViewMark, view: View, scope: Scope): string {
     return isPeak(view) ? PEAKS : `what ${none} tells apart does not add up`
   }
   if (!isOrdered(scope, x)) return `${x} has no order`
-  if (color === null) return 'nothing is left to stack'
+  if (beside(view).length === 0) return 'nothing is left to stack'
   if (isPeak(view)) return PEAKS
-  return `what ${color} tells apart does not add up`
+  return `what ${beside(view).find((dim) => !adds(view, scope, dim))} tells apart does not add up`
 }
 
 /** *view* drawn as *mark*, which was asked for before, as soon as that says something true of it again. */
@@ -240,10 +258,11 @@ export function again(view: View, mark: ViewMark, scope: Scope): View {
   return marks(made, scope).includes(mark) ? settled({ ...made, mark }, scope) : view
 }
 
-/** The marks that a click can draw *view* as: those that say something true of it as it is, or once colour is free. */
+/** The marks that a click can draw *view* as: those that say something true of it as it is, or once a pattern or colour that they have no use for is free. */
 export const choices = (view: View, scope: Scope): ViewMark[] => {
-  const [now, free] = [marks(view, scope), marks({ ...view, color: null }, scope)]
-  return ORDER.filter((mark) => now.includes(mark) || (mark === 'days' && free.includes(mark)) || (mark === 'map' && placeDim(view, scope)) || (isRunning(mark) && ends(view, scope, mark)))
+  const plain = { ...view, pattern: null }
+  const [now, bare, free] = [marks(view, scope), marks(plain, scope), marks({ ...plain, color: null }, scope)]
+  return ORDER.filter((mark) => (PATTERNED.includes(mark) ? now : bare).includes(mark) || (mark === 'days' && free.includes(mark)) || (mark === 'map' && placeDim(view, scope)) || (isRunning(mark) && ends(view, scope, mark)))
 }
 
 /**
@@ -256,9 +275,9 @@ export function drawnAs(view: View, mark: ViewMark, scope: Scope, remembered: Re
   if (mark === 'map') return settled(asMap(view, scope), scope)
   if (isRunning(mark)) return settled(only(view, scope, mark, ...ends(view, scope, mark)!, [view.facet]), scope)
   if (mark !== 'days') return landed(view, { ...view, mark }, scope, remembered)
-  const [facet, other] = [view.facet, view.color].filter((dim) => dim !== null).toSorted((a, b) => Number(b === scope.compared) - Number(a === scope.compared))
-  const next: View = { ...view, mark, color: null, facet: facet ?? null, at: { ...view.at }, over: { ...view.over } }
-  if (other) leave(next, other, scope, remembered)
+  const [facet, ...others] = [view.facet, ...beside(view)].filter((dim) => dim !== null).toSorted((a, b) => Number(b === scope.compared) - Number(a === scope.compared))
+  const next: View = { ...view, mark, color: null, pattern: null, facet: facet ?? null, at: { ...view.at }, over: { ...view.over } }
+  for (const other of others) leave(next, other, scope, remembered)
   return landed(view, next, scope, remembered)
 }
 
@@ -322,13 +341,14 @@ export function arranged(scope: Scope): View {
   const color = isLevel(scope.entry) ? (compare() ?? colour()) : (colour() ?? compare())
   const facet = compare() ?? take(text().filter((dim) => size(dim) > 1 && size(dim) <= PANELS).at(-1))
   const over = usually(scope, [...free].filter((dim) => isMany(scope, dim)))
-  return settled({ show: scope.entry.table, mark: null, x: x ?? scope.compared, color, facet, sorted: [], at: {}, over, every: {}, against: null }, scope)
+  return settled({ show: scope.entry.table, mark: null, x: x ?? scope.compared, color, pattern: null, facet, sorted: [], at: {}, over, every: {}, against: null }, scope)
 }
 
 /**
  * *view* with every dimension of its entry in one place, every label one there is, and a mark that fits.
  *
  * Something has to run across. *just* is what was moved a moment ago, which is put there only where nothing else can be.
+ * What can have no pattern has a panel each, if nothing else does.
  */
 export function settled(view: View, scope: Scope, just: string | null = null): View {
   const { entry, compared, cases } = scope
@@ -337,9 +357,9 @@ export function settled(view: View, scope: Scope, just: string | null = null): V
   const next: View = { ...view, sorted: [], at: {}, over: {}, every: {} }
   const taken = new Set<string>()
   for (const channel of CHANNELS) {
-    const dim = view[channel]
-    if (dim === null || !dims.includes(dim) || taken.has(dim)) next[channel] = null
-    else taken.add(dim)
+    const dim = view[channel] ?? (channel === 'facet' ? view.pattern : null)
+    next[channel] = dim !== null && dims.includes(dim) && !taken.has(dim) && takes(view, scope, dim, channel) ? dim : null
+    if (next[channel] !== null) taken.add(next[channel])
   }
   if (view.mark === 'duration') next.sorted = [...new Set(view.sorted)].filter((dim) => entry.dims.includes(dim) && !taken.has(dim) && lasts(scope, dim))
   if (next.x === null) next.x = next.sorted.shift() ?? null
@@ -356,16 +376,16 @@ export function settled(view: View, scope: Scope, just: string | null = null): V
     else next.facet = compared
   }
   if (next.x === null) {
-    const drawn = [next.color, next.facet].filter((dim) => dim !== null && dim !== compared)
+    const drawn = [next.color, next.pattern, next.facet].filter((dim) => dim !== null && dim !== compared)
     const free = [...drawn, ...entry.dims.filter((dim) => !next.over[dim] && !drawn.includes(dim))]
     const across = free.find((dim) => dim !== just) ?? (isComparing ? compared : free[0]) ?? compared
     next.x = across
-    for (const one of ['color', 'facet'] as const) if (next[one] === across) next[one] = null
+    for (const one of ['color', 'pattern', 'facet'] as const) if (next[one] === across) next[one] = null
     delete next.at[across]
   }
   if (next.mark === 'duration' && !lasts(scope, next.x)) [next.mark, next.sorted] = ['line', []]
-  for (const dim of entry.dims) if (![next.color, next.facet, ...across(next)].includes(dim) && !next.over[dim]) held(dim)
-  const steps = [next.color, next.facet, next.x].filter((dim) => dim !== null)
+  for (const dim of entry.dims) if (!isDrawn(next, dim) && !next.over[dim]) held(dim)
+  const steps = [next.color, next.pattern, next.facet, next.x].filter((dim) => dim !== null)
   for (const dim of steps) if (view.over[dim]) next.over[dim] = view.over[dim]
   const fits = marks(next, scope)
   if (next.mark === null) {
@@ -417,7 +437,7 @@ export function held(view: View, dim: string, label: string, scope: Scope, remem
 }
 
 /** Whether *channel* has no dimension and could take one. */
-export const isFree = (view: View, channel: Channel) => view[channel] === null && !(channel === 'color' && view.mark === 'days') && !(channel === 'x' && view.sorted.length > 0)
+export const isFree = (view: View, channel: Channel) => view[channel] === null && !(channel === 'color' && view.mark === 'days') && !(channel === 'pattern' && !PATTERNED.includes(view.mark!)) && !(channel === 'x' && view.sorted.length > 0)
 
 /** *view* with all of *dim* aggregated and off the chart, or `null` where that makes no sense, as for cases. */
 export const aggregated = (view: View, dim: string, scope: Scope, remembered: Remembered = NOTHING): View | null =>
@@ -437,7 +457,7 @@ export function keeping(scope: Scope, dim: string, some: string[]): Scope {
  * back to *place*, where it was on the chart, if that is free. Else they are aggregated.
  */
 export function several(view: View, dim: string, next: Scope, remembered: Remembered = NOTHING, place: Channel | null = null): View {
-  if (!(dim in view.at)) return settled(view, next)
+  if (!(dim in view.at)) return landed(view, view, next, remembered)
   if (place && isFree(view, place)) return moved(view, dim, place, next, remembered)
   return aggregated(view, dim, next, remembered) ?? moved(view, dim, isFree(view, 'color') ? 'color' : 'facet', next, remembered)
 }
@@ -451,12 +471,12 @@ export function chosen(view: View, dim: string, some: string[], scope: Scope, re
 }
 
 /** Whether *dim* is on the chart of *view*. */
-export const isDrawn = (view: View, dim: string) => [...across(view), view.color, view.facet].includes(dim)
+export const isDrawn = (view: View, dim: string) => [...across(view), view.color, view.pattern, view.facet].includes(dim)
 
 /** *view* with *one* and *other* in each other's place on the chart, so that no third dimension moves. */
 export function traded(view: View, one: string, other: string, scope: Scope, remembered: Remembered = NOTHING): View {
   const swapped = <T extends string | null>(dim: T) => (dim === one ? other : dim === other ? one : dim) as T
-  const next: View = { ...view, x: swapped(view.x), color: swapped(view.color), facet: swapped(view.facet), sorted: view.sorted.map(swapped), at: { ...view.at }, over: { ...view.over } }
+  const next: View = { ...view, x: swapped(view.x), color: swapped(view.color), pattern: swapped(view.pattern), facet: swapped(view.facet), sorted: view.sorted.map(swapped), at: { ...view.at }, over: { ...view.over } }
   // What cannot be sorted stays out of a curve, as long as there is something left to sort.
   const sorted = view.mark === 'duration' ? across(next).filter((dim) => lasts(scope, dim)) : []
   if (sorted.length) [next.x, next.sorted] = [sorted[0]!, sorted.slice(1)]
@@ -501,22 +521,22 @@ export function tileOf(view: View, scope: Scope, title = nameOf(view.show)): Til
     if (scope.entry.dims.includes(dim) && !(dim in at) && some.some((one) => labels(scope, dim).includes(one))) at[dim] = labels(scope, dim).map((one) => typed(scope, dim, one))
   const every: Tile['every'] = {}
   const range: Tile['range'] = {}
-  const [x, color, facet] = CHANNELS.map((one) => {
+  const [x, color, pattern, facet] = CHANNELS.map((one) => {
     const dim = view[one]
     const step = dim === null ? null : stepping(view, scope, dim).on
     if (step && isPart(step)) return dim + step.every
     if (step) every[dim!] = Number(step.every) || step.every
     return dim
-  }) as [string | null, string | null, string | null]
+  }) as [string | null, string | null, string | null, string | null]
   for (const [dim, ends] of Object.entries(scope.range))
     if (scope.entry.dims.includes(dim) && !(dim in at)) range[dim] = scope.dims[dim]?.kind === 'number' ? [Number(ends[0]), Number(ends[1])] : ends
-  const mark = view.mark === 'bar' && view.color !== null && !stacks(view, scope) ? 'grouped' : view.mark === 'flows' ? 'map' : (view.mark as Exclude<ViewMark, 'duration' | 'days' | 'flows'>)
+  const mark = view.mark === 'bar' && beside(view).length > 0 && !stacks(view, scope) ? 'grouped' : view.mark === 'flows' ? 'map' : (view.mark as Exclude<ViewMark, 'duration' | 'days' | 'flows'>)
   const [cells, days, runs] = [view.mark === 'cells', view.mark === 'days', isRunning(view.mark!)]
   const sorted = view.mark === 'duration'
   const counted = across(view).flatMap((dim) => scope.dims[dim]?.counted_by ?? [])
   return {
     ...BLANK, title, show: ['dual', 'terms'].includes(kindOf(scope.entry)) ? view.show : nameOf(view.show), mark: sorted ? 'line' : days ? 'cells' : mark, duration: sorted ? across(view) : null, lasts: sorted ? counted.join(' * ') || null : null, x: sorted ? null : x, y: cells ? color : days ? `${view.x}.hour` : null, color: cells || runs ? null : color,
-    facet, to: runs ? color : null, at, range, every, over: view.over, against: view.against,
+    pattern, facet, to: runs ? color : null, at, range, every, over: view.over, against: view.against,
   } // prettier-ignore
 }
 
@@ -528,10 +548,10 @@ export function viewOf(tile: Tile, filters: Filter[], compared: string): { view:
   const days = tile.mark === 'cells' && tile.x !== null && tile.y === `${dimOf(tile.x)}.hour`
   const color = days ? null : tile.mark === 'cells' ? tile.y : (tile.to ?? tile.color)
   const every = Object.fromEntries(Object.entries(tile.every).map(([dim, one]) => [dim, String(one)]))
-  for (const column of [tile.x, color, tile.facet]) if (column?.includes('.')) every[dimOf(column)!] = column.slice(column.indexOf('.'))
+  for (const column of [tile.x, color, tile.pattern, tile.facet]) if (column?.includes('.')) every[dimOf(column)!] = column.slice(column.indexOf('.'))
   const view: View = {
     show: tile.show!, mark: tile.duration ? 'duration' : days ? 'days' : tile.mark === 'grouped' ? 'bar' : tile.mark === 'map' && tile.to ? 'flows' : (tile.mark as ViewMark), x: tile.duration?.[0] ?? dimOf(tile.x), color: dimOf(color),
-    facet: dimOf(tile.facet), sorted: tile.duration?.slice(1) ?? [], at: {}, over: tile.over, every, against: tile.against,
+    pattern: dimOf(tile.pattern), facet: dimOf(tile.facet), sorted: tile.duration?.slice(1) ?? [], at: {}, over: tile.over, every, against: tile.against,
   } // prettier-ignore
   const kept: Record<string, Cell[]> = Object.fromEntries(filters.map(({ column, chosen, options }) => [column, chosen.length < options.length ? chosen : []]))
   for (const [dim, some] of Object.entries(tile.at)) kept[dim] = [some].flat()
@@ -548,7 +568,7 @@ export function viewOf(tile: Tile, filters: Filter[], compared: string): { view:
 /** *tile* without what a filter of the dashboard decides, so that it follows the filter as the other tiles there do. */
 export function followingFilters(tile: Tile, filters: { column: string; pick: 'one' | 'many' }[]): Tile {
   const at = { ...tile.at }
-  const drawn = [...[tile.x, tile.y, tile.color, tile.facet, tile.to].map(dimOf), ...(tile.duration ?? [])]
+  const drawn = [...[tile.x, tile.y, tile.color, tile.pattern, tile.facet, tile.to].map(dimOf), ...(tile.duration ?? [])]
   for (const { column, pick } of filters)
     if (column in at && (pick === 'many' ? drawn.includes(column) : [at[column]].flat().length === 1)) delete at[column]
   return { ...tile, at }
@@ -564,7 +584,7 @@ export function viewIn(params: URLSearchParams): { view: View | null; kept: Kept
   const one = (name: string) => Object.fromEntries(group(name).map(([dim, some]) => [dim, some[0]!]))
   const mark = ORDER.find((name) => name === params.get('mark'))
   const over = Object.fromEntries(Object.entries(one('over')).filter(([, one]) => isAggregation(one))) as Record<string, Aggregation>
-  return { view: { show, mark: mark ?? null, x: params.get('x'), color: params.get('color'), facet: params.get('facet'), sorted: params.getAll('sorted'), at: one('at'), over, every: one('every'), against: params.get('against') }, kept }
+  return { view: { show, mark: mark ?? null, x: params.get('x'), color: params.get('color'), pattern: params.get('pattern'), facet: params.get('facet'), sorted: params.getAll('sorted'), at: one('at'), over, every: one('every'), against: params.get('against') }, kept }
 }
 
 export function paramsOf(view: View | null, { keep, range }: Kept, cases: string[]): Record<string, string | string[]> {

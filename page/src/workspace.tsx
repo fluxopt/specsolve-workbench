@@ -119,7 +119,7 @@ function Read({ children }: { children: ReactNode }) {
     setKept: (kept) => show(view, kept),
     setView: (next, of = scope!) => show(next, { keep: of.keep, range: of.range }, of.cases === scope!.cases ? ticked : [...of.cases, ...cases.filter((name) => name === against)]),
     linkTo: (table, some = ticked) =>
-      link('explore', '', paramsOf({ show: table, mark: null, x: null, color: null, facet: null, sorted: [], at: view?.at ?? {}, over: {}, every: {}, against }, wants.kept, some)),
+      link('explore', '', paramsOf({ show: table, mark: null, x: null, color: null, pattern: null, facet: null, sorted: [], at: view?.at ?? {}, over: {}, every: {}, against }, wants.kept, some)),
     await: (job) => void awaited.current.add(job.id),
   } // prettier-ignore
   return <Context value={workspace}>{children}</Context>

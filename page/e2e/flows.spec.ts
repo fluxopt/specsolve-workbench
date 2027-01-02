@@ -374,7 +374,7 @@ const DIMS = Object.fromEntries([dim('origin', { has_places: true }), dim('zone'
 const entryOf = (table: string, dims: string[], aggregation: Aggregation = 'sum') => ({ table, dims, usual: Object.fromEntries(dims.map((one) => [one, { aggregation, why: null }])), only: [] }) as unknown as Entry
 const SCOPE: Scope = { entry: entryOf('primal.flow', ['origin', 'zone', 'snapshot']), dims: DIMS, compared: 'scenario', cases: ['base', 'high'], keep: {}, range: {} }
 const OUTPUT: Scope = { ...SCOPE, entry: entryOf('expression.output', ['fuel', 'snapshot', 'zone']) }
-const LINE: View = { show: 'primal.flow', mark: 'line', x: 'snapshot', color: 'scenario', facet: null, sorted: [], at: {}, over: { origin: 'sum', zone: 'sum' }, every: {}, against: null }
+const LINE: View = { show: 'primal.flow', mark: 'line', x: 'snapshot', color: 'scenario', pattern: null, facet: null, sorted: [], at: {}, over: { origin: 'sum', zone: 'sum' }, every: {}, against: null }
 for (const [name, mark, before, scope, after] of [
   ['the zones run to each other, and the cases have the panels', 'flows', LINE, SCOPE, { x: 'origin', color: 'zone', facet: 'scenario', over: { snapshot: 'sum' } }],
   ['as the entry has them, whichever way they were on a heat map', 'flows', { ...LINE, mark: 'cells', x: 'zone', color: 'origin', facet: 'scenario', over: { snapshot: 'mean' } }, SCOPE, { x: 'origin', color: 'zone', facet: 'scenario', over: { snapshot: 'mean' } }],

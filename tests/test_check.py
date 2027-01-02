@@ -41,6 +41,14 @@ def test_an_axis_that_a_line_can_have(pathway, capsys, axis: str):
     assert checked(pathway({'dashboards/mine.yaml': dashboard}), capsys) == []
 
 
+@pytest.mark.parametrize(
+    'place', ['x: scenario, pattern: scenario, over: {year: sum}', 'x: year, pattern: scenario, facet: scenario']
+)
+def test_cases_in_a_pattern_that_nothing_stacks(pathway, capsys, place: str):
+    dashboard = f'title: M\ntiles: [{{title: T, show: total, mark: bar, color: generator, {place}}}]'
+    assert checked(pathway({'dashboards/mine.yaml': dashboard}), capsys) == [], 'a case has a bar or a chart of its own'
+
+
 def test_a_text_and_a_place_are_no_problem(pathway, capsys):
     tiles = '{text: "# Why", place: {left: 8}}, {title: T, view: headline, place: {left: 2, width: 10, height: 9}}'
     dashboard = f'title: M\nfilters: {{scenario: many}}\ntiles: [{tiles}]'
@@ -135,6 +143,11 @@ SHOWN = 'title: M\nfilters: {{scenario: one, year: one}}\ntiles: [{{title: T, ma
         pytest.param({'dashboards/mine.yaml': 'title: M\ntiles: [{title: T, view: capacity, mark: line, y: capacity, duration: [year]}]'}, "tiles.0: 'at', 'range', 'every', 'over', 'duration' and 'against' go with 'show'", id='tile: a duration curve of a view'),
         pytest.param({'dashboards/mine.yaml': 'title: M\ntiles: [{title: T, view: capacity, mark: line, x: year, y: mw, lines: [load]}]'}, "tiles.0: 'lines' go over the chart of an entry, so they go with 'show'", id='tile: a line over a view'),
         pytest.param({'dashboards/mine.yaml': 'title: M\ntiles: [{title: T, show: load, mark: cells, x: hour, y: day, lines: [p]}]'}, "tiles.0: a cells has no 'lines': only a bar, a line and an area can have some over them", id='tile: a line over cells'),
+        pytest.param({'dashboards/mine.yaml': 'title: M\ntiles: [{title: T, show: load, mark: cells, x: hour, y: day, pattern: scenario}]'}, "tiles.0: a cells has no 'pattern': only a bar, a line and an area can have one", id='tile: a pattern on cells'),
+        pytest.param({'dashboards/mine.yaml': 'title: M\ntiles: [{title: T, show: total, mark: line, x: year, color: scenario, pattern: tech, over: {generator: sum}}]'}, "tiles.0: pattern: total has no dimension 'tech'", id='tile: a pattern of no dimension'),
+        pytest.param({'dashboards/mine.yaml': 'title: M\ntiles: [{title: T, show: load, mark: line, color: scenario, pattern: day, duration: [hour, day], at: {year: 2045}}]'}, "tiles.0: 'day' is sorted along 'duration', so it is on no channel and not in 'over'", id='tile: a duration curve with one of its days in a pattern'),
+        pytest.param({'dashboards/mine.yaml': 'title: M\ntiles: [{title: T, show: total, mark: bar, x: year, color: generator, pattern: scenario}]'}, 'tiles.0: pattern: bars are stacked, and one scenario is an alternative to another. Put them side by side with mark: grouped, or give each scenario a chart with facet', id='tile: scenarios stacked by a pattern'),
+        pytest.param({'dashboards/mine.yaml': 'title: M\ntiles: [{title: T, show: total, mark: area, x: year, color: generator, pattern: scenario}]'}, 'tiles.0: pattern: areas are stacked, and one scenario is an alternative to another. Draw lines instead, or give each scenario a chart with facet', id='tile: scenarios stacked by the texture of an area'),
         pytest.param({'dashboards/mine.yaml': 'title: M\ntiles: [{title: T, show: load, mark: line, duration: [hour], lines: [p]}]'}, 'tiles.0: a duration curve is sorted, so nothing runs along it', id='tile: a line over a duration curve'),
         pytest.param({'dashboards/mine.yaml': LINED.format("load, {show: load, over: {hour: max}}")}, "tiles.0: lines: two are called 'load'. Give one of them a title", id='line: two of one name'),
         pytest.param({'dashboards/mine.yaml': LINED.format('load, build, total, existing')}, 'tiles.0.lines: List should have at most 3 items', id='line: a fourth'),
@@ -161,10 +174,10 @@ SHOWN = 'title: M\nfilters: {{scenario: one, year: one}}\ntiles: [{{title: T, ma
         pytest.param({'dashboards/mine.yaml': SHOWN.format('sum(existing + build)')}, "tiles.0: show: 'sum(existing + build)' reads 'existing', which each year takes from the one before it", id='expression: what a sweep hands on'),
         pytest.param({'dashboards/mine.yaml': SHOWN.format('sum(weight * p, over=day)')}, "tiles.0: nothing says what to do with 'generator'", id='expression: a dimension left open'),
         pytest.param({'views/mine.sql': 'select day from evaluate."sum(p, over=day)"'}, 'views/mine.sql: Binder Error: Referenced column "day" not found', id='view: a dimension that an expression has not'),
-        pytest.param({'dashboards/mine.yaml': 'title: M\ntiles: [{title: T, show: load, mark: line, duration: [hour], every: {hour: 6}}]'}, "tiles.0: 'every' cuts 'hour' into steps to draw, so name it as x, y, color or facet", id='tile: a duration of steps'),
+        pytest.param({'dashboards/mine.yaml': 'title: M\ntiles: [{title: T, show: load, mark: line, duration: [hour], every: {hour: 6}}]'}, "tiles.0: 'every' cuts 'hour' into steps to draw, so name it as x, y, color, pattern or facet", id='tile: a duration of steps'),
         pytest.param({'dashboards/mine.yaml': 'title: M\ntiles: [{title: T, show: p, mark: line, x: hour, y: value}]'}, "tiles.0: the value of 'p' is drawn as y, so leave y out", id='tile: an entry with its value named'),
         pytest.param({'dashboards/mine.yaml': 'title: M\ntiles: [{title: T, show: p, mark: line, x: hour, color: scenario, facet: generator, at: {year: 2030}, over: {day: sum}, every: {hour: day}}]'}, "tiles.0: every: 'hour' is a number and no time. Say how many go together, as {hour: 24}", id='tile: steps of time of a number'),
-        pytest.param({'dashboards/mine.yaml': 'title: M\ntiles: [{title: T, show: p, mark: line, x: hour, color: scenario, facet: generator, at: {year: 2030}, every: {day: 2}}]'}, "tiles.0: 'every' cuts 'day' into steps to draw, so name it as x, y, color or facet", id='tile: steps of what is not drawn'),
+        pytest.param({'dashboards/mine.yaml': 'title: M\ntiles: [{title: T, show: p, mark: line, x: hour, color: scenario, facet: generator, at: {year: 2030}, every: {day: 2}}]'}, "tiles.0: 'every' cuts 'day' into steps to draw, so name it as x, y, color, pattern or facet", id='tile: steps of what is not drawn'),
         pytest.param({'dashboards/mine.yaml': 'title: M\ntiles: [{title: T, show: p, mark: line, x: hour, color: scenario, facet: generator, at: {year: 2030}, over: {day: sum}, range: {hour: [noon, 14]}}]'}, "tiles.0: range: 'noon' is not a number, which the labels of 'hour' are", id='tile: a range of no number'),
         pytest.param({'dashboards/mine.yaml': 'title: M\ntiles: [{title: T, show: p, mark: line, x: hour, color: scenario, facet: generator, at: {year: 2030}, over: {day: sum}, range: {day: [winter, summer]}}]'}, "tiles.0: range: the labels of 'day' are names, in no order of size. Keep some of them with 'at'", id='tile: a range of names'),
         pytest.param({'dashboards/mine.yaml': 'title: M\ntiles: [{title: T, show: p, mark: line, x: hour, color: scenario, facet: generator, at: {year: 2030}, over: {day: sum}, range: {hour: [3]}}]'}, 'tiles.0.range.hour: ', id='tile: a range with one end'),

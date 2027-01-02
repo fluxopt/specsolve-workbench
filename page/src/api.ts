@@ -156,6 +156,8 @@ export interface Tile {
   x: string | null
   y: string | null
   color: string | null
+  /** The column whose labels a dash or a texture tells apart. */
+  pattern: string | null
   facet: string | null
   /** The column that has the other end of what runs from each label across. */
   to: string | null

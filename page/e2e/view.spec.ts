@@ -2,7 +2,7 @@ import { expect, test, type APIRequestContext } from '@playwright/test'
 
 import type { Dimension, Entry, Aggregation } from '../src/api'
 import { moment, stepOf } from '../src/steps'
-import { again, arranged, paramsOf, CHANNELS, choices, chosen, closer, drawnAs, isAggregable, labels, asDuration, marks, moved, followingFilters, ranged, settled, stacks, stepping, tileOf, traded, viewIn, viewOf, withTerms, without, type Scope, type View } from '../src/view'
+import { again, arranged, paramsOf, CHANNELS, choices, chosen, closer, drawnAs, isAggregable, isFree, misfit, labels, asDuration, marks, moved, followingFilters, ranged, settled, stacks, stepping, takes, tileOf, traded, viewIn, viewOf, withTerms, without, type Scope, type View } from '../src/view'
 import { toParams } from '../src/place'
 
 /** The same numbers on every run, so that a failure can be repeated. */
@@ -56,10 +56,11 @@ async function wander(request: APIRequestContext): Promise<{ wrong: string[]; ti
       const look = () => (wrong.push(...faults(view, scope)), tiles.add(JSON.stringify(tileOf(view, scope))))
       look()
       for (let step = 0; step < 30 && known.length; step++) {
-        const to = one(['x', 'color', 'facet', 'at', ...HOWS] as const)
+        const to = one(['x', 'color', 'pattern', 'facet', 'at', ...HOWS] as const)
         const dim = one(known)
         const together = HOWS.some((how) => how === to)
         if (['scenario', 'term'].includes(dim) && together) continue
+        if (to === 'pattern' && !takes(view, scope, dim, to)) continue
         const before = view
         view = moved(view, dim, to, scope)
         look()
@@ -87,7 +88,7 @@ async function wander(request: APIRequestContext): Promise<{ wrong: string[]; ti
       const any = () => ({ [one(Object.keys(dims))]: one(['2045', 'winter', 'gas', 'nonsense']) })
       for (let step = 0; step < 30; step++) {
         const [mark, how] = [one([null, 'area', 'line', 'duration', 'bar', 'cells', 'days', 'table'] as const), one(HOWS)]
-        view = settled({ show: entry.table, against: view.against, mark, x: one(some), color: one(some), facet: one(some), sorted: [one(Object.keys(dims)), one(Object.keys(dims))], at: { ...any(), ...any() }, over: { [one(Object.keys(dims))]: how }, every: { [one(['hour', 'day', 'year'])]: one(['1', '2', '6', 'day', '5']) } }, scope)
+        view = settled({ show: entry.table, against: view.against, mark, x: one(some), color: one(some), pattern: one(some), facet: one(some), sorted: [one(Object.keys(dims)), one(Object.keys(dims))], at: { ...any(), ...any() }, over: { [one(Object.keys(dims))]: how }, every: { [one(['hour', 'day', 'year'])]: one(['1', '2', '6', 'day', '5']) } }, scope)
         look()
       }
     }
@@ -123,7 +124,7 @@ const entryOf = (table: string, dims: string[], aggregation: Aggregation | null 
 const P: Scope = { entry: entryOf('primal.p', ['year', 'hour', 'generator']), dims: DIMS, compared: 'scenario', cases: ['base', 'other'], keep: {}, range: {} }
 
 test('a quantity is first drawn over its longest scale, stacked by technology, a panel a case', () => {
-  expect(arranged(P)).toEqual({ show: 'primal.p', mark: 'area', x: 'hour', color: 'generator', facet: 'scenario', sorted: [], at: { year: '2045' }, over: {}, every: {}, against: null })
+  expect(arranged(P)).toEqual({ show: 'primal.p', mark: 'area', x: 'hour', color: 'generator', pattern: null, facet: 'scenario', sorted: [], at: { year: '2045' }, over: {}, every: {}, against: null })
 })
 
 test('a price is first drawn with a line a case', () => {
@@ -233,7 +234,7 @@ test('cases side by side are never stacked, because they do not add up', () => {
 test('a view comes back from its address, and from the tile that a dashboard has of it', () => {
   const kept = { keep: { generator: ['wind', 'gas'] }, range: { hour: ['6', '17'] as [string, string] } }
   const stepped = settled({ ...arranged(P), every: { hour: '6' }, over: { hour: 'max' } }, P)
-  for (const change of [arranged(P), { ...arranged(P), against: 'low' }, moved(arranged(P), 'hour', 'sum', P), settled({ ...arranged(P), mark: 'cells' }, P), settled(asDuration({ ...arranged(P), sorted: [] }, P), P), stepped]) {
+  for (const change of [arranged(P), moved(arranged(P), 'scenario', 'pattern', P), { ...arranged(P), against: 'low' }, moved(arranged(P), 'hour', 'sum', P), settled({ ...arranged(P), mark: 'cells' }, P), settled(asDuration({ ...arranged(P), sorted: [] }, P), P), stepped]) {
     const back = viewIn(toParams(paramsOf(change, kept, P.cases)))
     expect(back).toEqual({ view: change, kept })
     const scope = { ...P, ...kept }
@@ -241,6 +242,65 @@ test('a view comes back from its address, and from the tile that a dashboard has
     expect(settled({ ...tile.view, show: change.show }, scope)).toEqual(change)
     expect([tile.cases, tile.kept]).toEqual([P.cases, kept])
   }
+})
+
+test('a pattern stacks with the colours if it adds up too, and is side by side with them if not', () => {
+  const cases = moved(arranged(P), 'scenario', 'pattern', P)
+  expect(cases, 'two cases are no parts of anything').toMatchObject({ mark: 'line', color: 'generator', pattern: 'scenario', facet: null })
+  expect(misfit('area', cases, P)).toBe('what scenario tells apart does not add up')
+  expect(tileOf(drawnAs(cases, 'bar', P), P)).toMatchObject({ mark: 'grouped', color: 'generator', pattern: 'scenario' })
+  expect(tileOf(settled({ ...cases, mark: 'bar', x: 'year', color: null }, P), P), 'and so is a pattern alone').toMatchObject({ mark: 'grouped', color: null, pattern: 'scenario' })
+  const regions = { ...P, entry: entryOf('primal.p', ['hour', 'site', 'generator']), dims: { ...DIMS, site: { ...DIMS.generator!, name: 'site' } } }
+  const parts = moved(arranged(regions), 'site', 'pattern', regions)
+  expect(parts).toMatchObject({ mark: 'area', color: 'generator', pattern: 'site', facet: 'scenario' })
+  expect(tileOf(drawnAs(parts, 'bar', regions), regions).mark).toBe('bar')
+})
+
+test('what has a pattern gets a panel each on a chart that has none, or leaves it where the panels are taken', () => {
+  const cases = moved(arranged(P), 'scenario', 'pattern', P)
+  expect(choices(cases, P)).toContain('cells')
+  expect(misfit('cells', cases, P)).toBe('scenario has a pattern')
+  for (const mark of ['cells', 'table'] as const) expect(drawnAs(cases, mark, P)).toMatchObject({ mark, color: 'generator', pattern: null, facet: 'scenario' })
+  const both = moved(moved(arranged(P), 'generator', 'pattern', P), 'year', 'color', P)
+  expect(both).toMatchObject({ color: 'year', pattern: 'generator', facet: 'scenario' })
+  expect(drawnAs(both, 'cells', P), 'all of the output, and not that of the first').toMatchObject({ pattern: null, facet: 'scenario', over: { generator: 'sum' } })
+  const alone = { ...P, cases: ['base'] }
+  const one = settled({ ...arranged(alone), color: 'year', pattern: 'generator', at: {} }, alone)
+  expect(drawnAs(one, 'cells', alone), 'and a dimension of the entry as well as the cases').toMatchObject({ pattern: null, facet: 'generator' })
+  const typical = { ...YEAR, entry: entryOf('primal.p', ['snapshot', 'hour', 'generator']) }
+  const full = settled({ ...arranged(typical), color: 'hour', pattern: 'scenario', facet: 'generator', over: { hour: 'max' }, every: { hour: '6' } }, typical)
+  expect([full.color, full.over]).toEqual(['hour', { hour: 'max' }])
+  expect(drawnAs(full, 'days', typical), 'one of three has the panels, and no peak is left of the steps').toMatchObject({ color: null, pattern: null, facet: 'scenario', over: { hour: 'sum', generator: 'sum' }, at: {} })
+  expect(again(cases, 'cells', P), 'a chart that was asked for before takes no pattern away').toBe(cases)
+  expect(isFree(both, 'pattern')).toBe(false)
+  expect(isFree(drawnAs(both, 'cells', P), 'pattern'), 'so none is offered there').toBe(false)
+})
+
+test('what has a pattern moves, and is put together, as what has a colour does', () => {
+  const cases = moved(arranged(P), 'scenario', 'pattern', P)
+  expect(traded(cases, 'scenario', 'generator', P)).toMatchObject({ color: 'scenario', pattern: 'generator' })
+  expect(settled({ ...cases, x: null, color: null, pattern: 'generator' }, P), 'it is drawn, so it goes across before what is held').toMatchObject({ x: 'generator', pattern: null })
+  const days = settled({ ...arranged(DAYS), x: 'hour', color: null, pattern: 'day', facet: 'scenario' }, DAYS)
+  expect(settled(asDuration(days, DAYS), DAYS), 'the days are sorted with their hours').toMatchObject({ sorted: ['day'], pattern: null, facet: 'scenario' })
+  const quarters = settled({ ...arranged(YEAR), x: 'bus', pattern: 'snapshot', over: { snapshot: 'max' } }, YEAR)
+  expect([quarters.pattern, quarters.over], 'the highest of every quarter').toEqual(['snapshot', { snapshot: 'max' }])
+  const tile = { ...tileOf(cases, P), at: { scenario: ['base', 'other'], year: 2045 } }
+  expect(followingFilters(tile, [{ column: 'scenario', pick: 'many' }]).at).toEqual({ year: 2045 })
+  expect(viewOf({ ...tile, pattern: 'snapshot.weekday' }, [], 'scenario').view).toMatchObject({ pattern: 'snapshot', every: { snapshot: '.weekday' } })
+})
+
+test('a pattern is for five labels at most', () => {
+  expect(takes(arranged(YEAR), YEAR, 'generator', 'pattern')).toBe(true)
+  expect(takes(arranged(YEAR), YEAR, 'bus', 'pattern'), '30 regions').toBe(false)
+  expect(takes(arranged(YEAR), YEAR, 'snapshot', 'pattern'), 'four quarters of a year').toBe(true)
+  expect(takes(arranged(YEAR), YEAR, 'bus', 'color')).toBe(true)
+  const half = { ...YEAR, range: { snapshot: ['2030-01-01', '2030-06-30'] as [string, string] } }
+  expect(takes(arranged(half), half, 'snapshot', 'pattern'), 'and two quarters, where six months would be too many').toBe(true)
+  const some = { ...YEAR, keep: { bus: ['region 0', 'region 1'] } }
+  const two = moved(arranged(some), 'bus', 'pattern', some)
+  expect([two.pattern, two.facet]).toEqual(['bus', 'scenario'])
+  const [six] = chosen(two, 'bus', Array.from({ length: 6 }, (_, at) => `region ${at}`), some)
+  expect([six.pattern, six.over], 'one more than that is added up').toEqual([null, { bus: 'sum' }])
 })
 
 const YEAR: Scope = { ...P, entry: entryOf('primal.p', ['snapshot', 'bus', 'generator']) }
@@ -263,6 +323,9 @@ test('the steps get longer with everything else that is drawn, so that the serve
   const scope = { ...YEAR, entry: entryOf('primal.p', ['snapshot', 'bus']), cases }
   const view = settled({ ...arranged(scope), x: 'snapshot', color: 'bus', facet: 'scenario' }, scope)
   expect(every(view, scope), '600 lines of 12 points').toEqual({ snapshot: 'month' })
+  const five = { ...scope, cases: cases.slice(0, 5) }
+  expect(every(settled({ ...view, facet: null }, { ...five, cases: ['case 0'] }), { ...five, cases: ['case 0'] })).toEqual({ snapshot: 'day' })
+  expect(every(settled({ ...view, pattern: 'scenario', facet: null }, five), five), 'five times as many, in patterns').toEqual({ snapshot: 'week' })
   expect(every(settled({ ...view, every: { snapshot: '1' } }, scope), scope), 'five million points are not paramsOf for').toEqual({ snapshot: 'month' })
 })
 
@@ -304,7 +367,7 @@ for (const [name, scope, against] of [
     expect(marks({ ...view, color: arranged(scope).color, facet: null }, scope)).not.toContain('map')
   })
 const PRICED: Scope = { ...PLACED, entry: { ...entryOf('dual.balance', ['snapshot', 'bus']), usual: { snapshot: { aggregation: 'mean', why: 'a price' }, bus: { aggregation: 'mean', why: 'a price' } } } }
-const PLACE = { show: 'primal.p', mark: 'line', x: 'snapshot', color: null, facet: null, sorted: [], at: {}, over: {}, every: {}, against: null } as View
+const PLACE = { show: 'primal.p', mark: 'line', x: 'snapshot', color: null, pattern: null, facet: null, sorted: [], at: {}, over: {}, every: {}, against: null } as View
 for (const [name, before, scope, after] of [
   ['a year of output becomes a pie a region', arranged(PLACED), PLACED, { x: 'bus', color: 'generator', facet: 'scenario', over: { snapshot: 'sum' }, at: {} }],
   ['prices get a panel a case, because they are no parts', arranged(PRICED), PRICED, { x: 'bus', color: null, facet: 'scenario', over: { snapshot: 'mean' }, at: {} }],
@@ -320,6 +383,8 @@ for (const [name, before, scope, after] of [
   ['all that a duration curve sorted is put together', { ...PLACE, mark: 'duration', x: 'hour', sorted: ['snapshot'], color: 'bus', at: { scenario: 'base' } }, { ...PLACED, entry: entryOf('primal.p', ['snapshot', 'hour', 'bus']) }, { x: 'bus', color: null, facet: null, over: { snapshot: 'sum', hour: 'sum' }, at: { scenario: 'base' } }],
   ['a panel keeps the mean that a reader chose', { ...PLACE, x: 'bus', color: 'snapshot', over: { snapshot: 'mean' }, at: { scenario: 'base', generator: 'wind' }, every: { snapshot: 'quarter' } }, PLACED, { x: 'bus', color: null, facet: 'snapshot', over: { snapshot: 'mean' }, at: { scenario: 'base', generator: 'wind' } }],
   ['what no math says how to put together is held', { ...PLACE, x: 'hour', color: 'bus' }, { ...PLACED, entry: entryOf('source.load', ['hour', 'bus'], null) }, { x: 'bus', color: null, facet: 'scenario', over: {}, at: { hour: '0' } }],
+  ['the slices stay the slices beside a pattern, which gets the panels', { ...PLACE, color: 'generator', pattern: 'scenario' }, PLACED, { x: 'bus', color: 'generator', pattern: null, facet: 'scenario', over: { snapshot: 'sum' }, at: {} }],
+  ['what had a pattern is put together where there is a panel each already', { ...PLACE, color: null, pattern: 'generator', facet: 'scenario' }, PLACED, { x: 'bus', color: null, pattern: null, facet: 'scenario', over: { snapshot: 'sum', generator: 'sum' }, at: {} }],
   ['of two dimensions with places, the one across stays there', { ...PLACE, x: 'generator', mark: 'bar', facet: 'scenario', over: { snapshot: 'sum', bus: 'sum' } }, { ...PLACED, dims: { ...PLACED.dims, generator: { ...DIMS.generator!, has_places: true } } }, { x: 'generator', color: null, facet: 'scenario', over: { snapshot: 'sum', bus: 'sum' }, at: {} }],
 ] as [string, View, Scope, Partial<View>][])
   test(`on a map, ${name}`, () => {

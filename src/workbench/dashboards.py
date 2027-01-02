@@ -12,7 +12,7 @@ import polars as pl
 from pydantic import ValidationError
 
 from workbench import aggregate, places, sql, terms
-from workbench.project import CHANNELS, Dashboard, Line, Project, ProjectError, Tile, is_scale, problems_of
+from workbench.project import CHANNELS, PATTERNS, Dashboard, Line, Project, ProjectError, Tile, is_scale, problems_of
 from workbench.warehouse import SECONDS, Shapes, Warehouse
 
 #: How many rows a tile may have. More than a page can draw, and a sign that the view should aggregate.
@@ -129,6 +129,15 @@ def _alternatives(tile: Tile, compared: str) -> str | None:
     if tile.mark == 'map' and tile.color == compared:
         return (
             f'color: a pie has the parts of a whole, and no {compared} is part of another. Give each a map with facet'
+        )
+    if tile.pattern == compared and tile.mark in ('bar', 'area') and compared not in (tile.x, tile.facet):
+        what, instead = {
+            'bar': ('bars', 'Put them side by side with mark: grouped'),
+            'area': ('areas', 'Draw lines instead'),
+        }[tile.mark]
+        return (
+            f'pattern: {what} are stacked, and one {compared} is an alternative to another. '
+            f'{instead}, or give each {compared} a chart with facet'
         )
     return None
 
@@ -530,6 +539,11 @@ def problem(tile: Tile, rows: pl.DataFrame) -> str | None:
         return f'There are more than {ROWS:,} rows. {rewrite}'
     if (mismatch := _mismatch(tile, rows.schema)) or tile.mark == 'table':
         return mismatch
+    if tile.pattern is not None and (many := rows[tile.pattern].n_unique()) > PATTERNS:
+        return (
+            f"pattern: '{tile.pattern}' has {many} labels here, and no more than {PATTERNS} patterns can be told apart. "
+            'Name it as color or facet, or keep fewer of them'
+        )
     drawn = value(tile, rows.schema)
     keys = [column for column in dict.fromkeys(tile.channels) if column != drawn]
     repeated = rows.select(keys).filter(rows.select(keys).is_duplicated()).sort(keys)
