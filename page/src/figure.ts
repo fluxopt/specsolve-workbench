@@ -8,66 +8,33 @@
 import font from '@fontsource-variable/instrument-sans/files/instrument-sans-latin-wght-normal.woff2?url'
 
 import { version } from '../node_modules/@tanstack/charts/package.json'
+import { version as geo } from '../node_modules/d3-geo/package.json'
+import { version as shape } from '../node_modules/d3-shape/package.json'
+import { version as topojson } from '../node_modules/topojson-client/package.json'
 import type { Cell, Labels, Row, Tile } from './api'
 import { heading, isDotted, laidOut, legendOf, measured, reachOf, shade, sizeOf, ticksOf, type Drawable, type Frame } from './chart'
+import { filled, hex, indented, inside, isName, list, literal, object, of, pairs, quoted, round } from './code'
 import { isIn } from './lines'
 import { stepOf } from './steps'
-
-/** Whether there is a file for *tile*. What stands on a map and the ribbons of a Sankey are no marks of the library, but of the page. */
-export const hasFigure = ({ mark }: Tile) => !['table', 'map', 'sankey'].includes(mark)
 
 /** More labels than this are at the end of the file, with the numbers. */
 const MANY = 40
 
-/** *css* as a light page has it, in a notation that every program reads. */
-function hex(css: string): string {
-  const probe = Object.assign(document.createElement('i'), { className: 'paper' })
-  probe.style.color = css
-  document.body.append(probe)
-  const brush = new OffscreenCanvas(1, 1).getContext('2d')!
-  brush.fillStyle = getComputedStyle(probe).color
-  probe.remove()
-  brush.fillRect(0, 0, 1, 1)
-  return `#${[...brush.getImageData(0, 0, 1, 1).data.slice(0, 3)].map((one) => one.toString(16).padStart(2, '0')).join('')}`
-}
-
-const quoted = (text: string) => (/['\\\p{C}]/u.test(text) ? JSON.stringify(text) : `'${text}'`)
-const literal = (one: Cell) => (typeof one === 'string' ? quoted(one) : String(one))
-const isName = (text: string) => /^[a-z_$][\w$]*$/i.test(text)
-const indented = (text: string) => text.replaceAll('\n', '\n  ')
-/** *parts* between two brackets, on a line of their own each where one line has no room for them. */
-function between([open, close]: string, parts: string[], space = ' '): string {
-  const line = parts.join(', ')
-  if (line.length < 110 && !line.includes('\n')) return `${open}${space}${line}${space}${close}`
-  return `${open}\n${parts.map((one) => `  ${indented(one)},\n`).join('')}${close}`
-}
-const list = (parts: string[]) => between('[]', parts, '')
-/** A list of many short things, as many in a line as there is room for. */
-function filled(parts: string[]): string {
-  const lines = ['']
-  for (const one of parts) {
-    if (lines.at(-1)!.length + one.length > 118) lines.push('')
-    lines[lines.length - 1] += `${one}, `
-  }
-  return lines.length === 1 ? `[${parts.join(', ')}]` : `[\n${lines.map((one) => `  ${one.trimEnd()}\n`).join('')}]`
-}
-/** An object of code. What is `null` is left out, and a name alone is enough for a variable of that name, or one that is spread. */
-const object = (parts: Record<string, string | null>) =>
-  between('{}', Object.entries(parts).flatMap(([name, code]) => (code === null ? [] : code === name ? [name] : [`${isName(name) ? name : quoted(name)}: ${code}`]))) // prettier-ignore
-const pairs = (some: Iterable<readonly [string, string]>) => `new Map(${filled([...some].map(([one, other]) => `[${one}, ${other}]`))})`
-const round = (one: number) => String(Math.round(one * 100) / 100)
-/** *text* in an SVG that is in a template of the file. */
-const inside = (text: string) => text.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replace(/[\\`]|\$(?=\{)/g, '\\$&')
-
 /** What a file may need, and where it is from or what it does. It has those alone that its chart names. */
 const IMPORTS: [string, string][] = [
-  ...['areaY', 'barX', 'barY', 'cell', 'defineChart', 'dot', 'group', 'lineY', 'ruleX', 'ruleY', 'text'].map((name): [string, string] => [name, `npm:@tanstack/charts@${version}`]),
+  ...['areaY', 'barX', 'barY', 'cell', 'defineChart', 'dot', 'group', 'lineY', 'link', 'rect', 'ruleX', 'ruleY', 'text'].map((name): [string, string] => [name, `npm:@tanstack/charts@${version}`]),
   ...Object.entries({ scaleBand: 'band', scaleLinear: 'linear', scaleOrdinal: 'ordinal', scalePoint: 'point', scaleUtc: 'time' }).map(([name, of]): [string, string] => [name, `npm:@tanstack/charts@${version}/scales/${of}`]),
+  ['d3Curve', `npm:@tanstack/charts@${version}/d3/shape`],
+  ['geoShape', `npm:@tanstack/charts@${version}/geo`],
+  ['sankeyDiagram', `npm:@tanstack/charts@${version}/network/sankey`],
   ['createChartScene', `npm:@tanstack/charts@${version}/scene`],
   ['renderChartSvg', `npm:@tanstack/charts@${version}/svg`],
   ['formatHex', 'npm:culori@4.0.2'],
   ['interpolate', 'npm:culori@4.0.2'],
   ['scaleSequential', 'npm:d3-scale@4.0.2'],
+  ['curveBumpX', `npm:d3-shape@${shape}`],
+  ...['geoAzimuthalEqualArea', 'geoCentroid', 'geoCircle', 'geoDistance', 'geoIdentity'].map((name): [string, string] => [name, `npm:d3-geo@${geo}`]),
+  ...['feature', 'mesh'].map((name): [string, string] => [name, `npm:topojson-client@${topojson}`]),
 ]
 const HELPERS: [string, string][] = [
   ['tick', `/** A number at an axis: in full under 10,000, and compact above. */
@@ -79,6 +46,9 @@ function quantity(value: number) {
   const digits = Number.isInteger(value) || size < 1e-9 || size >= 1000 ? 0 : size >= 10 ? 2 : size >= 1 ? 3 : 4
   return new Intl.NumberFormat('en', { minimumFractionDigits: digits, maximumFractionDigits: digits, signDisplay: 'negative' }).format(value)
 }`],
+  ['brief', `/** A number in the chart, where there is room for few digits. */
+const brief = (value: number) =>
+  new Intl.NumberFormat('en', value < 10_000 ? { maximumSignificantDigits: 4 } : { notation: 'compact', maximumFractionDigits: 1 }).format(value)`],
   ['LEVEL', `/** A line that goes up or down at one place, and is level up to the next. */
 const LEVEL = {
   line: (points: readonly (readonly [number, number])[]) => points.map(([x, y], at) => (at === 0 ? \`M\${x},\${y}\` : \`V\${y}H\${x}\`)).join(''),
@@ -96,7 +66,7 @@ const pieces = (most: number) => ({
   ['escaped', `const escaped = (text: string) => text.replaceAll('&', '&amp;').replaceAll('<', '&lt;')`],
 ] // prettier-ignore
 
-interface Asked {
+export interface Asked {
   tile: Tile
   table: Drawable
   labels: Labels
@@ -111,12 +81,14 @@ interface Asked {
 
 /** What every part of the file asks of the chart. */
 function planned({ tile: asked, table, labels, compared, drawn }: Asked) {
-  const { frame, sorted, panels } = laidOut(asked, table, labels, compared)
+  const { frame, rows, sorted, panels } = laidOut(asked, table, labels, compared)
   const { tile, columns, along, value } = frame
   const isCells = tile.mark === 'cells'
   const isBar = tile.mark === 'bar' || tile.mark === 'grouped'
   return {
     ...frame, frame, panels, isCells, isBar,
+    /** The rows as they came. */
+    unsorted: rows,
     rows: tile.facet === null ? sorted : panels.flatMap((panel) => sorted.filter((row) => row[tile.facet!] === panel)),
     /** Whether each label has a place of its own along the axis. Else it is a number, a time or a duration, which is its own place. */
     isPlaced: isCells || isBar || (columns[along] === 'text' && !tile.duration),
@@ -125,7 +97,7 @@ function planned({ tile: asked, table, labels, compared, drawn }: Asked) {
     seen: seen(drawn, frame),
   } // prettier-ignore
 }
-type Plan = ReturnType<typeof planned>
+export type Plan = ReturnType<typeof planned>
 
 const attribute = (node: Element | null, name: string) => Number(node?.getAttribute(name))
 
@@ -175,13 +147,18 @@ function seen(box: HTMLElement, frame: Frame) {
       const at = [...of.childNodes].indexOf(ramp)
       return { x: rect.x - left, y: rect.y - top, width: rect.width, height: rect.height, from: words(of, 0, at), to: words(of, at + 1, of.childNodes.length) }
     }),
+    /** What is said of sizes and of the unit, and the circle, the line or the colour that is before it. */
+    notes: [...box.querySelectorAll('.sizes > span, p.scale')].map((one) => {
+      const mark = one.querySelector('b, .dot')
+      const rect = mark?.getBoundingClientRect()
+      return { says: one.textContent!, mark: rect && { kind: mark!.className, x: rect.x - left, y: rect.y - top, width: rect.width, height: rect.height }, ...words(one, mark ? 1 : 0, one.childNodes.length) }
+    }),
   }
 }
 
 /** The row of a table by its column, as a channel of a mark: its name, where the scale has the same kind of label. */
 const text = ({ columns, rows, lines }: Plan, column: string) =>
   columns[column] === 'text' && [rows, ...lines.map((one) => one.rows)].every((some) => some.every((row) => typeof row[column] === 'string')) ? quoted(column) : `(row) => String(${of(column)})`
-const of = (column: string) => (isName(column) ? `row.${column}` : `row[${quoted(column)}]`)
 
 /** Where a row is along the axis. */
 function position(plan: Plan): string {
@@ -198,35 +175,51 @@ function banded({ frame, columns }: Plan, column: string, labels: Cell[], most: 
   return { labels: filled(labels.map((one) => quoted(String(one)))), ticks: pairs(ticks), isLong: labels.length > MANY }
 }
 
+/** How large the figure is. */
+export const sized = ({ tile, panels, seen }: Plan) => [
+  `/** The width of the figure, and the height of ${panels.length > 1 ? 'each chart in it' : 'the chart in it'}, in pixels, of which an inch has 96. */`,
+  `const [WIDTH, HEIGHT] = [${round(seen.width)}, ${round(seen.chart[1])}]`,
+  ...(tile.facet === null ? [] : ['/** How many charts are beside each other, and how far apart they are. */', `const [ACROSS, GAP] = [${seen.across}, 18]`]),
+]
+/** What it is written in. */
+export const inked = () => [
+  "const FONT = \"'Instrument Sans', Arial, Helvetica, sans-serif\"",
+  '/** The colour of the letters and the axes, of what is at the side, and of the paper. */',
+  `const [INK, FIELD, PAPER] = ['${hex('var(--ink)')}', '${hex('var(--field)')}', '${hex('var(--bg)')}']`,
+]
+/** The colours of numbers that have a shade. */
+export function ramped({ frame, low, high, around }: Plan): string[] {
+  const size = sizeOf(frame)
+  const stops = around ? [-size, -size / 2, 0, size / 2, size] : [low, (low + high) / 2, high]
+  return [
+    '/** The colours from the lowest number to the highest, and which those are. */',
+    `const COLORS = [${stops.map((one) => `'${hex(shade(frame, one))}'`).join(', ')}]`,
+    `const [LOWEST, HIGHEST] = [${(around ? [-size, size] : [low, high]).join(', ')}]`,
+  ]
+}
+export const SHADE = ['/** The colour of a number, from 0 for the lowest to 1 for the highest. */', "const ramp = interpolate(COLORS, 'oklab')", 'const shade = (share: number) => formatHex(ramp(share))', '']
+/** The label of each panel and its name. */
+export const paneled = (plan: Plan) =>
+  plan.tile.facet === null ? [] : ['/** The label of each chart, and what stands over it. */', `const PANELS: [${typesOf(plan, plan.tile.facet)}, string][] = ${list(plan.panels.map((one) => `[${literal(one)}, ${quoted(heading(plan.tile.facet!, { [plan.tile.facet!]: one }, plan.tile))}]`))}`]
+export const coloured = (colours: [string, string][]) => ['/** The colour of each label, in the order that they are drawn in. */', `const COLORS = ${pairs(colours.map(([one, css]) => [quoted(one), `'${hex(css)}'`]))}`]
+export const THEME = "{ foreground: INK, muted: INK, grid: INK, background: 'transparent' }"
+
 /** What somebody would change first, each by a name of its own. */
 function settings(plan: Plan): string[] {
-  const { frame, tile, panels, lines, kinds, colour, low, high, around, isCells, isPlaced, sideways, along, steps, down, columns, seen } = plan
-  const size = sizeOf(frame)
-  const ends = around ? [-size, size] : [low, high]
-  const stops = around ? [-size, -size / 2, 0, size / 2, size] : [low, (low + high) / 2, high]
+  const { frame, tile, lines, kinds, colour, isCells, isPlaced, sideways, along, steps, down, columns, seen } = plan
   const at = banded(plan, along, steps, sideways ? 40 : isPlaced ? 12 : 8, isPlaced ? 'STEPS' : '')
   const beside = isCells ? banded(plan, tile.y!, down, 40, 'DOWN') : null
   const series = tile.color === null || isCells ? legendOf(frame).map(({ kind }) => kind) : kinds.map(String)
   const { margin } = seen
   return [
-    `/** The width of the figure, and the height of ${panels.length > 1 ? 'each chart in it' : 'the chart in it'}, in pixels, of which an inch has 96. */`,
-    `const [WIDTH, HEIGHT] = [${round(seen.width)}, ${round(seen.chart[1])}]`,
-    ...(tile.facet === null ? [] : ['/** How many charts are beside each other, and how far apart they are. */', `const [ACROSS, GAP] = [${seen.across}, 18]`]),
+    ...sized(plan),
     '/** The room around each plot, as it is on the page. Of a side that is left out the library finds it, as for larger letters. */',
     `const MARGIN = ${object(Object.fromEntries(Object.entries(margin).map(([side, one]) => [side, round(one)])))}`,
-    "const FONT = \"'Instrument Sans', Arial, Helvetica, sans-serif\"",
-    '/** The colour of the letters and the axes, of what is at the side, and of the paper. */',
-    `const [INK, FIELD, PAPER] = ['${hex('var(--ink)')}', '${hex('var(--field)')}', '${hex('var(--bg)')}']`,
+    ...inked(),
     '',
-    ...(isCells
-      ? [
-          '/** The colours from the lowest number to the highest, and which those are. */',
-          `const COLORS = [${stops.map((one) => `'${hex(shade(frame, one))}'`).join(', ')}]`,
-          `const [LOWEST, HIGHEST] = [${ends.join(', ')}]`,
-        ]
-      : ['/** The colour of each label, in the order that they are drawn in. */', `const COLORS = ${pairs(series.map((kind) => [quoted(kind), `'${hex(colour(kind))}'`]))}`]),
+    ...(isCells ? ramped(plan) : coloured(series.map((kind) => [kind, colour(kind)]))),
     ...(lines.length > 0 ? ['/** The lines over the chart, and how each is dashed. */', `const LINES = new Map<string, string | undefined>(${list(lines.map(({ name, dash }) => `[${quoted(name)}, ${dash ? quoted(dash) : 'undefined'}]`))})`] : []),
-    ...(tile.facet === null ? [] : ['/** The label of each chart, and what stands over it. */', `const PANELS: [${typesOf(plan, tile.facet)}, string][] = ${list(panels.map((one) => `[${literal(one)}, ${quoted(heading(tile.facet!, { [tile.facet!]: one }, tile))}]`))}`]),
+    ...paneled(plan),
     ...(isPlaced ? ['/** The labels along the axis, in order, and the names of those that it has a name for. */', `const STEPS = ${at.isLong ? 'steps()' : at.labels}`] : []),
     ...(isPlaced || (columns[along] === 'number' && !tile.duration) ? [...(isPlaced ? [] : ['/** The steps that the axis has a name for. */']), `const TICKS = ${at.ticks}`] : []),
     ...(beside ? ['/** The same of the labels down the side. */', `const DOWN = ${beside.labels}`, `const DOWN_TICKS = ${beside.ticks}`] : []),
@@ -325,7 +318,7 @@ function charted(plan: Plan): string[] {
     color: isCells ? '{ scale: scaleSequential(shade).domain([LOWEST, HIGHEST]).clamp(true) }' : '{ scale: scaleOrdinal<string, string>().domain([...COLORS.keys()]).range([...COLORS.values()]) }',
     clip: String(beyond > 0),
     margin: 'MARGIN',
-    theme: "{ foreground: INK, muted: INK, grid: INK, background: 'transparent' }",
+    theme: THEME,
   })
   const crossing = tile.mark === 'area' ? crossed(plan) : []
   const amount = isName(plan.value) ? plan.value : quoted(plan.value)
@@ -347,7 +340,7 @@ function charted(plan: Plan): string[] {
   some.flatMap((row, at) => (at === 0 || ${seriesOf(plan)} !== ${seriesOf(plan).replace('row', 'some[at - 1]!')} ? [{ ...row, duration: 0 }, row] : [row]))`,
       '',
     ] : []),
-    ...(isCells ? ['/** The colour of a number, from 0 for the lowest to 1 for the highest. */', "const ramp = interpolate(COLORS, 'oklab')", 'const shade = (share: number) => formatHex(ramp(share))', ''] : []),
+    ...(isCells ? SHADE : []),
     '/** What tells a row from the others. */',
     `const key = (row: (typeof rows)[number]) => \`${plan.used.filter((one) => one !== tile.facet && one !== plan.value).map((one) => `\${${of(one)}}`).join(' ')}\``,
     '',
@@ -362,7 +355,7 @@ function charted(plan: Plan): string[] {
 }
 
 /** What stands over the charts: the title of a tile, and the legend with each part where it is on screen. */
-function headed({ frame, tile, isCells, seen }: Plan, lower: number): string[] {
+function headed({ frame, tile, isCells, isRate, seen }: Plan, lower: number): string[] {
   const at = (one: number) => round(one + lower)
   const words = (x: string, y: string, text: string) => `<text x="${x}" y="${at(Number(y))}">${text}</text>`
   const legend = seen.legend.map(({ kind, line, mark, x, y }) => {
@@ -378,11 +371,19 @@ function headed({ frame, tile, isCells, seen }: Plan, lower: number): string[] {
     `<g font-size="13" fill="${hex('var(--dim)')}">${words(from.x, from.y, '${quantity(LOWEST)}')}${words(to.x, to.y, `\${quantity(HIGHEST)}${inside(` ${frame.tile.unit}`.trimEnd())}`)}</g>`,
     `<rect x="${round(x)}" y="${at(y)}" width="${round(width)}" height="${round(height)}" rx="3" fill="url(#ramp)"/>`,
   ])
-  return [...(tile.title ? [`<text x="0" y="16" font-size="15" font-weight="600">${inside(tile.title)}</text>`] : []), ...(isCells ? scale : legend)]
+  const notes = seen.notes.map(({ says, mark, x, y }) => {
+    const [middle, size] = mark ? [`cx="${round(mark.x + mark.width / 2)}" cy="${at(mark.y + mark.height / 2)}"`, mark.width] : ['', 0]
+    const before =
+      !mark ? ''
+      : mark.kind === '' ? `<circle ${middle} r="${round(size / 2 - 0.75)}" fill="none" stroke="\${FIELD}" stroke-width="1.5"/>`
+      : `<rect x="${round(mark.x)}" y="${at(mark.y)}" width="${round(size)}" height="${round(mark.height)}" rx="${mark.kind === 'dot' ? 3 : Math.min(1, mark.height / 2)}" fill="\${${says.startsWith('below') ? 'BELOW' : 'ABOVE'}}"/>` // prettier-ignore
+    return before + words(x, y, inside(says))
+  })
+  return [...(tile.title ? [`<text x="0" y="16" font-size="15" font-weight="600">${inside(tile.title)}</text>`] : []), ...(isCells || isRate ? scale : legend), ...(notes.length > 0 ? [`<g font-size="13" fill="${hex('var(--dim)')}">${notes.join('')}</g>`] : [])]
 }
 
 /** The end of the file, which puts the charts on one sheet. */
-function sheet(plan: Plan): string[] {
+function sheet(plan: Plan, halo?: string): string[] {
   const { tile, seen } = plan
   const lower = tile.title ? 28 : 0
   const top = round(seen.top + lower)
@@ -406,7 +407,7 @@ function sheet(plan: Plan): string[] {
           `const high = ${top} + Math.ceil(PANELS.length / ACROSS) * (HEIGHT + 32) - 10`,
         ]),
     'const figure = `<svg xmlns="http://www.w3.org/2000/svg" width="${WIDTH}" height="${high}" viewBox="0 0 ${WIDTH} ${high}" font-family="${FONT}" font-size="14">',
-    "<style>@font-face { font-family: 'Instrument Sans'; font-weight: 400 700; src: url(${font()}) }</style>",
+    "<style>@font-face { font-family: 'Instrument Sans'; font-weight: 400 700; src: url(${font()}) }" + (halo ? `\n.ts-chart text { paint-order: stroke; stroke: \${${halo}}; stroke-width: 3px; stroke-linejoin: round }</style>` : '</style>'),
     '<rect width="100%" height="100%" fill="${PAPER}"/>',
     '<g fill="${INK}">${HEAD}</g>',
     '${charts}',
@@ -415,11 +416,11 @@ function sheet(plan: Plan): string[] {
   ]
 }
 
-const typesOf = ({ rows, lines }: Plan, column: string) =>
+export const typesOf = ({ rows, lines }: Pick<Plan, 'rows' | 'lines'>, column: string) =>
   [...new Set([...rows, ...lines.flatMap((one) => one.rows)].map((row) => row[column] ?? null).map((one) => (one === null ? 'null' : typeof one)))].sort().reverse().join(' | ') // prettier-ignore
 
-/** The function *name* that gives *rows* as objects, of which the file has the numbers alone. */
-function numbers(plan: Plan, rows: Row[], columns: string[]): string {
+/** What a function of the file does that gives *rows* as objects, of which the file has the numbers alone. */
+export function numbers(plan: Pick<Plan, 'rows' | 'lines'>, rows: Row[], columns: string[]): string {
   const row = (one: Row) => `    [${columns.map((column) => literal(one[column] ?? null)).join(', ')}],`
   return [
     `  const some: [${columns.map((column) => typesOf(plan, column)).join(', ')}][] = [`,
@@ -460,12 +461,28 @@ async function letters(): Promise<string> {
   return reader.result as string
 }
 
+/** What one kind of chart has in its file: what somebody would change first, the function that gives TanStack Charts one chart, and the numbers. */
+export interface Part {
+  settings: string[]
+  charted: string[]
+  appended: string[]
+  imports?: string[]
+  /** The name of the colour that is around the letters, where they stand on something. */
+  halo?: string
+}
+
 /** The chart of a tile as a file, which `uvx deno run` draws. */
 export async function figureOf(asked: Asked): Promise<string> {
   const plan = planned(asked)
-  const body = ['const rows = numbers()', '', ...charted(plan), '', ...sheet(plan), '', ...appended(plan)].join('\n')
-  const top = settings(plan).join('\n')
-  const needs = ([name]: [string, string]) => new RegExp(`\\b${name}${name === 'text' ? '\\(' : '\\b'}`).test(top + body)
+  const { mark } = plan.tile
+  const part: Part =
+    mark === 'map' ? (await import('./mapCode')).mapCode(plan, asked)
+    : mark === 'sankey' ? (await import('./sankeyCode')).sankeyCode(plan, asked)
+    : { settings: settings(plan), charted: charted(plan), appended: appended(plan) } // prettier-ignore
+  const body = ['const rows = numbers()', '', ...part.charted, '', ...sheet(plan, part.halo), '', ...part.appended].join('\n')
+  const top = part.settings.join('\n')
+  /** A word that a title may have too is needed where it is called. */
+  const needs = ([name]: [string, string]) => new RegExp(['brief', 'feature', 'link', 'mesh', 'rect', 'text'].includes(name) ? `\\b${name}\\(` : `\\b${name}\\b`).test(top + body)
   const named = IMPORTS.filter(needs)
   const from = [...new Set(named.map(([, where]) => where))].map((where) => `import { ${named.flatMap(([name, one]) => (one === where ? [name] : [])).join(', ')} } from '${where}'`)
   const comment = [asked.tile.title || 'A chart', '', 'The chart as specsolve-workbench draws it, with TanStack Charts. In the folder of this file,', '', `    uvx deno run --allow-write=. ${asked.file}`, '', `draws it as ${asked.file.replace(/ts$/, 'svg')}.`, '', ...asked.about]
@@ -474,6 +491,7 @@ export async function figureOf(asked: Asked): Promise<string> {
     ...comment.map((one) => ` * ${one.replaceAll('*/', '* /')}`.trimEnd()),
     ' */',
     ...from,
+    ...(part.imports ?? []),
     '',
     top,
     '',

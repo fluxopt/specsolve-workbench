@@ -79,7 +79,7 @@ const drawnIn = (root: Element) => {
       return [x - left, y - top, text.getComputedTextLength(), ...read(fontSize), ...read(fontWeight)]
     }
     return [...svg.querySelectorAll('path, line, rect, circle, text')]
-      .filter((one) => !one.closest('defs, [visibility="hidden"], [class*="crosshair"]'))
+      .filter((one) => !one.closest('defs, [visibility="hidden"], [class*="crosshair"], [fill-opacity="0"]'))
       .map((one) => {
         const { fill, stroke } = getComputedStyle(one)
         const lengths = one instanceof SVGTextContentElement ? written(one) : SHAPE.flatMap((name) => read(one.getAttribute(name) ?? (name === 'stroke-width' ? '1' : '')))
@@ -106,11 +106,13 @@ async function same(page: Page, tile: Locator, svg: string, title = '') {
   expect(moved(words.map(({ at }) => at), around.words.map(({ at }) => at)), 'the words, whose boxes a browser rounds').toBeLessThanOrEqual(1)
   expect(chart.flat().length, 'a chart has axes, labels and marks').toBeGreaterThan(10)
   expect(file.map((some) => some.map(({ what }) => what)), 'the same parts in the same order').toEqual(chart.map((some) => some.map(({ what }) => what)))
+  /** How far lengths may be apart, in pixels: a browser rounds those of letters by where their chart is. */
+  const most = (what: string) => (what.startsWith('text') ? 0.25 : 0.1)
   const apart = chart.flatMap((some, at) =>
     some.flatMap(({ what, lengths, colours }, nth) => {
       const other = file[at]![nth]!
       const isNear = (mine: number[], its: number[], most: number) => mine.length === its.length && mine.every((value, part) => Math.abs(value - its[part]!) <= most)
-      return isNear(lengths, other.lengths, 0.1) && isNear(colours, other.colours, 1) ? [] : [{ what, chart: { lengths, colours }, file: { lengths: other.lengths, colours: other.colours } }]
+      return isNear(lengths, other.lengths, most(what)) && isNear(colours, other.colours, 1) ? [] : [{ what, chart: { lengths, colours }, file: { lengths: other.lengths, colours: other.colours } }]
     }),
   )
   expect(apart, 'what is not where it is on the page, or not in its colour').toEqual([])
@@ -182,12 +184,71 @@ test('a dark page gives the code of a light chart, and a tile that shows its tab
   await expect(page.getByText('Show the chart of this tile in place of its table.')).toBeVisible()
 })
 
-test('a map has no code of its own, and says so', async ({ page }) => {
-  await page.goto('http://localhost:8769/#/dashboards/lines')
-  await expect(page.locator('.tile figure').first()).toBeVisible()
-  const item = (await menu(page, 'How full each line is')).getByRole('button', { name: 'Chart as TypeScript' })
-  await expect(item).toBeDisabled()
-  await expect(item).toHaveAttribute('title', 'Only a chart with axes has its code')
+/** Change the tiles of a dashboard on their way to the page. */
+const changed = (page: Page, name: string, change: (tiles: Record<string, DrawnTile>) => void) =>
+  page.route(`**/api/dashboards/${name}*`, async (route) => {
+    const response = await route.fetch()
+    const json = (await response.json()) as { tiles: DrawnTile[] }
+    change(Object.fromEntries(json.tiles.map((tile) => [tile.title, tile])))
+    await route.fulfill({ response, json })
+  })
+interface DrawnTile {
+  title: string
+  rows: Record<string, string | number>[]
+  places: Record<string, { at: Record<string, [number, number]> }>
+}
+/** Each of *titles* as a file that has run, compared with the page that is open. */
+async function compared(page: Page, info: TestInfo, ...titles: string[]) {
+  const files = []
+  for (const title of titles) {
+    await expect(page.getByRole('region', { name: title, exact: true }).first().locator('svg.ts-chart').first()).toBeVisible()
+    files.push(await saved(page, info, await menu(page, title), 'Chart as TypeScript'))
+  }
+  const drawn = await Promise.all(files.map(({ path }) => figure(path)))
+  for (const [nth, title] of titles.entries()) await test.step(title, () => same(page, page.getByRole('region', { name: title, exact: true }).first(), drawn[nth]!, title))
+  return files
+}
+
+test('a Sankey, and a map of arrows, are drawn as they are on the page', async ({ page }, info) => {
+  test.setTimeout(180_000)
+  await page.goto('http://localhost:8769/#/dashboards/lines?case=base')
+  await compared(page, info, 'How full each line is', 'Who sends to whom', 'From the fuels to the load')
+  await page.goto('http://localhost:8769/#/dashboards/overview')
+  await compared(page, info, 'What each zone sends to another')
+  await page.goto('http://localhost:8769/#/explore?show=hours%20*%20flow&mark=sankey&x=origin&color=zone&over.snapshot=sum&case=base&case=more_grid')
+  await expect(page.locator('main figure svg.ts-chart'), 'two beside each other, of which a pixel is worth the same').toHaveCount(2)
+  await page.getByRole('button', { name: 'Export' }).click()
+  const code = await saved(page, info, page.locator('.pop'), 'Chart as TypeScript')
+  await same(page, page.locator('main'), await figure(code.path), 'hours * flow')
+})
+
+test('a map of pies, and one of prices, are drawn as they are on the page', async ({ page }, info) => {
+  test.setTimeout(180_000)
+  await changed(page, 'year', ({ 'Where the energy comes from': pies }) => {
+    for (const row of pies!.rows) if (row.bus === 'Isar' || (row.bus === 'Oker' && row.tech !== 'gas')) row.value = 0
+  })
+  await page.goto('http://localhost:8766/#/dashboards/year')
+  await compared(page, info, 'Where the energy comes from', 'Price by region')
+  await expect(page.getByRole('region', { name: 'Where the energy comes from' }).locator('g.pie path'), 'four slices at eight places in two cases, and a circle where there is one part or none').toHaveCount(64)
+})
+
+test('two places of one name are two places', async ({ page }, info) => {
+  test.setTimeout(120_000)
+  await changed(page, 'lines', ({ 'How full each line is': full }) => (full!.places.zone!.at.Rhine = [20, 44]))
+  await page.goto('http://localhost:8769/#/dashboards/lines?case=base')
+  const title = 'How full each line is'
+  const tile = page.getByRole('region', { name: title, exact: true })
+  await expect(tile.locator('[data-ts-key="dots"] path'), 'nine zones, one of which is at two places').toHaveCount(10)
+  const code = await saved(page, info, await menu(page, title), 'Chart as TypeScript')
+  expect(code.text, 'the file calls each by a name of its own').toContain("['Rhine 2', [20, 44]]")
+  await same(page, tile, (await figure(code.path)).replaceAll('>Rhine 2<', '>Rhine<'), title)
+})
+
+test('a table has no code', async ({ page }) => {
+  await page.goto('/#/explore?show=expression.emissions&mark=table&x=year&color=scenario&case=base')
+  await page.getByRole('button', { name: 'Export' }).click()
+  await expect(page.locator('.pop').getByRole('button', { name: 'Numbers as CSV' })).toBeVisible()
+  await expect(page.locator('.pop').getByRole('button', { name: 'Chart as TypeScript' })).toHaveCount(0)
 })
 
 test('the explorer gives its chart as the same files, without a dashboard', async ({ page }, info) => {

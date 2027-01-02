@@ -536,7 +536,7 @@ export function TileChart({ tile: asked, table, labels, height: tall, fills, pic
 }
 
 /** Where a map looks, and what of *rows* it cannot draw: labels without a place, and in a pie a number below zero. */
-function placed({ tile, value }: Frame, rows: Row[], places: NonNullable<DrawnRows['places']>, labels: Labels) {
+export function placed({ tile, value }: Frame, rows: Row[], places: NonNullable<DrawnRows['places']>, labels: Labels) {
   const columns = [...new Set([tile.x!, tile.to ?? tile.x!])].map((column) => {
     const [{ file, at }, present] = [places[column]!, distinct(rows, column)]
     const names = present.filter((one) => !(String(one) in at)).map((one) => label(one))
@@ -555,7 +555,7 @@ function placed({ tile, value }: Frame, rows: Row[], places: NonNullable<DrawnRo
 }
 
 /** What runs in each of *panels*, and the colour of each name that something comes from. */
-function ribboned(frame: Frame, rows: Row[], panels: Cell[], labels: Labels, colors: DrawnRows['colors']) {
+export function ribboned(frame: Frame, rows: Row[], panels: Cell[], labels: Labels, colors: DrawnRows['colors']) {
   const { tile } = frame
   const found = panels.map((panel) => flowing(frame, tile.facet === null ? rows : rows.filter((row) => row[tile.facet!] === panel), labels))
   const colours = new Map(colors.map(([one, hue]) => [label(one, stepOf(tile, tile.x!)), paint(hue)]))
