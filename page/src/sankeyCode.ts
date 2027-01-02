@@ -21,13 +21,13 @@ export function sankeyCode(plan: Plan, { table, labels, drawn }: Asked): Part {
   const names = [...new Set(flows.flat().flatMap((one) => [one.from, one.to]))]
   const rooms = flows.map((some) => object(Object.fromEntries(Object.entries(roomOf(tile, some, flows, ...seen.chart)).map(([side, one]) => [side, round(one)]))))
   const isCut = [...drawn.querySelectorAll('.sankey svg text')].some((one) => one.textContent!.includes('…'))
-  const end = (side: string, column: string) => (tile.show === null ? `${of(column)}` : `\`${side} \${${of(column)}}\``)
+  const end = (side: string, column: string) => (tile.show === null ? of(column) : `\`${side} \${${of(column)}}\``)
   const [some, room] = facet === null ? ['rows', 'ROOM'] : ['some', 'ROOM.get(panel)!']
   const spec = object({
     marks: list([
       `sankeyDiagram(${object({
         nodes: `[...new Map(${some}.flatMap((row) => [[${end('from', from)}, ${of(from)}], [${end('to', to)}, ${of(to)}]] as const))].map(([id, name]) => ({ id, name }))`,
-        links: `${some}.map((row) => (${object({ from: end('from', from), to: end('to', to), amount: `${of(value)}` })}))`,
+        links: `${some}.map((row) => (${object({ from: end('from', from), to: end('to', to), amount: of(value) })}))`,
         nodeKey: "'id'", source: "'from'", target: "'to'", value: "'amount'", nodeWidth: '10', nodePadding: '14', inset: room,
         marks: `({ nodes, links }) => ${list([
           `link(links.toSorted((a, b) => b.width - a.width), ${object({
