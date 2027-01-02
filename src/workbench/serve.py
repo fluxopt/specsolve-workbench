@@ -424,7 +424,7 @@ def _project(app: FastAPI, name: str, root: Path, folder: Path, queue: Queue, dr
             'views': list(found.views),
             'dashboards': {name: one.title for name, one in found.dashboards.items()},
             'reference': found.overview.reference,
-            'colored': list(found.colors.root),
+            'colored': {column: {'named': one.named, 'scale': one.scale} for column, one in found.colors.root.items()},
         }
 
     @app.get('/api/check')
@@ -445,6 +445,12 @@ def _project(app: FastAPI, name: str, root: Path, folder: Path, queue: Queue, dr
 
     @app.put('/api/colors')
     def save_color(edited: saving.Recolored) -> dict[str, Any]:
+        with saving.SAVING:
+            saving.color(Project(root), folder, edited)
+            return saved('colors.yaml')
+
+    @app.put('/api/scales')
+    def save_scale(edited: saving.Rescaled) -> dict[str, Any]:
         with saving.SAVING:
             saving.color(Project(root), folder, edited)
             return saved('colors.yaml')

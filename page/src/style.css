@@ -22,6 +22,7 @@
   --green: light-dark(#008a17, #0aac23);
   --purple: light-dark(#6a4ce2, #9887ef);
   --red: light-dark(#ec4647, #eb6263);
+  --grey: light-dark(#8d8d88, #8a8a86);
   --flash: light-dark(#ffe9a8, #57481a);
   --ramp-low: light-dark(#cce3fd, #10294a);
   --ramp-high: light-dark(#338ced, #257de0);
@@ -265,8 +266,27 @@ button.feature:hover { background: color-mix(in srgb, var(--fill) 86%, #000); }
 .legend li > .hue { padding-right: 6px; }
 .legend li > .hue ~ :is(button, span) { padding-left: 0; }
 .legend li > button:is(:hover, [aria-expanded='true']) { background: var(--side); }
-.hues { display: grid; grid-template-columns: repeat(4, 1fr); gap: 7px; padding: 5px 10px 8px; }
-.hues button { height: 28px; border-radius: 7px; }
+.recolor { display: grid; gap: 10px; width: 306px; max-width: 100%; padding: 6px 7px; }
+.recolor > .seg button { flex: 1 1 auto; text-align: center; }
+.recolor > .seg button, .recolor .alike { overflow: hidden; text-overflow: ellipsis; }
+.recolor form { position: static; display: flex; align-items: center; gap: 7px; margin: 0; padding: 0; border: 0; }
+.recolor form label { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex: 1; }
+.recolor form input { width: 92px; }
+.recolor form input[type='color'] { flex: none; width: 34px; height: 30px; padding: 2px; }
+.recolor .alike { margin: 0; color: var(--amber); font-weight: 400; }
+.recolor > button { margin: -4px -8px; }
+.recolor > button, .scales button { padding: 6px 8px; border-radius: 6px; }
+.recolor > button:is(:hover, :focus-visible), .scales button:is(:hover, :focus-visible) { background: var(--side); }
+.scales { display: grid; }
+.scales button { display: grid; grid-template-columns: 96px minmax(0, 1fr); align-items: center; width: 100%; min-height: 32px; }
+.scales button[aria-pressed='true'] { background: var(--wash); font-weight: 600; }
+.scales span { display: flex; gap: 2px; }
+.scales i { flex: 1; height: 15px; border-radius: 3px; }
+.scales summary { padding: 7px 8px; border-radius: 6px; cursor: pointer; }
+.scales summary:hover { background: var(--side); }
+.scales p { margin: 8px 8px 2px; }
+.hues { display: grid; grid-template-columns: repeat(9, 1fr); gap: 6px; }
+.hues button { height: 27px; border-radius: 6px; }
 .hues button[aria-pressed='true'] { box-shadow: 0 0 0 2px var(--bg), 0 0 0 4px var(--ink); }
 .hues button:hover { filter: brightness(1.08); }
 .scale { display: flex; align-items: center; gap: 8px; color: var(--dim); font-size: 13px; margin: 0 0 6px; }

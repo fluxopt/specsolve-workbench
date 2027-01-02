@@ -25,8 +25,8 @@ export interface Project {
   dashboards: Record<string, string>
   /** The case that the others are compared with, if the project names one. */
   reference: string | null
-  /** The columns whose labels have colours in `colors.yaml`. */
-  colored: string[]
+  /** What `colors.yaml` has of each column that is in it: the colour of labels by their name, and the scale of the others. */
+  colored: Record<string, { named: Record<string, string>; scale: string | null }>
 }
 
 /** The labels to solve of each dimension that is not solved whole. */
@@ -122,10 +122,8 @@ export interface Entry {
   /** What a balance adds up, in order, once it is solved, each with its colour. */
   terms: Colours | null
 }
-/** The colour of each label. One that is `null` or not in it is grey. */
+/** The colour of each label, as `paint` takes it. One that is `null` or not in it is grey. */
 export type Colours = Record<string, string | null>
-/** The colours that a label can have, as `Color` of `project.py` has them, in the order in which they are given out. */
-export const HUES = ['blue', 'orange', 'teal', 'yellow', 'pink', 'green', 'purple', 'red']
 export interface Dimension {
   name: string
   kind: Kind
@@ -614,9 +612,12 @@ export const useSql = () => useMutation({ mutationFn: (query: { sql: string; til
 
 export const useSaveSolving = () =>
   useSend((solving: Pick<Solving, 'digest' | 'arguments'>) => call<{ digest: string }>('solving', post(solving, 'PUT')), () => refreshAfter('solving'))
-/** Give a label another colour, or `null` for an automatic one for all of its column, in the file as it is now. */
+/** Give a label another colour, or `null` for an automatic one, in the file as it is now. */
 export const useRecolor = () =>
   useSend((edited: { column: string; label: string; color: string | null; chart: string; shown: Record<string, string> }) => call<{ digest: string | null }>('colors', post(edited, 'PUT')), () => refreshAfter('project', 'dashboard', 'tile'))
+/** Draw all labels of a column in another scale, or for `null` in an automatic one. */
+export const useRescale = () =>
+  useSend((edited: { column: string; scale: string | null }) => call<{ digest: string | null }>('scales', post(edited, 'PUT')), () => refreshAfter('project', 'dashboard', 'tile'))
 /** Solve each of *selects* on its own, one after another. */
 export const useSolve = () => useSend((selects: Select[]) => Promise.all(selects.map((select) => call<Job>('jobs', post({ select })))), () => reread('jobs'))
 export const useCancel = () => useSend((job: number) => call<void>(`jobs/${job}`, { method: 'DELETE' }), () => reread('jobs'))

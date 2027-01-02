@@ -10,9 +10,9 @@ import pytest
 from conftest import ask, git, serving, solve, write
 
 from workbench import Project, changes, dashboards, entries, redrawn
-from workbench.palette import Palette
+from workbench.palette import MANY, Palette, _woven
 from workbench.project import COLORS, Tile
-from workbench.runs import cases
+from workbench.runs import cases, labels_of
 from workbench.warehouse import Warehouse
 
 NONE = {'colors.yaml': None}
@@ -68,7 +68,8 @@ def test_a_ninth_label_is_grey(regions):
     ('column', 'labels', 'colors'),
     [
         pytest.param('source', ['gas', 'wind'], {'gas': 'teal', 'wind': 'blue'}, id='that of the dimension, by the name'),
-        pytest.param('source', ['2035', 'load'], {'2035': 'orange', 'load': 'blue'}, id='one that nobody named too'),
+        pytest.param('source', ['summer', 'load'], {'summer': 'teal', 'load': 'orange'}, id='one that nobody named too'),
+        pytest.param('source', ['2035', 'load'], {'2035': 'blues 1/4', 'load': 'orange'}, id='a step of a scale'),
         pytest.param('source', ['winter', 'wind'], {'wind': 'blue', 'winter': 'orange'}, id='a name of the file comes first'),
         pytest.param('source', ['a', 'b', 'gas'], {'a': 'blue', 'b': 'orange', 'gas': 'teal'}, id='the others by their place'),
         pytest.param('generator', ['solar', 'wind', 'gas', 'sun'], {'solar': 'yellow', 'wind': 'blue', 'gas': 'teal', 'sun': 'orange'}, id='what a view adds to a dimension'),
@@ -119,8 +120,11 @@ CHAIN = [*'abcdefg', 'gas', 'solar', 'wind']
     ('tile', 'labels', 'rows', 'colors'),
     [
         pytest.param({'mark': 'bar', 'x': 'x', 'y': 'y', 'color': 'up'}, {'up': [False, True]}, [], [(False, 'blue'), (True, 'red')], id='a yes and a no'),
-        pytest.param({'mark': 'bar', 'x': 'x', 'y': 'y', 'color': 'day'}, {}, [date(2031, 1, 1), None, date(2030, 1, 1), date(2031, 1, 1)], [(date(2030, 1, 1), 'blue'), (date(2031, 1, 1), 'orange')], id='steps of a time in their order'),
-        pytest.param({'mark': 'bar', 'x': 'x', 'y': 'y', 'color': 'size'}, {}, [2.5, 1.0, 0.5], [(0.5, 'blue'), (1.0, 'red'), (2.5, 'teal')], id='a step by its name'),
+        pytest.param({'mark': 'bar', 'x': 'x', 'y': 'y', 'color': 'day'}, {}, [date(2031, 1, 1), None, date(2030, 1, 1), date(2031, 1, 1)], [(date(2030, 1, 1), 'blues 0/2'), (date(2031, 1, 1), 'blues 1/2')], id='steps of a time in their order'),
+        pytest.param({'mark': 'bar', 'x': 'x', 'y': 'y', 'color': 'size'}, {}, [2.5, 1.0, 0.5], [(0.5, 'blues 0/3'), (1.0, 'red'), (2.5, 'blues 2/3')], id='a step by its name'),
+        pytest.param({'mark': 'bar', 'x': 'x', 'y': 'y', 'color': 'mw'}, {}, [2.0, 1.0], [(1.0, 'viridis 0/2'), (2.0, 'viridis 1/2')], id='steps of the scale in the file'),
+        pytest.param({'mark': 'bar', 'x': 'x', 'y': 'y', 'color': 'mwh'}, {}, [2.0, 1.0], [(1.0, 'blue'), (2.0, 'orange')], id='or in no scale'),
+        pytest.param({'mark': 'sankey', 'x': 'kind', 'to': 'target', 'y': 'mwh'}, {'kind': [*'abcdefghijkl']}, [], [(one, f'set2 {at}/12') for at, one in enumerate('abcdefgh')], id='a long chain in a set of colours'),
         pytest.param({'mark': 'bar', 'x': 'x', 'y': 'y'}, {}, [], [], id='no column'),
         pytest.param({'mark': 'cells', 'x': 'x', 'y': 'y', 'color': 'mw'}, {}, [1.0, 2.0], [], id='a number has a shade'),
         pytest.param({'mark': 'sankey', 'x': 'source', 'to': 'target', 'y': 'mwh'}, {'source': CHAIN}, [], [('gas', 'teal'), ('solar', 'yellow'), ('wind', 'blue')], id='a long chain has those of the file'),
@@ -133,7 +137,9 @@ CHAIN = [*'abcdefg', 'gas', 'solar', 'wind']
 def test_what_a_chart_is_drawn_in(pathway, tile: dict, labels: dict, rows: list, colors: list):
     found = palette(
         pathway(
-            {'colors.yaml': 'generator: {solar: yellow, wind: blue, gas: teal}\nup: {"true": red}\nsize: {1.0: red}'}
+            {
+                'colors.yaml': 'generator: {solar: yellow, wind: blue, gas: teal}\nup: {"true": red}\nsize: {1.0: red}\nmw: viridis\nmwh: distinct\nkind: set2'
+            }
         )
     )
     column = tile.get('color') or 'x'
@@ -187,9 +193,9 @@ def test_the_terms_of_before_can_be_of_a_dimension_that_is_gone(dispatch):
     solve(project, None, runs=project.root / 'runs')
     warehouse = Warehouse(project, project.root / 'runs')
     terms = warehouse.terms('balance')
-    assert warehouse.palette.of_terms(terms) == {'coal': 'blue', 'gas': 'red', 'load': 'field'}
+    assert warehouse.palette.of_terms(terms) == {'coal': 'blue', 'gas': 'red', 'load': 'grey'}
     old = [replace(one, dim=one.dim and 'plant') for one in terms]
-    assert warehouse.palette.of_terms(old) == {'coal': 'blue', 'gas': 'orange', 'load': 'field'}
+    assert warehouse.palette.of_terms(old) == {'coal': 'blue', 'gas': 'orange', 'load': 'grey'}
 
 
 def test_a_change_is_drawn_in_the_colours_of_now(dispatch):
@@ -217,3 +223,102 @@ def test_a_change_is_drawn_in_the_colours_of_now(dispatch):
     )['tiles']  # fmt: skip
     of = [[dict(tile[side]['colors']) for side in ('before', 'now')] for tile in found]
     assert of == [[{'coal': 'blue', 'gas': 'green'}] * 2, [{'gas ran': 'blue', 'coal ran': 'orange'}] * 2]
+
+
+@pytest.mark.parametrize(
+    ('colors', 'given'),
+    [
+        pytest.param('{}', ['blues 0/4', 'blues 1/4', 'blues 2/4', 'blues 3/4'], id='from light to dark by itself'),
+        pytest.param('year: viridis', ['viridis 0/4', 'viridis 1/4', 'viridis 2/4', 'viridis 3/4'], id='in another scale'),
+        pytest.param('year: distinct', ['blue', 'orange', 'teal', 'yellow'], id='or each in a colour of its own'),
+        pytest.param('year: {2035: red}', ['blues 0/4', 'red', 'blues 2/4', 'blues 3/4'], id='a name moves no other'),
+        pytest.param('year: {2035: red, else: greys}', ['greys 0/4', 'red', 'greys 2/4', 'greys 3/4'], id='beside a scale'),
+        pytest.param('year: {2035: blue, else: distinct}', ['orange', 'blue', 'teal', 'yellow'], id='beside no scale'),
+    ],
+)  # fmt: skip
+def test_labels_with_an_order(pathway, colors: str, given: list[str]):
+    found = palette(pathway({'colors.yaml': colors}))
+    assert [found.given['year'][one] for one in ('2030', '2035', '2040', '2045')] == given
+    has_scale = '/' in given[0]
+    assert found.of('year', ['2035', 'all'])['all'] == (None if has_scale else 'pink'), 'a total is no step of a scale'
+
+
+@pytest.mark.parametrize(
+    ('colors', 'given'),
+    [
+        pytest.param('generator: set1', ['set1 0/3', 'set1 1/3', 'set1 2/3'], id='a dimension'),
+        pytest.param('generator: {wind: blue, else: greys}', ['greys 0/3', 'blue', 'greys 2/3'], id='of which one stands out'),
+        pytest.param('scenario: blues', ['blues 0/5', 'blues 1/5', 'blues 2/5'], id='the cases'),
+        pytest.param('time: viridis', ['viridis 0/3', 'viridis 1/3', 'viridis 2/3'], id='a column of a view'),
+    ],
+)  # fmt: skip
+def test_a_scale_for_labels_without_an_order(pathway, colors: str, given: list[str]):
+    (column,) = colors.partition(':')[:1]
+    labels = {'generator': ['solar', 'wind', 'gas'], 'scenario': ['base', 'carbon_cap', 'cheap_solar']}
+    some = labels.get(column, ['a', 'b', 'c'])
+    assert [*palette(pathway({'colors.yaml': colors})).of(column, some).values()] == given
+
+
+def test_the_labels_that_a_set_of_colours_is_too_short_for_are_grey(regions):
+    found = palette(regions({'colors.yaml': 'bus: accent'})).given['bus']
+    assert [*found.values()] == [*(f'accent {at}/10' for at in range(8)), None, None], 'accent has eight'
+
+
+def test_a_scale_has_a_step_for_every_label(regions):
+    found = palette(regions({'colors.yaml': 'bus: blues'})).given['bus']
+    assert [*found.values()] == [f'blues {at}/10' for at in range(10)], 'and not for the first eight alone'
+
+
+def test_what_is_compared_is_told_apart_though_it_has_an_order(pathway):
+    project = pathway({'colors.yaml': None, 'dashboards/overview.yaml': 'compare: year'})
+    assert [*palette(project).given['year'].values()] == ['pink', 'green', 'purple', 'red']
+    write(project.root, {'colors.yaml': 'year: blues'})
+    assert palette(Project(project.root)).given['year']['2045'] == 'blues 3/4', 'unless the file says so'
+
+
+def test_the_other_end_of_a_line_has_the_scale_of_the_dimension(dispatch):
+    model = dispatch({}).root.joinpath('spec.yaml').read_text()
+    alias = model.replace('site: {dtype: str}', 'site: {dtype: str, ordered: true}\n          to_site: {alias: site}')
+    steps = lambda colors: palette(dispatch({'spec.yaml': alias, 'colors.yaml': colors})).given['to_site']  # noqa: E731
+    assert steps(None) == {'north': 'blues 0/2', 'south': 'blues 1/2'}, 'which has an order, and so has its alias'
+    assert steps('site: reds') == {'north': 'reds 0/2', 'south': 'reds 1/2'}
+    assert steps('site: reds\nto_site: greens') == {'north': 'greens 0/2', 'south': 'greens 1/2'}
+
+
+@pytest.mark.parametrize(
+    ('labels', 'older', 'both'),
+    [
+        pytest.param('2030 2040 2050', '2030 2035 2045 2050', '2030 2035 2040 2045 2050', id='numbers by their size'),
+        pytest.param('9 10', '8 11', '8 9 10 11', id='and not by their digits'),
+        pytest.param('3 1', '3 2 1', '3 2 1', id='unless they go down'),
+        pytest.param('2030-01 2030-03', '2030-01 2030-02 2030-04', '2030-01 2030-02 2030-03 2030-04', id='dates too'),
+        pytest.param('low high', 'low mid high top', 'low mid high top', id='names after the one they follow'),
+        pytest.param('low high', 'none low', 'none low high', id='or first'),
+        pytest.param('high low', 'high top low', 'high top low', id='though some are in the order of the letters'),
+        pytest.param('', '2 1', '2 1', id='none now'),
+    ],
+)
+def test_a_label_of_an_older_run_has_a_step_at_its_place(dispatch, labels: str, older: str, both: str):
+    """A step after the last would be the darkest, and 2035 would look later than 2050."""
+    assert _woven(labels.split(), older.split()) == both.split()
+
+
+def test_the_steps_of_a_scale_are_those_of_every_run(dispatch):
+    model = dispatch({}).root.joinpath('spec.yaml').read_text()
+    ordered = {'spec.yaml': model.replace('unit: {dtype: str}', 'unit: {dtype: str, ordered: true}')}
+    project = ask(dispatch(ordered).root, impossible=None)
+    solve(project, None, runs=project.root / 'runs')
+    units = (project.root / 'data' / 'units.csv').read_text().replace('coal', 'sun')
+    project = write(project.root, {'data/units.csv': units})
+    assert palette(project).given['unit'] == {'coal': 'blues 0/3', 'gas': 'blues 1/3', 'sun': 'blues 2/3'}
+
+
+def test_a_dimension_of_very_many_labels_has_its_steps_in_the_charts_alone(regions):
+    found = palette(regions({'colors.yaml': 'snapshot: viridis\nbus: blues'}))
+    assert len(labels_of(regions({}), 'snapshot')) > MANY and found.given['snapshot'] == {}
+    assert found.of('snapshot', ['a', 'b']) == {'a': 'viridis 0/2', 'b': 'viridis 1/2'}
+
+
+def test_the_hours_of_a_day_go_from_light_to_dark(regions):
+    found = palette(regions({}))
+    assert found.of('snapshot.hour', ['0', '1', '2']) == {'0': 'blues 0/3', '1': 'blues 1/3', '2': 'blues 2/3'}
