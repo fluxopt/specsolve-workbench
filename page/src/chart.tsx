@@ -33,7 +33,7 @@ import { flowing, thick, type Flow } from './flows'
 import { label, plural, quantity, tick } from './format'
 import { isIn, linesOver, withSteps, type Line } from './lines'
 import { useSize } from './parts'
-import { dashOf, patternsOf, Swatch, textureOf, Textures } from './patterns'
+import { dashOf, patternsFor, patternsOf, Swatch, textureOf, Textures } from './patterns'
 import { moment, stepOf } from './steps'
 import { nameOf } from './view'
 
@@ -206,7 +206,8 @@ function framed(tile: Tile, { columns, duration_unit, is_rate: isRate = false, d
   const coloured = tile.color !== null && tile.mark !== 'cells'
   const colours = new Map(colors.map(([one, hue]) => [String(one), hue]))
   const kinds = coloured ? ordered(rows, tile.color!, labels) : []
-  const patterns = tile.pattern === null ? new Map<string, number>() : patternsOf(ordered(rows, tile.pattern, labels), labels[tile.pattern])
+  const patterned = tile.pattern === null ? [] : ordered(rows, tile.pattern, labels)
+  const patterns = patternsOf(patterned, labels[tile.pattern ?? ''] ?? patterned, patternsFor(tile.mark === 'line'))
   const place = (row: Row) => (coloured ? kinds.indexOf(row[tile.color!] ?? null) : 0) * patterns.size + [...patterns.keys()].indexOf(String(row[tile.pattern ?? '']))
   const series = new Map(rows.map((row) => [seriesOf(tile, value, row), row]))
   const frame = {
@@ -537,6 +538,11 @@ export function TileChart({ tile: asked, table, labels, height: tall, fills, pic
           {plural(frame.beyond, 'number')} {frame.beyond === 1 ? 'is' : 'are'} beyond the {tile.mark === 'cells' ? 'colours' : 'axis'}. The table has all of them.
         </p>
       )}
+      {areAlike(frame) && (
+        <p className="note warning">
+          {frame.patterns.size} labels of {tile.pattern} share {patternsFor(tile.mark === 'line')} {tile.mark === 'line' ? 'dashes' : 'textures'}, so some look the same. The table tells them apart.
+        </p>
+      )}
       {map?.nowhere.map(({ file, names }) => (
         <p key={file} className="note warning">
           {listing(names)} {names.length === 1 ? 'has' : 'have'} no place in {file}, and {names.length === 1 ? 'is' : 'are'} in the table alone.
@@ -709,6 +715,13 @@ function Legend({ frame: { tile, value, kinds: colours, colour, patterns, id, li
       ))}
     </ul>
   )
+}
+
+/** Whether two labels have the same pattern, and neither a colour nor a place of their own. */
+function areAlike({ tile, along, patterns, colour }: Frame): boolean {
+  if (tile.pattern === along || tile.pattern === tile.facet) return false
+  const looks = [...patterns].map(([one, pattern]) => `${pattern} ${tile.pattern === tile.color ? colour(one) : ''}`)
+  return new Set(looks).size < looks.length
 }
 
 /** Which pattern is which, in no colour where the colours say something else. */

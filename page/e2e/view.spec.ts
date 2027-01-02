@@ -60,7 +60,7 @@ async function wander(request: APIRequestContext): Promise<{ wrong: string[]; ti
         const dim = one(known)
         const together = HOWS.some((how) => how === to)
         if (['scenario', 'term'].includes(dim) && together) continue
-        if (to === 'pattern' && !takes(view, scope, dim, to)) continue
+        if (to === 'pattern' && !takes(view, to)) continue
         const before = view
         view = moved(view, dim, to, scope)
         look()
@@ -289,18 +289,12 @@ test('what has a pattern moves, and is put together, as what has a colour does',
   expect(viewOf({ ...tile, pattern: 'snapshot.weekday' }, [], 'scenario').view).toMatchObject({ pattern: 'snapshot', every: { snapshot: '.weekday' } })
 })
 
-test('a pattern is for five labels at most', () => {
-  expect(takes(arranged(YEAR), YEAR, 'generator', 'pattern')).toBe(true)
-  expect(takes(arranged(YEAR), YEAR, 'bus', 'pattern'), '30 regions').toBe(false)
-  expect(takes(arranged(YEAR), YEAR, 'snapshot', 'pattern'), 'four quarters of a year').toBe(true)
-  expect(takes(arranged(YEAR), YEAR, 'bus', 'color')).toBe(true)
+test('any column can have a pattern, and a time has steps that there are enough patterns for', () => {
+  expect(moved(arranged(YEAR), 'bus', 'pattern', YEAR), '30 regions, as they can have colours').toMatchObject({ pattern: 'bus', at: {}, over: {} })
   const half = { ...YEAR, range: { snapshot: ['2030-01-01', '2030-06-30'] as [string, string] } }
-  expect(takes(arranged(half), half, 'snapshot', 'pattern'), 'and two quarters, where six months would be too many').toBe(true)
-  const some = { ...YEAR, keep: { bus: ['region 0', 'region 1'] } }
-  const two = moved(arranged(some), 'bus', 'pattern', some)
-  expect([two.pattern, two.facet]).toEqual(['bus', 'scenario'])
-  const [six] = chosen(two, 'bus', Array.from({ length: 6 }, (_, at) => `region ${at}`), some)
-  expect([six.pattern, six.over], 'one more than that is added up').toEqual([null, { bus: 'sum' }])
+  expect(every(settled({ ...arranged(half), mark: 'bar', x: 'bus', color: null, pattern: 'snapshot' }, half), half), 'six months in eight textures').toEqual({ snapshot: 'month' })
+  const swept = { ...half, entry: entryOf('primal.p', ['year', 'snapshot']) }
+  expect(every(settled({ ...arranged(swept), mark: 'line', x: 'year', color: null, pattern: 'snapshot' }, swept), swept), 'and two quarters, because there are five dashes').toEqual({ snapshot: 'quarter' })
 })
 
 const YEAR: Scope = { ...P, entry: entryOf('primal.p', ['snapshot', 'bus', 'generator']) }

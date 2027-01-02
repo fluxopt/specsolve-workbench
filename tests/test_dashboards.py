@@ -88,23 +88,6 @@ def test_numbers_that_would_be_drawn_as_one_are_refused(pathway, solved, more: s
         assert message in tile['problem']
 
 
-def test_a_pattern_of_more_labels_than_can_be_told_apart_is_refused(pathway, solved):
-    """Two labels with the same dash would look like one, and a filter that keeps fewer of them draws the chart."""
-    _, runs = solved
-    project = pathway({
-        'dashboards/mine.yaml': """
-            title: Mine
-            filters: {hour: many}
-            tiles:
-              - {title: Load, show: load, mark: line, x: year, pattern: hour, at: {scenario: base, day: winter}}
-            """,
-    })  # fmt: skip
-    (all_of_them,), (five,) = read(project, runs)['tiles'], read(project, runs, hour=['1', '2', '3', '4', '5'])['tiles']
-    assert "'hour' has 24 labels here, and no more than 5 patterns can be told apart" in all_of_them['problem']
-    assert five['rows'].height == 5 * 4, 'a number for each hour that is kept, and each year'
-    assert read(project, runs)['labels']['hour'] == [*range(24)], 'every label has its place, drawn or not'
-
-
 def test_a_tile_with_a_problem_leaves_the_others_alone(pathway, solved):
     _, runs = solved
     project = pathway({

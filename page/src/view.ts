@@ -7,6 +7,7 @@
  * scale with more labels than a chart has room for is drawn in steps, such as days.
  */
 import type { Aggregation, Cell, Dimension, Entry, Filter, Tile } from './api'
+import { patternsFor } from './patterns'
 import { finer, isPart, partsOf, stepsOf, within, type Step } from './steps'
 
 /** A tile that says nothing yet. */
@@ -63,10 +64,8 @@ export interface Scope extends Kept {
 const TERM = 'term'
 const ORDER: ViewMark[] = ['area', 'line', 'duration', 'bar', 'cells', 'days', 'map', 'flows', 'sankey', 'table']
 const COLOURS = 8
-/** How many labels a pattern can tell apart, as the server says of a tile. */
-const PATTERNS = 5
-/** The marks with a line to dash, or with an area or a bar that can have a texture. */
-const PATTERNED: ViewMark[] = ['area', 'line', 'duration', 'bar']
+/** The marks with a line to dash, or with an area or a bar that can have a texture, and how many patterns each has. */
+const PATTERNS: Partial<Record<ViewMark, number>> = { area: patternsFor(false), line: patternsFor(true), duration: patternsFor(true), bar: patternsFor(false) }
 const PANELS = 4
 /** How many steps of a scale fit where, by the mark for what runs across. */
 const ROOM: Record<ViewMark, number> = { area: 800, line: 800, duration: Infinity, cells: 370, days: 370, map: 370, flows: 370, sankey: 370, table: 370, bar: 60 }
@@ -190,7 +189,7 @@ export function stepping(view: View, scope: Scope, dim: string): { on: Step | nu
   const drawn = (one: string | null) => (one === null || one === dim ? 1 : (stepping(view, scope, one).on?.points ?? labels(scope, one).length) || 1)
   const runs = view.x === dim
   const apart = runs ? drawn(view.color) * drawn(view.pattern) * drawn(view.facet) * (whole ? 1 : 24) : 1
-  const most = runs ? ROOM[view.mark ?? 'line'] / (whole ? 1 : drawn(view.facet)) : view.facet === dim ? APART : view.pattern === dim ? PATTERNS : view.mark === 'cells' || view.mark === 'table' ? DOWN : COLOURS
+  const most = runs ? ROOM[view.mark ?? 'line'] / (whole ? 1 : drawn(view.facet)) : view.facet === dim ? APART : view.pattern === dim ? PATTERNS[view.mark ?? 'line']! : view.mark === 'cells' || view.mark === 'table' ? DOWN : COLOURS
   const chosen = view.every[dim]
   const room = Math.floor(MOST / apart)
   if (chosen === '1') return { on: null, of, room, whole }
@@ -199,13 +198,8 @@ export function stepping(view: View, scope: Scope, dim: string): { on: Step | nu
   return { on, of, room, whole }
 }
 
-/** Whether *dim* can be on *channel* in *view*. Some charts have no pattern, and no chart has many. */
-export function takes(view: View, scope: Scope, dim: string, channel: Channel): boolean {
-  if (channel !== 'pattern') return true
-  const off = (one: string | null) => (one === dim ? null : one)
-  const { on } = stepping({ ...view, x: off(view.x), color: off(view.color), pattern: dim, facet: off(view.facet), sorted: view.sorted.filter((one) => one !== dim) }, scope, dim)
-  return (view.mark === null || PATTERNED.includes(view.mark)) && (on?.points ?? labels(scope, dim).length) <= PATTERNS
-}
+/** Whether the mark of *view* has a use for *channel*. Only some have a pattern. */
+export const takes = ({ mark }: View, channel: Channel) => channel !== 'pattern' || mark === null || mark in PATTERNS
 
 /** The marks that say something true of *view*. */
 export function marks(view: View, scope: Scope): ViewMark[] {
@@ -221,7 +215,7 @@ export function marks(view: View, scope: Scope): ViewMark[] {
     ...(['flows', 'sankey'] as const).filter((mark) => [view.x, view.color].every((dim) => isEnd(view, scope, mark, dim))),
     'table',
   ]
-  return view.pattern === null ? all : all.filter((mark) => PATTERNED.includes(mark))
+  return view.pattern === null ? all : all.filter((mark) => mark in PATTERNS)
 }
 
 const isRunning = (mark: ViewMark): mark is Running => mark === 'flows' || mark === 'sankey'
@@ -231,7 +225,7 @@ const PEAKS = 'highest and lowest values do not add up'
 /** Why *mark* says nothing true of *view*, in the words of its dimensions. It is asked of a mark that `marks` leaves out. */
 export function misfit(mark: ViewMark, view: View, scope: Scope): string {
   const { x, color, pattern } = view
-  if (pattern !== null && !PATTERNED.includes(mark)) return `${pattern} has a pattern`
+  if (pattern !== null && !(mark in PATTERNS)) return `${pattern} has a pattern`
   if (mark === 'cells') return 'nothing is on its Y axis'
   if (mark === 'days') return color === null ? `${x} has no days with hours` : `${color} is on its Y axis`
   if (mark === 'map') return scope.dims[x ?? '']?.has_places ? `${color} is no part of a whole` : `${x} has no places`
@@ -262,7 +256,7 @@ export function again(view: View, mark: ViewMark, scope: Scope): View {
 export const choices = (view: View, scope: Scope): ViewMark[] => {
   const plain = { ...view, pattern: null }
   const [now, bare, free] = [marks(view, scope), marks(plain, scope), marks({ ...plain, color: null }, scope)]
-  return ORDER.filter((mark) => (PATTERNED.includes(mark) ? now : bare).includes(mark) || (mark === 'days' && free.includes(mark)) || (mark === 'map' && placeDim(view, scope)) || (isRunning(mark) && ends(view, scope, mark)))
+  return ORDER.filter((mark) => (mark in PATTERNS ? now : bare).includes(mark) || (mark === 'days' && free.includes(mark)) || (mark === 'map' && placeDim(view, scope)) || (isRunning(mark) && ends(view, scope, mark)))
 }
 
 /**
@@ -358,7 +352,7 @@ export function settled(view: View, scope: Scope, just: string | null = null): V
   const taken = new Set<string>()
   for (const channel of CHANNELS) {
     const dim = view[channel] ?? (channel === 'facet' ? view.pattern : null)
-    next[channel] = dim !== null && dims.includes(dim) && !taken.has(dim) && takes(view, scope, dim, channel) ? dim : null
+    next[channel] = dim !== null && dims.includes(dim) && !taken.has(dim) && takes(view, channel) ? dim : null
     if (next[channel] !== null) taken.add(next[channel])
   }
   if (view.mark === 'duration') next.sorted = [...new Set(view.sorted)].filter((dim) => entry.dims.includes(dim) && !taken.has(dim) && lasts(scope, dim))
@@ -437,7 +431,7 @@ export function held(view: View, dim: string, label: string, scope: Scope, remem
 }
 
 /** Whether *channel* has no dimension and could take one. */
-export const isFree = (view: View, channel: Channel) => view[channel] === null && !(channel === 'color' && view.mark === 'days') && !(channel === 'pattern' && !PATTERNED.includes(view.mark!)) && !(channel === 'x' && view.sorted.length > 0)
+export const isFree = (view: View, channel: Channel) => view[channel] === null && !(channel === 'color' && view.mark === 'days') && takes(view, channel) && !(channel === 'x' && view.sorted.length > 0)
 
 /** *view* with all of *dim* aggregated and off the chart, or `null` where that makes no sense, as for cases. */
 export const aggregated = (view: View, dim: string, scope: Scope, remembered: Remembered = NOTHING): View | null =>
@@ -457,7 +451,7 @@ export function keeping(scope: Scope, dim: string, some: string[]): Scope {
  * back to *place*, where it was on the chart, if that is free. Else they are aggregated.
  */
 export function several(view: View, dim: string, next: Scope, remembered: Remembered = NOTHING, place: Channel | null = null): View {
-  if (!(dim in view.at)) return landed(view, view, next, remembered)
+  if (!(dim in view.at)) return settled(view, next)
   if (place && isFree(view, place)) return moved(view, dim, place, next, remembered)
   return aggregated(view, dim, next, remembered) ?? moved(view, dim, isFree(view, 'color') ? 'color' : 'facet', next, remembered)
 }

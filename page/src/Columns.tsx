@@ -98,12 +98,11 @@ const spotOf = ({ dim, channel }: DOMStringMap): Spot => (dim ? { dim } : { chan
 function pulled(view: View, scope: Scope, remembered: Remembered, from: Spot, to: Spot): View | null {
   if ('dim' in from && 'dim' in to) {
     const next = traded(view, from.dim, to.dim, scope, remembered)
-    if (view.pattern !== null && next.pattern === null) return null
     return [from.dim, to.dim].every((dim) => wordsOf(next, scope, dim) !== wordsOf(view, scope, dim)) ? next : null
   }
   if ('channel' in from && 'channel' in to) return null
   const [dim, channel] = 'dim' in from ? [from.dim, (to as { channel: Channel }).channel] : [(to as { dim: string }).dim, from.channel]
-  return isAlone(view, dim) || !takes(view, scope, dim, channel) ? null : moved(view, dim, channel, scope, remembered)
+  return isAlone(view, dim) ? null : moved(view, dim, channel, scope, remembered)
 }
 
 interface Pull {
@@ -299,7 +298,7 @@ function Ways({ dim, scope, view, moves }: { dim: string; scope: Scope; view: Vi
       </Way>
       {!isOne && (
         <Way title="As" name={`${dim} as`} note={off ? undefined : `${dim === scope.compared ? 'Cases' : 'Terms'} are never aggregated. Choose one alone to take them off the chart.`}>
-          {CHANNELS.filter((one) => takes(view, scope, dim, one)).map((one) => {
+          {CHANNELS.filter((one) => takes(view, one)).map((one) => {
             const next = channel === one ? view : moved(view, dim, one, scope, remembered)
             return <Option key={one} words={feature(view, one)} on={channel === one} pick={() => turn(next)} small={channel === one ? '' : other(next)} icon />
           })}
@@ -402,7 +401,7 @@ function Unused({ channel, dims, scope, view, moves }: { channel: Channel; dims:
           <>
             <p>{words}: which column?</p>
             {dims.map((dim) => (
-              <button key={dim} disabled={isAlone(view, dim) || !takes(view, scope, dim, channel)} onClick={() => (close(), moves.turn(moved(view, dim, channel, scope, moves.remembered)))}>
+              <button key={dim} disabled={isAlone(view, dim)} onClick={() => (close(), moves.turn(moved(view, dim, channel, scope, moves.remembered)))}>
                 <code>{dim}</code> <small>{wordsOf(view, scope, dim)}</small>
               </button>
             ))}

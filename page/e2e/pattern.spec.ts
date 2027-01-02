@@ -69,7 +69,7 @@ for (const [mark, tile, drawn] of [
     const textured = await shapes(page, /^url\(#.*-1\)$/)
     expect(textured, 'one for each colour').toHaveLength(drawn)
     for (const one of textured) expect(coloured).toContain(one)
-    await expect(page.locator('pattern')).toHaveCount(4)
+    await expect(page.locator('pattern')).toHaveCount(7)
   })
 
 const COST = { title: 'Cost', view: 'cost_parts', mark: 'bar', x: 'cost', y: 'scenario', pattern: 'part' }
@@ -123,7 +123,7 @@ test('a picture of the tile has the texture', async ({ page, request }) => {
   expect(textured / whole, 'three of the four bars have something left out').toBeLessThan(0.9)
 })
 
-test('the explorer puts a column in a pattern, where there are few enough labels', async ({ page }) => {
+test('the explorer puts a column in a pattern, on a chart that has some', async ({ page }) => {
   await page.goto('/#/explore?show=primal.total&mark=line&x=year&color=generator&facet=scenario&case=base&case=carbon_cap')
   await expect(page.locator('main figure')).toHaveCount(2)
   await put(page, 'scenario', 'scenario as', 'Pattern')
@@ -140,23 +140,35 @@ test('the explorer puts a column in a pattern, where there are few enough labels
   await expect(row(page, 'scenario as').getByRole('button')).toHaveText([/^X axis/, /^Y axis/, /^Panels/])
 })
 
-test('ten regions take no pattern, by the menu or by a pull', async ({ page }) => {
-  await page.goto('http://localhost:8766/#/explore?show=primal.p&mark=line&x=snapshot&color=tech&pattern=scenario&over.bus=sum&case=base&case=dear_gas')
-  await expect(legend(page, 'scenario')).toHaveText(['base', 'dear_gas'])
-  const url = page.url()
-  await open(page, 'bus')
-  await expect(row(page, 'bus as').getByRole('button')).toHaveText([/^X axis/, /^Colour/, /^Panels/, 'Not on the chart'])
-  await page.keyboard.press('Escape')
-  await pull(page, feature(page, 'scenario'), column(page, 'bus'))
-  await expect(feature(page, 'scenario')).toContainText('Pattern')
-  expect(page.url(), 'the cases stay where they are').toBe(url)
-  await page.getByRole('button', { name: 'Take scenario off the chart' }).click()
-  const off = page.url()
+test('with more regions than patterns they start again, and the chart warns of it', async ({ page }) => {
+  await page.goto('http://localhost:8766/#/explore?show=primal.p&mark=line&x=snapshot&color=tech&pattern=scenario&over.bus=sum&case=base')
+  await expect(page.locator('main figure')).toHaveCount(1)
   await pull(page, page.locator('.unused[data-channel="pattern"]'), column(page, 'bus'))
-  expect(page.url(), 'nor by a pull of the pattern').toBe(off)
-  await page.getByRole('button', { name: 'Pattern: no column' }).click()
-  await expect(page.locator('.pop').getByRole('button', { name: /^bus/ })).toBeDisabled()
-  await expect(page.locator('.pop').getByRole('button', { name: /^scenario/ })).toBeEnabled()
+  await expect(feature(page, 'bus')).toContainText('Pattern')
+  await expect(legend(page, 'bus')).toHaveCount(10)
+  const dashed = await legend(page, 'bus').locator('path').evaluateAll((all) => all.map((one) => one.getAttribute('stroke-dasharray')))
+  expect(dashed.slice(5), 'the sixth is as the first').toEqual(dashed.slice(0, 5))
+  expect(new Set(dashed).size).toBe(5)
+  await expect(page.getByText('10 labels of bus share 5 dashes, so some look the same. The table tells them apart.')).toBeVisible()
+})
+
+for (const [name, tile, words] of [
+  ['more hours than textures', { mark: 'bar', show: 'weight * load', x: 'year', pattern: 'hour', at: { scenario: 'base', day: 'winter' } }, '24 labels of hour share 8 textures'],
+  ['more grey labels than textures', { mark: 'bar', show: 'weight * load', x: 'year', color: 'hour', pattern: 'hour', at: { scenario: 'base', day: 'winter' } }, '24 labels of hour share 8 textures'],
+  ['twelve hours, of which eight have a colour', { mark: 'bar', show: 'weight * load', x: 'year', color: 'hour', pattern: 'hour', range: { hour: [0, 11] }, at: { scenario: 'base', day: 'winter' } }, null],
+  ['hours that have a panel each', { mark: 'bar', show: 'load', x: 'year', facet: 'hour', pattern: 'hour', range: { hour: [0, 9] }, at: { scenario: 'base', day: 'winter' } }, null],
+  ['hours that have a bar each', { mark: 'bar', show: 'load', x: 'hour', pattern: 'hour', at: { scenario: 'base', day: 'winter', year: 2045 } }, null],
+] as const)
+  test(`a tile ${words ? 'warns' : 'does not warn'} of labels that look the same: ${name}`, async ({ page, request }) => {
+    await dashboard(page, request, `same-${name.replaceAll(/\W+/g, '-')}`, { title: 'Load', ...tile }, '?case=base')
+    await expect(legend(page, 'hour').first()).toBeVisible()
+    if (words) await expect(page.locator('.note.warning')).toContainText(`${words}, so some look the same`)
+    else await expect(page.locator('.note.warning')).toHaveCount(0)
+  })
+
+test('a colour of the same name at the other end tells no two textures apart', async ({ page, request }) => {
+  await dashboard(page, request, 'ends', { title: 'Room', show: 'room', mark: 'grouped', x: 'scenario', color: 'origin', pattern: 'zone' }, '?case=base', 'http://localhost:8769')
+  await expect(page.locator('.note.warning')).toContainText('9 labels of zone share 8 textures, so some look the same')
 })
 
 test('a table has a row for each two labels that there is a number of', async ({ page, request }) => {
@@ -166,9 +178,9 @@ test('a table has a row for each two labels that there is a number of', async ({
   await expect(page.locator('.grid tbody th'), 'there is no line from Ebro to Elbe').toHaveText(['Rhine, Elbe', 'Rhine, Seine', 'Ebro, Seine'])
 })
 
-test('a label has the pattern of its place, and one beyond the fifth has one that is free', () => {
+test('a label has the pattern of its place, one beyond the last has one that is free, and then they start again', () => {
   const every = ['a', 'b', 'c', 'd', 'e', 'f', 'g']
-  expect([...patternsOf(['b', 'd'], every)]).toEqual([['b', 1], ['d', 3]])
-  expect([...patternsOf(['f', 'a', 'c'], every)], 'which leaves the others theirs').toEqual([['f', 1], ['a', 0], ['c', 2]])
-  expect([...patternsOf([2030, 2040])], 'without an order of their own, as they come').toEqual([['2030', 0], ['2040', 1]])
+  expect([...patternsOf(['b', 'd'], every, 5)]).toEqual([['b', 1], ['d', 3]])
+  expect([...patternsOf(['f', 'a', 'c'], every, 5)], 'which leaves the others theirs').toEqual([['f', 1], ['a', 0], ['c', 2]])
+  expect([...patternsOf(every, every, 5).values()], 'the sixth is as the first').toEqual([0, 1, 2, 3, 4, 0, 1])
 })

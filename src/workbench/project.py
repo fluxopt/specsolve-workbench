@@ -68,8 +68,6 @@ type Color = Literal['blue', 'orange', 'teal', 'yellow', 'pink', 'green', 'purpl
 COLORS: tuple[Color, ...] = get_args(Color.__value__)
 #: The keys of a tile that name a column to draw by.
 CHANNELS = ('x', 'y', 'color', 'pattern', 'facet', 'to')
-#: How many labels ``pattern`` can tell apart. The page has as many dashes and textures.
-PATTERNS = 5
 
 
 class ProjectError(Exception):
@@ -254,8 +252,8 @@ class Tile(_File):
     and lies on its side where ``y`` is text, ``grouped`` puts it side by side,
     and ``cells`` gives each x and y a colour by the number in ``color``.
     ``pattern`` tells its labels apart as ``color`` does, by how a line is dashed or
-    by the texture of an area and of bars, so a chart can have both. It has up to
-    five labels. ``facet`` repeats the chart per label.
+    by the texture of an area and of bars, so a chart can have both.
+    ``facet`` repeats the chart per label.
 
     With ``view``, the columns are the view's. With ``show``, an entry such as
     ``p`` or ``dual.balance``, they are its dimensions and the column of the
