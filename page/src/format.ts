@@ -1,4 +1,4 @@
-import type { Cell, Kind, Row } from './api'
+import type { Cell, DrawnTile, Kind, Row } from './api'
 
 const compactFormat = new Intl.NumberFormat('en', { notation: 'compact', maximumFractionDigits: 1, signDisplay: 'negative' })
 const fixed = [0, 1, 2, 3, 4].map(
@@ -31,6 +31,9 @@ const isNoise = (value: number) => Math.abs(value) < 1e-9
 
 /** A unit as a reader sees it. That of a count or a ratio, which is 1, is no word. */
 export const inUnit = (unit: string | null | undefined) => (unit && unit !== '1' ? unit : '')
+
+/** *tile* in the unit that it names, or else in the one that the spec gives it. */
+export const withUnit = (tile: DrawnTile): DrawnTile => ('problem' in tile ? tile : { ...tile, unit: tile.unit || inUnit(tile.derived_unit) })
 
 export const quantity = (value: number) =>
   fixed[Number.isInteger(value) || isNoise(value) ? 0 : digits(Math.abs(value))]!.format(value)

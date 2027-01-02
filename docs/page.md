@@ -54,11 +54,12 @@ duplicates, describes or removes it, and sets the ends of its axis, its unit, an
 the largest comes first. *Undo* takes back every step, *Redo* does it again, and nothing
 is in the file until it is saved. A phone has the tiles under each other, in the order of the file.
 
-The same menu gives the numbers of a tile as CSV, with every digit they have, and the
-tile as a PNG for a slide. *Show YAML* has the lines of the file that the tile is, with
-the line they start on, to copy to another dashboard or to hand to an agent. Of a tile that is
-not saved yet it has what a save would write. The menu of the dashboard prints all of it on one
-sheet, which the browser also saves as a PDF.
+The same menu gives the numbers of a tile as CSV, with every digit they have, the
+tile as a PNG for a slide, and [the code of its chart](#a-figure-for-a-paper). *Export* on
+Explore gives the same three of a chart that is on no dashboard. *Show YAML* has the lines of
+the file that the tile is, with the line they start on, to copy to another dashboard or to
+hand to an agent. Of a tile that is not saved yet it has what a save would write. The menu of
+the dashboard prints all of it on one sheet, which the browser also saves as a PDF.
 
 ## Solve
 
@@ -102,6 +103,54 @@ a line is, or what more of it would be worth, does not add up. Those arrows have
 and all one width. *Sankey* draws the same as ribbons, and also what has no place on a map,
 such as which technology supplies which region. On both, a column is *From* one end or *To*
 the other.
+
+## A figure for a paper
+
+*Chart as TypeScript* gives a chart as one file, which has its numbers in it. It is the code
+that the page draws it with, for [TanStack Charts](https://tanstack.com/charts/v1/docs/reference/chart-spec),
+and it draws the same chart. It needs [uv](https://docs.astral.sh/uv/) and nothing else, not the
+workbench either:
+
+```bash
+uvx deno run --allow-write=. standing-capacity.ts
+```
+
+That writes `standing-capacity.svg` beside the file. What a journal asks for is at the top, and is
+changed there:
+
+```ts
+const [WIDTH, HEIGHT] = [974, 233]
+const MARGIN = { top: 9.75, right: 4, bottom: 21.8, left: 49.59 }
+const COLORS = new Map([['solar', '#f2a600'], ['wind', '#257de0'], ['gas', '#00b894']])
+const AXIS = {
+  line: { strokeOpacity: 0.28, strokeWidth: 1 },
+  ticks: { size: 4, padding: 4, line: { strokeOpacity: 0.28, strokeWidth: 1 } },
+  tickLabels: { fontSize: 11, fontWeight: 400, opacity: 0.68, rotate: 0 },
+}
+```
+
+The marks and scales follow, and each takes every option that the library has:
+
+```ts
+defineChart({
+  marks: [
+    barY(some, { key, x: (row) => String(row.year), y: 'value', color: 'generator', z: 'generator', maxThickness: 40, radius: { end: 4, stack: 'outer' } }),
+    ruleY([0], { stroke: FIELD }),
+  ],
+  // ...
+})
+```
+
+The room around the chart and the place of its legend are numbers from the page. With larger letters,
+take a side out of `MARGIN` and the `offset` out of a label, and the library finds the room itself.
+
+The first lines of the file say where the numbers are from: the project, what is shown, how it was
+aggregated, and the run of each case. The packages have a fixed version, so a later one does not
+change the figure. The colours are the light ones, also from a dark page.
+
+The file is a copy. A later solve does not change it, and it changes no dashboard. A map, a Sankey
+and a table have none. Keep it out of the folder of a JavaScript project, where Deno looks for the
+packages in that project.
 
 ## What it writes
 

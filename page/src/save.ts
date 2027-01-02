@@ -1,4 +1,4 @@
-/** A tile as a file for somewhere else: its numbers as CSV, and what is on screen as a picture. */
+/** A tile as a file for somewhere else: its numbers as CSV, what is on screen as a picture, and the code of `figure.ts`. */
 import type { Cell, Table } from './api'
 import { desktop } from './desktop'
 import { slug } from './format'
@@ -13,7 +13,7 @@ export const csv = ({ columns, rows }: Table) => {
   return [names.map(quoted), ...rows.map((row) => names.map((name) => quoted(row[name])))].map((line) => `${line.join(',')}\r\n`).join('')
 }
 
-const fileName = (title: string, kind: string) => `${slug(title) || 'tile'}.${kind}`
+export const fileName = (title: string, kind: string) => `${slug(title) || 'tile'}.${kind}`
 
 function offer(blob: Blob, name: string) {
   const url = URL.createObjectURL(blob)
@@ -23,11 +23,13 @@ function offer(blob: Blob, name: string) {
 
 export const saveNumbers = (title: string, table: Table) => offer(new Blob(['\ufeff', csv(table)], { type: 'text/csv' }), fileName(title, 'csv'))
 
+export const saveCode = (title: string, code: string) => offer(new Blob([code], { type: 'text/plain' }), fileName(title, 'ts'))
+
 /** The tile as it is on screen, at twice its size, without what is only there to change it. */
 export async function savePicture(title: string, tile: HTMLElement) {
   const { domToBlob } = await import('modern-screenshot')
   const filter = (node: Node) => !(node instanceof Element && node.matches('.tile header > :not(.title), .ts-chart-tooltip'))
-  offer(await domToBlob(tile, { scale: 2, filter }), fileName(title, 'png'))
+  offer(await domToBlob(tile, { scale: 2, filter, backgroundColor: getComputedStyle(document.body).backgroundColor }), fileName(title, 'png'))
 }
 
 /** Print *part* of the page as it is on screen, on one sheet that is as large as it, and 8 px longer, since a browser that rounds would start a second. */
