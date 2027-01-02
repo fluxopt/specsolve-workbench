@@ -62,6 +62,16 @@ const time = (value: Cell | undefined) => new Date(moment(value))
 /** Every *n*th label, so that at most *most* are left to print. */
 const thinned = <T,>(labels: T[], most: number) => labels.filter((_, at) => at % Math.ceil(labels.length / most) === 0)
 
+/** The labels of *column* that are printed beside an axis, at most *most* of them, each by its name there. */
+export function ticksOf({ tile, columns }: Pick<Frame, 'tile' | 'columns'>, column: string, labels: Cell[], most: number): Map<string, string> {
+  const every = stepOf(tile, column)
+  if (columns[column] === 'time' && labels.length > 40) return calendar(labels, every)
+  return new Map(thinned(labels, every === '.hour' ? 8 : most).map((one) => [String(one), label(one, every)]))
+}
+
+/** What the axis of the number says: the unit, or the column of a view that has none. */
+export const measured = ({ tile, value }: Pick<Frame, 'tile' | 'value'>) => [tile.against && 'change', tile.unit || (tile.show === null && value)].filter(Boolean).join(', ')
+
 const months = new Intl.DateTimeFormat('en', { month: 'short', timeZone: 'UTC' })
 
 /** Where the months of a long row of *steps* start, or its years, by the name of each, January being its year. A week is of the month that has most of it, but for the last, whose days the data may not have. */
@@ -170,7 +180,7 @@ function axis(tile: Tile, low: number, high: number): [number, number] {
   return [from ?? (to === null || low < to ? low : to - Math.abs(to || 1)), to ?? (from === null || high > from ? high : from + Math.abs(from || 1))]
 }
 
-function framed(tile: Tile, { columns, duration_unit, is_rate: isRate = false, drawn_lines, colors }: Charted['table'], every: Row[], labels: Labels, compared: string): { frame: Frame; rows: Row[] } {
+function framed(tile: Tile, { columns, duration_unit, is_rate: isRate = false, drawn_lines, colors }: Drawable, every: Row[], labels: Labels, compared: string): { frame: Frame; rows: Row[] } {
   const sideways = isBar(tile) && columns[tile.y!] !== 'number'
   const value = measure(tile, columns)
   const along = sideways ? tile.y! : tile.x!
@@ -290,18 +300,17 @@ function define(frame: Frame, rows: Row[], panel: Cell, plot: Plot) {
     clip: frame.beyond > 0,
   }
   const band = (labels: Cell[], most: number, column = along) => {
-    const every = stepOf(tile, column)
-    const starts = columns[column] === 'time' && labels.length > 40 ? calendar(labels, every) : null
+    const named = ticksOf(frame, column, labels, most)
     return {
       scale: scaleBand<string>()
         .domain(labels.map(String))
         .padding(tile.mark === 'cells' ? 0 : 0.25),
-      axis: { ticks: { values: starts ? [...starts.keys()] : thinned(labels.map(String), every === '.hour' ? 8 : most), format: (one: string) => starts?.get(one) ?? label(one, every) } },
+      axis: { ticks: { values: [...named.keys()], format: (one: string) => named.get(one)! } },
     }
   }
   const baseline = { stroke: 'var(--field)' }
   const gap = { stroke: 'var(--bg)', strokeWidth: 2 }
-  const axis = { label: [...(tile.against ? ['change'] : []), tile.unit || (tile.show === null ? value : '')].filter(Boolean).join(', ') || undefined, ticks: { format: tick } }
+  const axis = { label: measured(frame) || undefined, ticks: { format: tick } }
 
   /** The axis of the number, out to a round one but for an end that the tile sets. */
   const amounts = (from: number, to: number) => {
@@ -423,9 +432,20 @@ interface Plot {
   width: number
 }
 
+export type Drawable = Table & Pick<DrawnRows, 'duration_unit' | 'is_rate' | 'places' | 'colors' | 'drawn_lines'>
+
+/** What is drawn of a tile: its rows that have a finite number, as they came and *sorted* as they are drawn, and how many have none, which are *left* out. */
+export function laidOut(asked: Tile, table: Drawable, labels: Labels, compared: string) {
+  const tile = drawn(asked)
+  const finite = table.rows.filter((row) => typeof row[measure(tile, table.columns)] === 'number')
+  const { frame, rows } = framed(tile, table, finite, labels, compared)
+  const panels: Cell[] = tile.facet === null ? [null] : ordered(rows, tile.facet, labels)
+  return { frame, rows, sorted: sort(rows, frame), panels, left: table.rows.length - finite.length }
+}
+
 interface Charted {
   tile: Tile
-  table: Table & Pick<DrawnRows, 'duration_unit' | 'is_rate' | 'places' | 'colors' | 'drawn_lines'>
+  table: Drawable
   labels: Labels
   height?: number
   /** Whether it takes the height that its box has, and how low the box may be: as it *wants* to be, or the *least* that can be read. */
@@ -440,14 +460,11 @@ interface Charted {
 export function TileChart({ tile: asked, table, labels, height: tall, fills, pick, zoom }: Charted) {
   const { compared } = use(ProjectContext)
   const drawing = useMemo(() => {
-    const tile = drawn(asked)
-    const finite = table.rows.filter((row) => typeof row[measure(tile, table.columns)] === 'number')
-    const { frame, rows } = framed(tile, table, finite, labels, compared)
-    const sorted = sort(rows, frame)
-    const panels = tile.facet === null ? [null] : ordered(rows, tile.facet, labels)
+    const { frame, rows, sorted, panels, left } = laidOut(asked, table, labels, compared)
+    const { tile } = frame
     return {
       frame,
-      left: table.rows.length - finite.length,
+      left,
       map: tile.mark === 'map' ? placed(frame, rows, table.places ?? {}, labels) : null,
       sankey: tile.mark === 'sankey' ? ribboned(frame, rows, panels, labels, table.colors) : null,
       panels: panels.map((panel) => {
@@ -613,7 +630,8 @@ function sort(rows: Row[], { tile, along, steps, kinds }: Frame): Row[] {
   return rows.map((row) => [place(row), row] as const).sort((a, b) => a[0] - b[0]).map(([, row]) => row)
 }
 
-function heightOf({ tile, sideways, steps, down, kinds }: Frame, panels: number, tall = 280): number {
+/** How high a panel is where nothing else decides it, in pixels, *tall* being the height of one chart alone. */
+export function heightOf({ tile, sideways, steps, down, kinds }: Frame, panels: number, tall = 280): number {
   if (sideways) {
     const least = tile.mark === 'grouped' ? Math.max(34, kinds.length * 20) : 34
     return 48 + steps.length * Math.max(least, Math.min(60, (tall - 48) / steps.length))

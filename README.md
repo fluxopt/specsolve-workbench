@@ -14,6 +14,7 @@ lines of YAML beside the model.
 
 Drag a feature to another column to turn the chart. Draw only what differs from the reference, drag
 over a few days to look closer, and put the chart on a dashboard.
+For a paper, take it as [a Python script](docs/page.md#a-figure-for-a-paper) that draws it with matplotlib.
 
 ![A clip of the page: the output of four technologies over a year is turned, drawn as the change that more batteries make, looked at closer, and put on a new dashboard](docs/images/explore.webp)
 

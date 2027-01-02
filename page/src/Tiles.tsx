@@ -6,12 +6,11 @@ import 'react-grid-layout/css/styles.css'
 
 import { dashboardFile, newId, useTileTexts, type Dashboard, type DrawnTile, type EditedTile, type SavedDashboard, type Tile } from './api'
 import { Drawing } from './Explore'
+import { Exports } from './Exports'
 import { inUnit } from './format'
 import { COLUMNS, GAP, laid, nudged, pixelsOf, ROW, ROWS, rowsFor, settled, spoken } from './grid'
-import { withLines } from './lines'
 import { Dialog, Menu, Problems, Segment, Snippet, useSize, Whole, Words } from './parts'
 import { go, link } from './place'
-import { saveNumbers, savePicture } from './save'
 import { keep as query } from './Sql'
 import { Differences, KeyFigures } from './Summary'
 import { nameOf, paramsOf, viewOf } from './view'
@@ -200,8 +199,7 @@ function TileCard({ edited: { id, was, drawn, tile }, dashboard, name, need, fre
               <button onClick={() => (close(), copy())}>Duplicate</button>
               {tile.text === null && tile.description === '' && <button onClick={() => (close(), describe(true))}>Describe</button>}
               {own && <button onClick={() => (close(), change({ place: { ...tile.place, height: null } }))}>As high as its content</button>}
-              {'rows' in shown && <button onClick={() => (close(), saveNumbers(words, withLines(shown)))}>Numbers as CSV</button>}
-              <button onClick={() => (close(), setFailure(null), void savePicture(words, card.current!).catch(setFailure))}>Picture as PNG</button>
+              <Exports title={words} shown={shown} labels={dashboard.labels} filters={dashboard.filters} drawn={() => card.current!} close={close} fail={setFailure} />
               <button onClick={() => (close(), text())}>Show YAML</button>
               {tile.lines.length > 0 && <button onClick={() => (close(), change({ lines: [] }))}>Without {tile.lines.length === 1 ? 'its line' : 'its lines'}</button>}
               <button disabled={!remove} title={remove ? undefined : 'A dashboard keeps its last tile'} onClick={() => (close(), remove!())}>

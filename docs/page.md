@@ -54,11 +54,12 @@ duplicates, describes or removes it, and sets the ends of its axis, its unit, an
 the largest comes first. *Undo* takes back every step, *Redo* does it again, and nothing
 is in the file until it is saved. A phone has the tiles under each other, in the order of the file.
 
-The same menu gives the numbers of a tile as CSV, with every digit they have, and the
-tile as a PNG for a slide. *Show YAML* has the lines of the file that the tile is, with
-the line they start on, to copy to another dashboard or to hand to an agent. Of a tile that is
-not saved yet it has what a save would write. The menu of the dashboard prints all of it on one
-sheet, which the browser also saves as a PDF.
+The same menu gives the numbers of a tile as CSV, with every digit they have, the
+tile as a PNG for a slide, and its [figure as Python](#a-figure-for-a-paper). *Export* on
+Explore gives the same three of a chart that is on no dashboard. *Show YAML* has the lines of
+the file that the tile is, with the line they start on, to copy to another dashboard or to
+hand to an agent. Of a tile that is not saved yet it has what a save would write. The menu of
+the dashboard prints all of it on one sheet, which the browser also saves as a PDF.
 
 ## Solve
 
@@ -102,6 +103,38 @@ a line is, or what more of it would be worth, does not add up. Those arrows have
 and all one width. *Sankey* draws the same as ribbons, and also what has no place on a map,
 such as which technology supplies which region. On both, a column is *From* one end or *To*
 the other.
+
+## A figure for a paper
+
+*Figure as Python* gives a chart as one script, which has its numbers in it. It needs
+[uv](https://docs.astral.sh/uv/) and nothing else, not the workbench either:
+
+```bash
+uv run standing-capacity.py
+```
+
+It draws the chart with matplotlib, as a PDF, an SVG and a PNG beside the script. What a journal
+asks for is at the top of it, and is changed there:
+
+```python
+TITLE = 'Standing capacity'
+X_LABEL, Y_LABEL = 'year', 'MW'
+WIDTH, HEIGHT = 17, 6  # in cm
+KINDS = ['pdf', 'svg', 'png']
+RANGE = (0, None)  # where the axis starts and ends. None leaves it to the numbers
+
+# What each label is called, in the order that they are drawn in. One that is taken out is not drawn.
+PANELS = {'base': 'base', 'carbon_cap': 'carbon_cap'}
+SERIES = {'solar': ('solar', '#f2a600'), 'wind': ('wind', '#257de0'), 'gas': ('gas', '#00b894')}
+```
+
+The fonts and lines of matplotlib follow. The first lines of the script say where the numbers are
+from: the project, what is shown, how it was aggregated, and the run of each case. The packages
+stay those of the day it was saved, so a later version of one does not change the figure. The
+colours are the light ones, also from a dark page.
+
+The script is a copy. A later solve does not change it, and it changes no dashboard. A map, a
+Sankey and a table have none.
 
 ## What it writes
 

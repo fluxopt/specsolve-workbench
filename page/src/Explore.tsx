@@ -1,11 +1,12 @@
 /** One entry of the model on screen: where each dimension goes, the chart, and what each case comes to. */
-import { lazy, Suspense, useMemo, useState, type ReactNode } from 'react'
+import { lazy, Suspense, useMemo, useRef, useState, type ReactNode } from 'react'
 
-import { useDashboard, usePin, useSaveDashboard, useTile, type Cell, type Row, type DrawnTile, type Table, type Tile } from './api'
+import { useDashboard, usePin, useSaveDashboard, useTile, type Cell, type Labels, type Row, type DrawnTile, type Table, type Tile } from './api'
 import { listing, TileChart } from './chart'
 import { Columns, MARKS, useMoves } from './Columns'
 import { Grid, Pivot } from './DataTable'
-import { change, inUnit, short, slug } from './format'
+import { Exports } from './Exports'
+import { change, inUnit, short, slug, withUnit } from './format'
 import { Loading, Menu, Problems, Segment, Whole } from './parts'
 import { go, link, withParam } from './place'
 import { isPart } from './steps'
@@ -51,6 +52,7 @@ function Explorer({ scope, view }: { scope: Scope; view: View }) {
   const moves = useMoves(scope, view)
   const { data, error, isPlaceholderData } = useTile(tileOf(view, scope))
   const origin = useOrigin(scope, view)
+  const chart = useRef<HTMLDivElement>(null)
   const { entry } = scope
   const kind = kindOf(entry)
   const instead = (show: string) => setView({ ...view, show })
@@ -71,7 +73,7 @@ function Explorer({ scope, view }: { scope: Scope; view: View }) {
             {kind === 'terms' && (view.against ? '. Above zero, more goes in or less goes out. Below it, less goes in or more goes out.' : '. What goes in is above zero, and what goes out is below it.')}
           </p>
         </div>
-        <Pinning scope={scope} view={view} origin={origin} />
+        <Pinning scope={scope} view={view} origin={origin} shown={isPlaceholderData ? undefined : data} drawn={() => chart.current!} />
       </div>
       <Formula key={view.show} show={tileOf(view, scope).show!} pick={instead} />
       <div className="drawn-as">
@@ -92,7 +94,9 @@ function Explorer({ scope, view }: { scope: Scope; view: View }) {
         <Loading error={error}>Reading the runs…</Loading>
       ) : (
         <Whole of={data} what="This chart" className={isPlaceholderData ? 'waiting' : undefined}>
-          <Drawing shown={data} labels={data.labels} pick={alone ? (one) => only(view.color!, one) : undefined} zoom={isPart(stepping(view, scope, view.x!).on) ? undefined : zoom} instead={instead} height={320} />
+          <div ref={chart}>
+            <Drawing shown={data} labels={data.labels} pick={alone ? (one) => only(view.color!, one) : undefined} zoom={isPart(stepping(view, scope, view.x!).on) ? undefined : zoom} instead={instead} height={320} />
+          </div>
           <Alike shown={data} cases={scope.cases} />
           {origin.lines.length > 0 && (
             <p className="note">
@@ -136,7 +140,7 @@ interface Drawable {
 
 /** The rows of a tile as its chart or its table, with how they are aggregated and the notes on them under it; or the problem it has. */
 export function Drawing({ shown, labels, pick, zoom, instead, height, fills, as = shown.mark }: Drawable) {
-  const tile = useMemo(() => ('problem' in shown ? shown : { ...shown, unit: shown.unit || inUnit(shown.derived_unit) }), [shown])
+  const tile = useMemo(() => withUnit(shown), [shown])
   if ('problem' in tile) return <Problems error={tile.problem} />
   const { drawn_lines: lines = [] } = tile
   const aggregation = [tile.aggregation, ...lines.map((line) => 'rows' in line && line.aggregation && `The line ${line.name}: ${line.aggregation}`)].filter(Boolean).join(' ')
@@ -200,11 +204,20 @@ export function AddToDashboard({ pick, children }: { pick: (name: string) => voi
   )
 }
 
-/** Keep the chart: in place of the tile it was opened from, on a dashboard that is there, or on a new one. */
-function Pinning({ scope, view, origin: { dashboard, at, tile: from, fit } }: { scope: Scope; view: View; origin: ReturnType<typeof useOrigin> }) {
+interface Pinned {
+  scope: Scope
+  view: View
+  origin: ReturnType<typeof useOrigin>
+  /** The chart once it is there, and where it is. */
+  shown: (DrawnTile & { labels: Labels }) | undefined
+  drawn: () => HTMLElement
+}
+/** Keep the chart: as a file, in place of the tile it was opened from, on a dashboard that is there, or on a new one. */
+function Pinning({ scope, view, origin: { dashboard, at, tile: from, fit }, shown, drawn }: Pinned) {
   const { project } = useWorkspace()
   const pin = usePin()
   const save = useSaveDashboard()
+  const [failure, setFailure] = useState<unknown>(null)
   const title = (scope.entry.description || nameOf(view.show)) + (view.against ? `, change from ${view.against}` : '')
   /** Where the tile was that it takes the place of, and how it looked, if it is still the same kind of chart. */
   const looks = (like: Tile = BLANK) => ({
@@ -222,7 +235,7 @@ function Pinning({ scope, view, origin: { dashboard, at, tile: from, fit } }: { 
     const tiles = [{ was: null, tile: tile([{ column: project.compared, pick: 'many' }]) }]
     save.mutate({ name, dashboard: { digest: null, title, description: '', filters: { [project.compared]: 'many' }, tiles } }, open(name))
   }
-  const error = pin.error ?? save.error
+  const error = pin.error ?? save.error ?? failure
   return (
     <div className="act">
       {from?.show && (
@@ -230,6 +243,9 @@ function Pinning({ scope, view, origin: { dashboard, at, tile: from, fit } }: { 
           Update “{from.title}”
         </button>
       )}
+      <Menu button="Export" className="btn" disabled={!shown || 'problem' in shown}>
+        {(close) => shown && <Exports title={sentence(title)} shown={{ ...shown, title: sentence(title) }} labels={shown.labels} drawn={drawn} close={close} fail={setFailure} />}
+      </Menu>
       <AddToDashboard pick={add}>
         {(close) => (
           <form onSubmit={(event) => (event.preventDefault(), close(), create(String(new FormData(event.currentTarget).get('title')).trim()))}>
@@ -238,7 +254,7 @@ function Pinning({ scope, view, origin: { dashboard, at, tile: from, fit } }: { 
           </form>
         )}
       </AddToDashboard>
-      {error && <Problems error={error} />}
+      {error !== null && <Problems error={error} />}
     </div>
   )
 }

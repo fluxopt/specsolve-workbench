@@ -1,5 +1,7 @@
-:root {
-  color-scheme: light dark;
+:root { color-scheme: light dark; }
+/* What is drawn for paper has the colours of a light page, whatever the page is. They are given again there, because one that is inherited is settled already. */
+.paper { color-scheme: light; }
+:root, .paper {
   --bg: light-dark(#fff, #121212);
   --side: light-dark(#f6f6f4, #191919);
   --ink: light-dark(#161616, #f0f0f0);
