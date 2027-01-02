@@ -12,7 +12,14 @@ export const SCALES = {
   'Round, for hours or months': ['rainbow', 'sinebow'],
   'A few colours': ['accent', 'category10', 'dark2', 'observable10', 'paired', 'pastel1', 'pastel2', 'set1', 'set2', 'set3', 'tableau10'],
 }
-type Kind = keyof typeof SCALES
+export type Kind = keyof typeof SCALES
+/** What each pair of letters is short for in a name such as `ylgnbu`. */
+const SHORT: Record<string, string> = { bg: 'blue-green', br: 'brown', bu: 'blue', gn: 'green', gy: 'grey', or: 'orange', pi: 'pink', pr: 'purple', pu: 'purple', rd: 'red', yg: 'yellow-green', yl: 'yellow' }
+/** The words that a *scale* is found by, which are its name and the colours that are short in it. */
+export function wordsOf(scale: string): string {
+  const pairs = scale.match(/../g)!
+  return pairs.join('') === scale && pairs.every((one) => one in SHORT) ? [scale, ...pairs.map((one) => SHORT[one])].join(' ') : scale
+}
 
 /** The part of a scale that can be seen on a light page, and the one on a dark page, which starts at the end that is near to that. */
 const PARTS: Partial<Record<Kind, [light: [number, number], dark: [number, number]]>> = {

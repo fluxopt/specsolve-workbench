@@ -253,6 +253,11 @@ class Palette:
                 found |= self._recolored(place, other, free, place, self.given[place])
         return found
 
+    def since(self, before: Palette) -> dict[str, dict[str, str | None]]:
+        """The colours of each column that is not as *before*, by label, or ``None`` for grey. A view's own has those of its names alone."""
+        now, old = ({**one.named, **{dim: some for dim, some in one.given.items() if some}} for one in (self, before))
+        return {column: some for column, some in now.items() if some != old.get(column)}
+
     def rescaled(self, column: str, scale: str | None) -> dict[str, str | dict[str, str]]:
         """What ``colors.yaml`` is to say of *column* once its labels are drawn in *scale*, or in an automatic one for ``None``.
 

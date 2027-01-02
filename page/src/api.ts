@@ -28,6 +28,8 @@ export interface Project {
   /** What `colors.yaml` has of each column that is in it: the colour of labels by their name, and the scale of the others. */
   colored: Record<string, { named: Record<string, string>; scale: string | null }>
 }
+/** What the server answers once `colors.yaml` says something else: that, and the colours of each column that has other ones now. */
+type Recolored = Pick<Project, 'colored'> & { colors: Record<string, Colours> }
 
 /** The labels to solve of each dimension that is not solved whole. */
 export type Select = Record<string, string[]>
@@ -612,12 +614,38 @@ export const useSql = () => useMutation({ mutationFn: (query: { sql: string; til
 
 export const useSaveSolving = () =>
   useSend((solving: Pick<Solving, 'digest' | 'arguments'>) => call<{ digest: string }>('solving', post(solving, 'PUT')), () => refreshAfter('solving'))
+
+/** *drawn* in the colours that its labels have *now*, by column. */
+function inColours<T extends DrawnTile>(drawn: T, now: Recolored['colors']): T {
+  if (!('colors' in drawn) || !drawn.colored_by) return drawn
+  const found = new Map(drawn.colors.map((one) => [String(one[0]), one]))
+  for (const [label, column] of Object.entries(drawn.colored_by)) {
+    if (!Object.hasOwn(now, column) || !Object.hasOwn(now[column]!, label)) continue
+    const color = now[column]![label]!
+    if (color === null) found.delete(label)
+    else found.set(label, [found.get(label)?.[0] ?? label, color])
+  }
+  return { ...drawn, colors: [...found.values()] }
+}
+/** A change of `colors.yaml`, each saved after the one before. The charts have its colours once it is saved, and are read again after the last, which takes longer. */
+const useColour = <T>(path: string) =>
+  useMutation({
+    mutationKey: ['colours'],
+    scope: { id: 'colours' },
+    mutationFn: (edited: T) => call<Recolored>(path, post(edited, 'PUT')),
+    onSuccess: ({ colored, colors }) => {
+      client.setQueryData<Project>(['project'], (project) => project && { ...project, colored })
+      client.setQueriesData<DrawnTile>({ queryKey: ['tile'] }, (tile) => tile && inColours(tile, colors))
+      client.setQueriesData<Dashboard>({ queryKey: ['dashboard'] }, (all) => all && { ...all, tiles: all.tiles.map((tile) => inColours(tile, colors)) })
+    },
+    onSettled: (_, error) => {
+      if (!(error instanceof Silent) && client.isMutating({ mutationKey: ['colours'] }) === 1) void refreshAfter('project', 'dashboard', 'tile')
+    },
+  })
 /** Give a label another colour, or `null` for an automatic one, in the file as it is now. */
-export const useRecolor = () =>
-  useSend((edited: { column: string; label: string; color: string | null; chart: string; shown: Record<string, string> }) => call<{ digest: string | null }>('colors', post(edited, 'PUT')), () => refreshAfter('project', 'dashboard', 'tile'))
+export const useRecolor = () => useColour<{ column: string; label: string; color: string | null; chart: string; shown: Record<string, string> }>('colors')
 /** Draw all labels of a column in another scale, or for `null` in an automatic one. */
-export const useRescale = () =>
-  useSend((edited: { column: string; scale: string | null }) => call<{ digest: string | null }>('scales', post(edited, 'PUT')), () => refreshAfter('project', 'dashboard', 'tile'))
+export const useRescale = () => useColour<{ column: string; scale: string | null }>('scales')
 /** Solve each of *selects* on its own, one after another. */
 export const useSolve = () => useSend((selects: Select[]) => Promise.all(selects.map((select) => call<Job>('jobs', post({ select })))), () => reread('jobs'))
 export const useCancel = () => useSend((job: number) => call<void>(`jobs/${job}`, { method: 'DELETE' }), () => reread('jobs'))

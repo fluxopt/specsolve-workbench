@@ -207,11 +207,14 @@ def arguments(project: Project, edited: Arguments) -> None:
     _put(file, _dumped(file, written, Solving))
 
 
-def color(project: Project, runs: Path, edited: Recolored | Rescaled) -> None:
+def color(project: Project, runs: Path, edited: Recolored | Rescaled) -> dict[str, dict[str, str | None]]:
     """Write the colour of a label, or the scale of a column, into ``colors.yaml`` as it is now.
 
     Every other entry stays as it is, and so does every comment beside one that
     stays. A file that would say nothing is removed.
+
+    Returns:
+        The colours of each column that they change for, as :meth:`Palette.since` has them.
 
     Raises:
         ProjectError: The label is gone, or the file would not be read any more.
@@ -226,6 +229,7 @@ def color(project: Project, runs: Path, edited: Recolored | Rescaled) -> None:
         _put(file, text)
     else:
         file.unlink(missing_ok=True)
+    return Palette(Project(project.root), runs).since(palette)
 
 
 def _with_entry(text: str, column: str, said: str | dict[str, str]) -> str:

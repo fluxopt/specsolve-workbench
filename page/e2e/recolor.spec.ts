@@ -20,6 +20,8 @@ const legend = (page: Page, of = 'Standing capacity') =>
 const bars = (page: Page, hue: string, of = 'Standing capacity') => tile(page, of).locator(`svg [fill="var(--${hue})"]`).count()
 /** Every scale for a column, each a button. */
 const scales = (page: Page, column: string) => page.getByRole('group', { name: `Scales for ${column}`, exact: true })
+const search = (page: Page) => page.getByRole('searchbox', { name: 'Search the scales' })
+const kind = (page: Page, name: string) => page.getByRole('group', { name: 'Kind of scale' }).getByRole('button', { name, exact: true })
 /** What the panel says of the colour that a label has. */
 const hint = (page: Page) => page.locator('.recolor').getByRole('status')
 /** What the `colors.yaml` of the draft *name* says. */
@@ -83,13 +85,70 @@ test('all labels of a dimension are drawn in a scale, but for one that stands ap
   expect(await said(request, 'color-scale')).toContain('\ngenerator: viridis\n')
   const drawn = () => tile(page, 'Standing capacity').locator('.legend .dot').evaluateAll((all) => all.map((one) => getComputedStyle(one).backgroundColor))
   await expect.poll(drawn).toEqual(await steps(page, 'generator', 'viridis'))
-  await page.getByText('More scales').click()
+  await kind(page, 'Ordered').click()
   await scales(page, 'generator').getByRole('button', { name: 'magma' }).click()
   await expect.poll(drawn).toEqual(await steps(page, 'generator', 'magma'))
   await page.getByRole('button', { name: 'wind', exact: true, pressed: false }).first().click()
   await colours(page, 'wind').getByRole('button', { name: 'teal', exact: true }).click()
   await expect.poll(async () => said(request, 'color-scale')).toContain('\ngenerator: {wind: teal, else: magma}\n')
   await expect(hint(page), 'a colour beside the steps of a scale can be told apart').toHaveCount(0)
+})
+
+test('a scale is found by its kind, by its name and by a colour that is short in it', async ({ page, request }) => {
+  await start(page, request, 'color-sought')
+  await swatch(page, 'wind').click()
+  await page.getByRole('button', { name: 'all of generator' }).click()
+  const names = () => scales(page, 'generator').getByRole('button').allInnerTexts()
+  await expect(kind(page, 'Common')).toHaveAttribute('aria-pressed', 'true')
+  expect(await names(), 'the few that most charts need').toHaveLength(11)
+  const every: string[] = []
+  for (const one of ['Ordered', 'Two-sided', 'Round', 'Distinct']) {
+    await kind(page, one).click()
+    every.push(...(await names()))
+  }
+  expect(every.slice(0, 4), 'by the alphabet').toEqual(['blues', 'bugn', 'bupu', 'gnbu'])
+  expect([every.length, new Set(every).size], 'each scale is of one kind').toEqual([50, 50])
+  for (const [typed, found] of [['VIRI', ['viridis']], ['hours', ['rainbow', 'sinebow']], ['green purple', ['pubugn', 'prgn']], ['two-sided blue', ['brbg', 'rdbu', 'rdylbu']], ['nothing', []]] as const) {
+    await search(page).fill(typed)
+    await expect.poll(names, `what ${typed} finds, of any kind`).toEqual(found)
+  }
+  await expect(page.getByText('No scale is called that.')).toBeVisible()
+  await kind(page, 'Two-sided').click()
+  await expect(search(page), 'a kind is instead of what was typed').toHaveValue('')
+  await scales(page, 'generator').getByRole('button', { name: 'rdbu' }).click()
+  await expect.poll(() => said(request, 'color-sought')).toContain('\ngenerator: rdbu\n')
+  await page.keyboard.press('Escape')
+  await swatch(page, 'wind').click()
+  await page.getByRole('button', { name: 'all of generator' }).click()
+  await expect(kind(page, 'Two-sided'), 'it opens where its scale is').toHaveAttribute('aria-pressed', 'true')
+})
+
+test('the charts have a colour before they are read again, and no click is lost', async ({ page, request }) => {
+  await start(page, request, 'color-quick')
+  await swatch(page, 'gas').click()
+  let [asked, go] = [0, () => {}]
+  const held = new Promise<void>((release) => (go = release))
+  await page.route('**/api/dashboards/pathway*', async (route) => {
+    asked += 1
+    await held
+    await route.continue()
+  })
+  const saves: string[] = []
+  page.on('request', (one) => one.method() === 'PUT' && saves.push((one.postDataJSON() as { color: string }).color))
+  for (const hue of ['red', 'green', 'blue']) await colours(page, 'gas').getByRole('button', { name: hue, exact: true }).click({ noWaitAfter: true })
+  await expect.poll(() => legend(page)).toEqual({ solar: 'yellow', wind: 'green', gas: 'blue' })
+  expect(await bars(page, 'blue')).toBeGreaterThan(0)
+  expect(saves).toEqual(['red', 'green', 'blue'])
+  await page.getByRole('button', { name: 'all of generator' }).click()
+  await scales(page, 'generator').getByRole('button', { name: 'viridis' }).click()
+  await expect(scales(page, 'generator').getByRole('button', { pressed: true })).toHaveText('viridis')
+  await expect(swatch(page, 'gas').locator('.dot'), 'the last of the three steps').toHaveAttribute('style', /light-dark/)
+  expect(await said(request, 'color-quick')).toContain('\ngenerator: viridis\n')
+  await expect.poll(() => asked, 'the charts are read again all the same').toBeGreaterThan(0)
+  const before = await swatch(page, 'gas').locator('.dot').getAttribute('style')
+  const [answer] = await Promise.all([page.waitForResponse('**/api/dashboards/pathway*'), go()])
+  await answer.finished()
+  await expect(swatch(page, 'gas').locator('.dot'), 'and have the same then').toHaveAttribute('style', before!)
 })
 
 test('a colour of ones own is used, and the panel says what it is hard to tell from', async ({ page, request }) => {
@@ -119,12 +178,12 @@ test('a dark page has each colour so that it can be seen', async ({ page }) => {
   await page.goto('http://localhost:8765/#/dashboards/pathway')
   await swatch(page, 'wind').click()
   await page.getByRole('button', { name: 'all of generator' }).click()
-  await page.getByText('More scales').click()
   const first = async () => steps(page, 'generator', 'blues')
   const bright = await first()
   await page.emulateMedia({ colorScheme: 'dark' })
   expect(await first(), 'a scale starts near to the page').not.toEqual(bright)
   for (const name of Object.keys(chromatic).filter((one) => one.startsWith('interpolate')).map((one) => one.replace(/^interpolate|Default$/g, '').toLowerCase())) {
+    await search(page).fill(name)
     const all = await steps(page, 'generator', name)
     expect(new Set(all).size, `${name} has a step for each label`).toBe(3)
     for (const one of all) expect(Number(/^oklch\(([\d.]+)/.exec(one)![1]), `${name} is not as dark as the page`).toBeGreaterThanOrEqual(0.43)

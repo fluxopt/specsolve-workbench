@@ -266,8 +266,10 @@ button.feature:hover { background: color-mix(in srgb, var(--fill) 86%, #000); }
 .legend li > .hue { padding-right: 6px; }
 .legend li > .hue ~ :is(button, span) { padding-left: 0; }
 .legend li > button:is(:hover, [aria-expanded='true']) { background: var(--side); }
-.recolor { display: grid; gap: 10px; width: 306px; max-width: 100%; padding: 6px 7px; }
+.recolor { display: grid; gap: 10px; width: 330px; max-width: 100%; padding: 6px 7px; }
 .recolor > .seg button { flex: 1 1 auto; text-align: center; }
+/* Five words beside each other. */
+.recolor > input + .seg button { padding: 5px 4px; font-size: 13px; }
 .recolor > .seg button, .recolor .alike { overflow: hidden; text-overflow: ellipsis; }
 .recolor form { position: static; display: flex; align-items: center; gap: 7px; margin: 0; padding: 0; border: 0; }
 .recolor form label { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex: 1; }
@@ -282,8 +284,6 @@ button.feature:hover { background: color-mix(in srgb, var(--fill) 86%, #000); }
 .scales button[aria-pressed='true'] { background: var(--wash); font-weight: 600; }
 .scales span { display: flex; gap: 2px; }
 .scales i { flex: 1; height: 15px; border-radius: 3px; }
-.scales summary { padding: 7px 8px; border-radius: 6px; cursor: pointer; }
-.scales summary:hover { background: var(--side); }
 .scales p { margin: 8px 8px 2px; }
 .hues { display: grid; grid-template-columns: repeat(9, 1fr); gap: 6px; }
 .hues button { height: 27px; border-radius: 6px; }

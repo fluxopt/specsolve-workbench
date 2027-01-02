@@ -208,6 +208,29 @@ def test_a_total_that_a_view_adds_to_a_dimension_can_change(pathway):
     assert check.check(Project(project.root), project.root / 'runs') == []
 
 
+@pytest.mark.parametrize(
+    ('file', 'asked', 'colors'),
+    [
+        pytest.param('generator: {solar: yellow, wind: blue, gas: teal}', {'column': 'generator', 'label': 'wind', 'color': 'teal'}, {'generator': {'solar': 'yellow', 'wind': 'teal', 'gas': 'blue'}}, id='every label of a dimension'),
+        pytest.param('generator: greys', {'column': 'generator', 'label': 'wind', 'color': 'red'}, {'generator': {'solar': 'greys 0/3', 'wind': 'red', 'gas': 'greys 2/3'}}, id='its steps too'),
+        pytest.param('source: {shed: pink, other: red}', {'column': 'source', 'label': 'shed', 'color': 'green'}, {'source': {'shed': 'green', 'other': 'red'}}, id='the names of what only a view has'),
+        pytest.param('generator: {solar: yellow, wind: blue, gas: teal}', {'column': 'generator', 'label': 'wind', 'color': 'blue'}, {}, id='nothing that stays'),
+    ],
+)  # fmt: skip
+def test_a_save_says_which_colours_are_others_now(pathway, file: str, asked: dict, colors: dict):
+    project = pathway({'colors.yaml': file})
+    asked = saving.Recolored(chart=asked['column'], shown={}, **asked)
+    found = saving.color(project, project.root / 'runs', asked)
+    assert {column: some for column, some in found.items() if column != 'scenario'} == colors
+
+
+def test_a_save_says_the_names_in_a_dimension_of_very_many(regions):
+    project = regions({})
+    first = labels_of(project, 'snapshot')[0]
+    asked = saving.Recolored(column='snapshot', label=first, color='red', chart='snapshot', shown={})
+    assert saving.color(project, project.root / 'runs', asked) == {'snapshot': {first: 'red'}}
+
+
 def test_grey_in_one_dimension_takes_it_from_none_in_another(pathway):
     project = pathway({'colors.yaml': 'generator: {solar: yellow, wind: grey, gas: teal}\n'})
     assert recolor(project, 'source', ['wind', 'winter'], 'winter', 'grey') == {'wind': 'grey', 'winter': 'grey'}
@@ -327,6 +350,8 @@ def test_the_page_saves_a_colour_and_sees_it_on_every_chart(dispatch):
         edit = {'column': before['colored_by']['gas'], 'label': 'gas', 'chart': 'unit', 'shown': dict(before['colors'])}
         saved = client.put('/api/colors', json=edit | {'color': 'red'})
         assert saved.status_code == 200 and saved.json()['digest'] is not None
+        assert saved.json()['colors'] == {'unit': {'coal': 'blue', 'gas': 'red'}}, 'and nothing of what stays as it is'
+        assert saved.json()['colored'] == {'unit': {'named': {'coal': 'blue', 'gas': 'red'}, 'scale': None}}
         assert dict(drawn()['colors']) == {'coal': 'blue', 'gas': 'red'}
         assert client.get('/api/project').json()['colored'] == {
             'unit': {'named': {'coal': 'blue', 'gas': 'red'}, 'scale': None}
@@ -337,7 +362,11 @@ def test_the_page_saves_a_colour_and_sees_it_on_every_chart(dispatch):
         assert scaled.status_code == 200 and dict(drawn()['colors']) == {'coal': 'viridis 0/2', 'gas': 'viridis 1/2'}
         assert client.get('/api/project').json()['colored'] == {'unit': {'named': {}, 'scale': 'viridis'}}
         assert client.put('/api/scales', json={'column': 'unit', 'scale': 'viridi'}).status_code in (400, 422)
-        assert client.put('/api/scales', json={'column': 'unit', 'scale': None}).json() == {'digest': None}
+        assert client.put('/api/scales', json={'column': 'unit', 'scale': None}).json() == {
+            'digest': None,
+            'colors': {'unit': {'coal': 'blue', 'gas': 'orange'}},
+            'colored': {},
+        }
         assert drawn()['colors'] == before['colors']
 
 

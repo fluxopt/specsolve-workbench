@@ -102,6 +102,10 @@ are colour-blind. To type the file, open it in *Files* on the Model page.
   but grey for two labels of a column. What only a view makes is not in the data, so its labels are
   not checked.
 
+*all of generator* in that panel has the scales. *Common* has the few that most charts need, and
+*Ordered*, *Two-sided*, *Round* and *Distinct* have all others. The search looks through every kind,
+by a name, by what a scale is for, or by a colour: `blue` finds `bugn` and `rdylbu` too.
+
 The scales are those of [d3-scale-chromatic](https://d3js.org/d3-scale-chromatic), where each has a
 picture. A page leaves out the ends that could not be seen on it.
 
