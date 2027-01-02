@@ -11,7 +11,7 @@ from conftest import ask, git, serving, solve, write
 
 from workbench import Project, changes, dashboards, entries, redrawn
 from workbench.palette import MANY, Palette, _woven
-from workbench.project import COLORS, Tile
+from workbench.project import COLORS, HUES, Tile
 from workbench.runs import cases, labels_of
 from workbench.warehouse import Warehouse
 
@@ -43,6 +43,7 @@ def test_a_name_moves_the_one_label_that_had_its_colour(pathway, colors: str, gi
         pytest.param('generator: {gas: pink}', ['orange', 'green', 'purple', 'red', 'blue'], id='one that the file uses moves one case'),
         pytest.param('part: {gas run: green}', ['pink', 'orange', 'purple', 'red', 'blue'], id='for a column of a view too'),
         pytest.param('generator: {solar: blue, wind: orange, gas: teal}', ['pink', 'green', 'purple', 'red', 'yellow'], id='what the file uses comes last'),
+        pytest.param('generator: {solar: blue, wind: orange, gas: teal}\npart: {gas run: yellow}', ['pink', 'green', 'purple', 'red', 'dark pink'], id='after the shades'),
         pytest.param('scenario: {base: blue}', ['blue', 'green', 'purple', 'red', 'pink'], id='but for a case by its name'),
     ],
 )  # fmt: skip
@@ -54,14 +55,15 @@ def test_a_case_has_a_colour_that_the_file_has_no_use_for(pathway, colors: str, 
     assert [found[one] for one in ('base', 'carbon_cap', 'cheap_solar', 'high_demand', 'no_new_gas')] == first
 
 
-def test_a_ninth_label_is_grey(regions):
+def test_a_label_past_the_eighth_has_a_shade_and_one_past_all_shades_is_grey(regions):
     found = palette(regions(NONE))
-    assert [*found.given['bus'].values()] == [*COLORS, None], 'the ninth of ten regions has none'
-    assert found.of('bus', ['Alster', 'island'])['island'] is None, 'nor is one free for what a view adds'
+    assert [*found.given['bus'].values()] == [*HUES, 'dark blue', 'dark orange'], 'ten regions, none like another'
+    assert found.of('bus', ['Alster', 'island'])['island'] == 'dark teal', 'and what a view adds has the next'
+    many = palette(regions({'colors.yaml': 'snapshot: distinct'})).given['snapshot']
+    assert [*many.values()] == [*COLORS, None], 'the 25th, and none after it is counted'
+    assert len({*COLORS}) == 24
     last = [*found.given['bus']][-1]
-    assert found.of('region', [last, 'x']) == {last: 'blue', 'x': 'orange'}, (
-        'though a view of few regions has one for each'
-    )
+    assert found.of('region', [last, 'x']) == {last: 'dark orange', 'x': 'orange'}, 'which it has on every chart'
 
 
 @pytest.mark.parametrize(
@@ -124,13 +126,13 @@ CHAIN = [*'abcdefg', 'gas', 'solar', 'wind']
         pytest.param({'mark': 'bar', 'x': 'x', 'y': 'y', 'color': 'size'}, {}, [2.5, 1.0, 0.5], [(0.5, 'blues 0/3'), (1.0, 'red'), (2.5, 'blues 2/3')], id='a step by its name'),
         pytest.param({'mark': 'bar', 'x': 'x', 'y': 'y', 'color': 'mw'}, {}, [2.0, 1.0], [(1.0, 'viridis 0/2'), (2.0, 'viridis 1/2')], id='steps of the scale in the file'),
         pytest.param({'mark': 'bar', 'x': 'x', 'y': 'y', 'color': 'mwh'}, {}, [2.0, 1.0], [(1.0, 'blue'), (2.0, 'orange')], id='or in no scale'),
-        pytest.param({'mark': 'sankey', 'x': 'kind', 'to': 'target', 'y': 'mwh'}, {'kind': [*'abcdefghijkl']}, [], [(one, f'set2 {at}/12') for at, one in enumerate('abcdefgh')], id='a long chain in a set of colours'),
+        pytest.param({'mark': 'sankey', 'x': 'kind', 'to': 'target', 'y': 'mwh'}, {'kind': [*'abcdefghijkl']}, [], [(one, f'set2 {at}/12') for at, one in enumerate('abcdefghijkl')], id='a long chain in a set of colours'),
         pytest.param({'mark': 'bar', 'x': 'x', 'y': 'y'}, {}, [], [], id='no column'),
         pytest.param({'mark': 'cells', 'x': 'x', 'y': 'y', 'color': 'mw'}, {}, [1.0, 2.0], [], id='a number has a shade'),
         pytest.param({'mark': 'sankey', 'x': 'source', 'to': 'target', 'y': 'mwh'}, {'source': CHAIN}, [], [('gas', 'teal'), ('solar', 'yellow'), ('wind', 'blue')], id='a long chain has those of the file'),
         pytest.param({'mark': 'sankey', 'x': 'source', 'to': 'target', 'y': 'mwh'}, {'source': [*'abcdefg', 'wind', 'winter']}, [], [('wind', 'blue')], id='before those that nobody named'),
         pytest.param({'mark': 'sankey', 'x': 'source', 'to': 'target', 'y': 'mwh'}, {'source': [*CHAIN[:-3], 'sun', 'sea']}, [], [(one, 'blue') for one in [*CHAIN[:-3], 'sun', 'sea']], id='or one for all'),
-        pytest.param({'mark': 'bar', 'x': 'x', 'y': 'mwh', 'color': 'source'}, {'source': [*CHAIN[:-3], 'sun', 'sea']}, [], [*zip([*CHAIN[:-3], 'sun'], COLORS, strict=True)], id='as bars the first eight'),
+        pytest.param({'mark': 'bar', 'x': 'x', 'y': 'mwh', 'color': 'source'}, {'source': [*CHAIN[:-3], 'sun', 'sea']}, [], [*zip([*CHAIN[:-3], 'sun', 'sea'], [*HUES, 'dark blue'], strict=True)], id='as bars each its own'),
         pytest.param({'mark': 'sankey', 'x': 'source', 'to': 'target', 'y': 'mwh'}, {'source': ['gas', 'load']}, [], [('gas', 'teal'), ('load', 'orange')], id='a short chain'),
     ],
 )  # fmt: skip
@@ -151,12 +153,19 @@ def test_what_a_chart_is_drawn_in(pathway, tile: dict, labels: dict, rows: list,
     [
         pytest.param(['gas', 'solar', 'wind'], [('gas', 'teal'), ('solar', 'blue'), ('wind', 'orange')], id='those of a dimension'),
         pytest.param(['gas', 'shoulder', 'summer', 'winter'], [('shoulder', 'orange'), ('summer', 'teal'), ('winter', 'blue')], id='grey rather than another one than elsewhere'),
-        pytest.param([*'0123456789'], [(one, 'blue') for one in [*'abcdefg', *'0123456789']], id='more labels than colours have one for all'),
+        pytest.param([*'0123456789'], [*zip('0123456789', COLORS, strict=False)], id='of one with a shade for each label too'),
     ],
 )  # fmt: skip
 def test_a_long_chain_of_which_the_file_names_nobody(pathway, names: list[str], colors: list[tuple[str, str]]):
     tile = Tile(title='t', view='v', mark='sankey', x='source', to='target', y='mwh')
     assert palette(pathway(NONE)).of_tile(tile, {'source': [*'abcdefg', *names]}, pl.DataFrame()) == colors
+
+
+def test_a_long_chain_of_labels_that_are_too_many_for_the_colours_has_one_for_all(regions):
+    project = regions({'colors.yaml': 'snapshot: distinct'})
+    names = labels_of(project, 'snapshot')[:10]
+    tile = Tile(title='t', view='v', mark='sankey', x='source', to='target', y='mwh')
+    assert palette(project).of_tile(tile, {'source': names}, pl.DataFrame()) == [(one, 'blue') for one in names]
 
 
 UNIT, KIND = {'coal': 'blue', 'gas': 'red'}, "select unit as kind, sum(value) as mw from p group by all"  # fmt: skip
@@ -259,9 +268,11 @@ def test_a_scale_for_labels_without_an_order(pathway, colors: str, given: list[s
     assert [*palette(pathway({'colors.yaml': colors})).of(column, some).values()] == given
 
 
-def test_the_labels_that_a_set_of_colours_is_too_short_for_are_grey(regions):
-    found = palette(regions({'colors.yaml': 'bus: accent'})).given['bus']
-    assert [*found.values()] == [*(f'accent {at}/10' for at in range(8)), None, None], 'accent has eight'
+def test_the_labels_that_a_set_of_colours_is_too_short_for_are_grey(pathway):
+    found = palette(pathway({'colors.yaml': 'source: accent'})).of('source', [*'abcdefghijklmnopqr'])
+    assert [*found.values()] == [*(f'accent {at}/18' for at in range(16)), None, None], (
+        'eight, and a dark shade of each'
+    )
 
 
 def test_a_scale_has_a_step_for_every_label(regions):

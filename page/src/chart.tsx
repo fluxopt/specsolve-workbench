@@ -663,6 +663,11 @@ function Legend({ frame: { tile, value, kinds: colours, colour, lines }, table: 
           </li>
         )
       })}
+      {greys.length > 1 && (
+        <li key="greys" className="note">
+          {greys.length} are grey and look alike.{Object.hasOwn(columns, String(greys[0])) && ' Click the grey to choose a colour or a scale.'}
+        </li>
+      )}
       {lines.map(({ name, dash }) => (
         <li key={`line ${name}`}>
           <span>

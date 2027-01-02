@@ -85,13 +85,15 @@ are colour-blind. To type the file, open it in *Files* on the Model page.
   each also as `light blue` or `dark blue`. Each looks a little different on a light and on a
   dark page. Or it is a code of your own such as `'#7a5230'`, in quotes. A dark page draws one
   lighter that is too dark for it.
-- **A scale** is `distinct`, which has the first eight of those colours, or one of the list below.
+- **A scale** is `distinct`, which has a colour for each of 24 labels, or one of the list below.
 - **A dimension with an order** goes from light to dark by itself, in `blues`, unless its labels are
   the cases. So do the steps of a time and of a number. An order is `ordered: true` in the spec.
   `year: distinct` gives each year a colour of its own.
 - **Any other label that is not in the file** has the colour of its place in the dimension: the
   first is blue, the second orange. Where the file gives that colour to another label, it has the
-  next that is free. Once all eight are taken, a label is grey.
+  next that is free. After the first eight come their dark shades and then their light ones, so that
+  24 labels have a colour of their own. No colour comes twice: any label after that is grey, and the
+  legend says how many are.
 - **A case** has a colour that the file uses for nothing else, as long as there is one. The first
   is pink, so that it does not look like the first label of a dimension. A case whose colour the
   file gives to something else has the next that is free, and the others keep theirs.
@@ -116,7 +118,7 @@ picture. A page leaves out the ends that could not be seen on it.
 | have an order, in many, which tell more labels apart | `viridis`, `cividis`, `magma`, `inferno`, `plasma`, `turbo`, `cubehelix`, `warm`, `cool` |
 | are on two sides of a middle | `brbg`, `prgn`, `piyg`, `puor`, `rdbu`, `rdgy`, `rdylbu`, `rdylgn`, `spectral` |
 | start again after the last, as hours do | `rainbow`, `sinebow` |
-| have no order, and are not more than eight to twelve | `accent`, `category10`, `dark2`, `observable10`, `paired`, `pastel1`, `pastel2`, `set1`, `set2`, `set3`, `tableau10` |
+| have no order, and are few: eight to twelve, and as many again in dark shades | `accent`, `category10`, `dark2`, `observable10`, `paired`, `pastel1`, `pastel2`, `set1`, `set2`, `set3`, `tableau10` |
 
 ## How numbers are aggregated
 

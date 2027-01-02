@@ -11,7 +11,7 @@ from conftest import ask, git, serving, solve, write
 
 from workbench import Project, ProjectError, check, dashboards, saving
 from workbench.palette import Palette
-from workbench.project import COLORS, DISTINCT, GREY, SCALES, Tile
+from workbench.project import COLORS, DISTINCT, GREY, HUES, SCALES, Tile
 from workbench.runs import cases, labels_of
 from workbench.warehouse import Warehouse
 
@@ -116,11 +116,12 @@ def test_a_label_in_a_column_of_a_view(pathway, colors: str, label: str, color: 
 
 
 def test_a_colour_for_a_grey_label_makes_another_one_grey(regions):
-    project = regions({'colors.yaml': None})
-    labels = labels_of(project, 'bus')
-    before = Palette(project, project.root / 'runs').of('bus', labels)
-    after = recolor(project, 'bus', labels, labels[9], 'teal')
-    assert after == {**before, labels[2]: None, labels[9]: 'teal'}
+    project = regions({'colors.yaml': 'snapshot: distinct'})
+    labels = labels_of(project, 'snapshot')[:25]
+    before = Palette(project, project.root / 'runs').of('snapshot', labels)
+    assert before[labels[24]] is None
+    after = recolor(project, 'snapshot', labels, labels[24], 'teal')
+    assert after == {**before, labels[2]: None, labels[24]: 'teal'}
     assert sorted(hue for hue in after.values() if hue) == sorted(COLORS)
 
 
@@ -374,12 +375,14 @@ def test_the_page_has_the_colours_and_the_scales_that_the_file_can_have():
     page = Path(__file__).parents[1] / 'page' / 'src'
     text = (page / 'colours.ts').read_text(encoding='utf-8')
     words = lambda start, end: re.findall(r"'([a-z0-9]+)'", text.partition(start)[2].partition(end)[0])  # noqa: E731
-    assert words('HUES = [', ']') == [*COLORS, GREY], 'all of them, in the order in which they are given out'
+    assert words('HUES = [', ']') == [*HUES, GREY], 'all of them, in the order in which they are given out'
+    turns = re.findall(r"'(\w* ?)'", text.partition('const COLORS = [')[2].partition(']')[0])
+    assert tuple(f'{shade}{hue}' for shade in turns for hue in HUES) == COLORS, 'and their shades'
     assert words('SCALES = {', '\n}') == [*SCALES]
     drawn = re.findall(r'--(\w+): light-dark', (page / 'style.css').read_text(encoding='utf-8'))
-    assert {*COLORS, GREY} <= {*drawn}, 'each for a light and for a dark page'
+    assert {*HUES, GREY} <= {*drawn}, 'each for a light and for a dark page'
     told = (page.parents[1] / 'docs' / 'dashboards.md').read_text(encoding='utf-8')
-    assert not [name for name in (*COLORS, GREY, DISTINCT, *SCALES) if f'`{name}`' not in told], 'the docs have each'
+    assert not [name for name in (*HUES, GREY, DISTINCT, *SCALES) if f'`{name}`' not in told], 'the docs have each'
 
 
 def test_a_colour_is_a_commit_in_a_draft(home, tmp_path: Path):
