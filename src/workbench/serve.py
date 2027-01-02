@@ -399,6 +399,11 @@ def _drafts(app: FastAPI, project: Project, folder: Path, queue: Queue, agents: 
     apps = _mount(app, '/drafts/{name}', lambda name, _: find(name), serve, '<a href="../../">To the project</a>')
 
 
+def _colored(project: Project) -> dict[str, Any]:
+    """What ``colors.yaml`` has of each column that is in it."""
+    return {column: {'named': one.named, 'scale': one.scale} for column, one in project.colors.root.items()}
+
+
 def _project(app: FastAPI, name: str, root: Path, folder: Path, queue: Queue, draft: Draft | None = None) -> None:
     """The endpoints over a folder of the project *name*: its own, or that of *draft*, in which a save is a commit."""
     checks, drawings = Memory(10), Memory(200)
@@ -424,7 +429,7 @@ def _project(app: FastAPI, name: str, root: Path, folder: Path, queue: Queue, dr
             'views': list(found.views),
             'dashboards': {name: one.title for name, one in found.dashboards.items()},
             'reference': found.overview.reference,
-            'colored': list(found.colors.root),
+            'colored': _colored(found),
         }
 
     @app.get('/api/check')
@@ -443,11 +448,19 @@ def _project(app: FastAPI, name: str, root: Path, folder: Path, queue: Queue, dr
             saving.arguments(Project(root), edited)
             return saved('solve.yaml')
 
+    def recolored(edited: saving.Recolored | saving.Rescaled) -> dict[str, Any]:
+        """What the page draws the new colours by at once, before it reads its charts again."""
+        with saving.SAVING:
+            colors = saving.color(Project(root), folder, edited)
+            return saved('colors.yaml') | {'colors': colors, 'colored': _colored(Project(root))}
+
     @app.put('/api/colors')
     def save_color(edited: saving.Recolored) -> dict[str, Any]:
-        with saving.SAVING:
-            saving.color(Project(root), folder, edited)
-            return saved('colors.yaml')
+        return recolored(edited)
+
+    @app.put('/api/scales')
+    def save_scale(edited: saving.Rescaled) -> dict[str, Any]:
+        return recolored(edited)
 
     @app.get('/api/status')
     def status() -> list[dict[str, Any]]:

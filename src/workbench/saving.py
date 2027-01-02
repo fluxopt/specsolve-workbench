@@ -28,11 +28,13 @@ from ruamel.yaml.scalarstring import LiteralScalarString, SingleQuotedScalarStri
 from workbench import solving
 from workbench.palette import Palette
 from workbench.project import (
+    ELSE,
     Color,
     Colors,
     Label,
     Project,
     ProjectError,
+    Scale,
     Solving,
     Tile,
     as_printed,
@@ -91,6 +93,13 @@ class Recolored(BaseModel):
     color: Color | None
     chart: str
     shown: dict[str, str]
+
+
+class Rescaled(BaseModel):
+    """A column with another scale, or with an automatic one for ``None``."""
+
+    column: str
+    scale: Scale | None
 
 
 def digest(project: Project, name: str) -> str | None:
@@ -198,39 +207,79 @@ def arguments(project: Project, edited: Arguments) -> None:
     _put(file, _dumped(file, written, Solving))
 
 
-def color(project: Project, runs: Path, edited: Recolored) -> None:
-    """Write the colour of a label into ``colors.yaml`` as it is now, with its comments and the layout of what stays.
+def color(project: Project, runs: Path, edited: Recolored | Rescaled) -> dict[str, dict[str, str | None]]:
+    """Write the colour of a label, or the scale of a column, into ``colors.yaml`` as it is now.
 
-    A file that would say nothing is removed.
+    Every other entry stays as it is, and so does every comment beside one that
+    stays. A file that would say nothing is removed.
+
+    Returns:
+        The colours of each column that they change for, as :meth:`Palette.since` has them.
 
     Raises:
-        ProjectError: The label is gone, or what the file would say is no mapping of labels to colours.
+        ProjectError: The label is gone, or the file would not be read any more.
     """
-    file = project.root / 'colors.yaml'
-    written = _loaded(file)
-    now = Palette(project, runs).recolored(**edited.model_dump())
-    for column, colors in now.items():
-        there = {as_printed(key): key for key in written.get(column) or {}}
-        said = {there.get(label) or _name(label): one for label, one in colors.items()}
-        if not said:
-            written.pop(column, None)
-        elif there:
-            _merge(written[column], said)
-        else:
-            written[_name(column)] = _flow(said)
-    text = _dumped(file, written, Colors)
-    if text == '{}\n':
-        file.unlink(missing_ok=True)
-    else:
+    file, palette = project.root / 'colors.yaml', Palette(project, runs)
+    text = file.read_text(encoding='utf-8') if file.is_file() else ''
+    change = palette.recolored if isinstance(edited, Recolored) else palette.rescaled
+    for column, said in change(**edited.model_dump()).items():
+        text = _with_entry(text, column, said)
+    load(file.name, text, Colors)
+    if text.strip():
         _put(file, text)
+    else:
+        file.unlink(missing_ok=True)
+    return Palette(Project(project.root), runs).since(palette)
 
 
-def _name(label: str) -> str:
-    """*label* as a key that stays a text, in quotes where YAML would read a word for false, as ``NO`` is, a number or a date."""
+def _with_entry(text: str, column: str, said: str | dict[str, str]) -> str:
+    """The *text* of ``colors.yaml`` once it has *said* of *column*, or nothing of it.
+
+    The entry is changed on its own, because ruamel has the comment above the
+    next one in it, and would move or drop that too.
+    """
+    written = _yaml().load(text)
+    if written and written.fa.flow_style():
+        written.fa.set_block_style()
+        text = _as_text(written)
+        written = _yaml().load(text)
+    lines = text.splitlines() if written else [line for line in text.splitlines() if line.startswith('#')]
+    start = end = len(lines)
+    if written and column in written:
+        start = written.lc.key(column)[0]
+        end = min((line for line, _ in map(written.lc.key, written) if line > start), default=end)
+        while re.match(r'\s*(#|$)', lines[end - 1]):
+            end -= 1
+    entry = _yaml().load('\n'.join(lines[start:end])) or CommentedMap()
+    _say(entry, column, said)
+    now = _as_text(entry).splitlines() if entry else []
+    return ''.join(f'{line}\n' for line in [*lines[:start], *now, *lines[end:]]).lstrip('\n')
+
+
+def _say(entry: CommentedMap, column: str, said: str | dict[str, str]) -> None:
+    """Have *entry* say of *column* what is *said*, by the keys that it has for the labels already."""
+    before = entry.get(column)
+    there = {as_printed(key): key for key in before} if isinstance(before, CommentedMap) else {}
+    if isinstance(said, dict):
+        said = {there.get(label) or _name(label): one for label, one in said.items()}
+    if not said:
+        entry.pop(column, None)
+    elif there and isinstance(said, dict):
+        _merge(before, said)
+        if ELSE in before:
+            before.move_to_end(ELSE)
+    else:
+        name = _name(column)
+        entry[name if isinstance(name, str) else SingleQuotedScalarString(column)] = _flow(said)
+
+
+def _name(label: str) -> str | float:
+    """*label* as a key that reads as it again, in quotes where YAML would have a word for false, as ``NO`` is, a time or a date."""
     try:
-        return label if yaml.safe_load(label) == label else SingleQuotedScalarString(label)
+        one = yaml.safe_load(label)
     except (yaml.YAMLError, ValueError):
-        return SingleQuotedScalarString(label)
+        one = None
+    return one if as_printed(one) == label else SingleQuotedScalarString(label)
 
 
 def _merge(node: CommentedMap, now: dict[str, Any]) -> None:
@@ -245,9 +294,9 @@ def _merge(node: CommentedMap, now: dict[str, Any]) -> None:
 
 
 def files(project: Project) -> list[str]:
-    """The files that a person may type into, by their path in the project folder: the spec, the other arguments of its solve, and each table that is a text."""
+    """The files that a person may type into, by their path in the project folder: the spec, the other arguments of its solve, the colours, and each table that is a text."""
     tables = [file for folder in ('sources', 'data') for file in sorted((project.root / folder).glob('*.csv'))]
-    return ['spec.yaml', 'solve.yaml', *(f'{one.parent.name}/{one.name}' for one in tables)]
+    return ['spec.yaml', 'solve.yaml', 'colors.yaml', *(f'{one.parent.name}/{one.name}' for one in tables)]
 
 
 def text(project: Project, name: str) -> dict[str, str | None]:
@@ -277,7 +326,7 @@ def write(project: Project, name: str, typed: Text) -> None:
     elif file.suffix == '.csv':
         _table(name, text)
     else:
-        load(name, text, Solving)
+        load(name, text, Colors if name == 'colors.yaml' else Solving)
     _put(file, text)
 
 
@@ -324,12 +373,17 @@ def _loaded(file: Path) -> CommentedMap:
 
 def _dumped(file: Path, written: CommentedMap, kind: type[BaseModel]) -> str:
     """*written* as the text of *file*, once *kind* accepts what that says."""
-    text = io.StringIO()
-    _yaml().dump(written, text)
+    text = _as_text(written)
     try:
-        kind.model_validate(YAML(typ='safe').load(text.getvalue()) or {})
+        kind.model_validate(YAML(typ='safe').load(text) or {})
     except ValidationError as error:
         raise ProjectError(*(f'{file.name}: {problem}' for problem in problems_of(error))) from error
+    return text
+
+
+def _as_text(written: CommentedMap) -> str:
+    text = io.StringIO()
+    _yaml().dump(written, text)
     return text.getvalue()
 
 

@@ -1,9 +1,14 @@
 """What each label is drawn in. It is given out here, once for the whole project, so every page draws a label in the same.
 
-``colors.yaml`` names the colours of some labels. Any other label of a dimension
-has the colour of its place among all of them, and a case one that the file has
-no use for. What only a view has is looked up by its name, and then has one that
-is free. Once all are taken, a label is grey.
+``colors.yaml`` names the colours of some labels, and the scale that the others
+of a column are drawn in. Where it names no scale, labels with an order go from
+light to dark. Any other label of a dimension has the colour of its place among
+all of them, and a case one that the file has no use for. What only a view has is
+looked up by its name, and then has one that is free. Once all are taken, a
+label is grey.
+
+A colour is as :class:`workbench.project.Colored` has it, or a step of a scale
+by its place among all labels, such as ``blues 0/4`` for the first of four.
 """
 
 from __future__ import annotations
@@ -14,14 +19,15 @@ from pathlib import Path
 from typing import Any
 
 import polars as pl
+from mathspec.spec import DimensionSpec
 
 from workbench import runs, source, sql
 from workbench.model import Model
-from workbench.project import COLORS, Project, ProjectError, Tile, as_printed
+from workbench.project import COLORS, DISTINCT, ELSE, GREY, ORDERED, SETS, Project, ProjectError, Tile, as_printed
 from workbench.terms import TERM, Term
 
-#: What is given, as a load, which is grey beside what was decided.
-FIELD = 'field'
+#: How many labels of a dimension have a colour on every page. A scale of more has them in the charts alone.
+MANY = 1_000
 #: The colours in the order that cases take them, which starts where a dimension of a few labels does not get to.
 OF_CASES = (*COLORS[4:], *COLORS[:4])
 
@@ -30,57 +36,91 @@ class Palette:
     """The colours of *project* over its *folder* of runs.
 
     Attributes:
-        named: What ``colors.yaml`` says, by column and label.
-        given: The colours of every dimension and of the cases, by label, or ``None`` for grey. It has the first labels alone
-            of a dimension that has more than there are colours.
+        named: The colours that ``colors.yaml`` names, by column and label.
+        given: The colours of every dimension and of the cases, by label, or ``None`` for grey. Of a dimension that has more
+            labels than there are colours it has the first alone, and of one with a scale and more than ``MANY`` none.
     """
 
     def __init__(self, project: Project, folder: Path) -> None:
-        self.named = project.colors.root
+        said = project.colors.root
+        self.named = {column: one.named for column, one in said.items()}
+        self._scales = {column: one.scale for column, one in said.items() if one.scale}
         cases = runs.cases(project, folder)
         archives = [folder / run for run in dict.fromkeys(one.run.run for one in cases.values())]
         imported = [folder / one.run.run for one in cases.values() if one.run.is_imported]
-        self._aliases = _dimensions(project, archives)
+        dims = _dimensions(project, archives)
+        self._aliases = {name: one.alias for name, one in dims.items()}
+        self._ordered = {name for name, one in dims.items() if dims.get(one.alias or name, one).ordered}
         self._there = {
             dim: dict.fromkeys(runs.known_labels(project, dim, imported))
             for dim in self._aliases
             if dim != project.compared
         } | {project.compared: dict.fromkeys([*runs.own_cases(project), *cases])}
         self._views = [*project.views.values()]
-        self.given = {
-            dim: _filled(_labels(project, archives, dim), _known(self.named.get(dim, {}), [self.named.get(alias, {})]))
-            for dim, alias in self._aliases.items()
-        }
         self._compared = project.compared
         self._elsewhere = {
             color for column, some in self.named.items() if column != project.compared for color in some.values()
         }
-        own = self.named.get(project.compared, {})
-        self.given[project.compared] = self._fill(project.compared, runs.ordered(project, cases), own)
+        labels = {dim: self._labels(project, archives, dim) for dim in dims}
+        labels[project.compared] = runs.ordered(project, cases)
+        self.given = {
+            dim: self._fill(dim, some, self._own(dim)) if len(some) <= MANY else {} for dim, some in labels.items()
+        }
+
+    def _labels(self, project: Project, archives: Iterable[Path], dim: str) -> list[str]:
+        """The labels of *dim* that the data has now, and those of older runs: after them, or in between for a scale.
+
+        Of a dimension that has too many, one more than get a colour is enough.
+        """
+        has_scale = self.scale_of(dim) != DISTINCT
+        most, found = MANY if has_scale else len(COLORS), list(dict.fromkeys(runs.labels_of(project, dim) or []))
+        for archive in archives:
+            if len(found) > most:
+                break
+            older = runs.solved_labels(archive, dim) or []
+            found = _woven(found, older) if has_scale else list(dict.fromkeys([*found, *older]))
+        return found[: most + 1]
+
+    def _own(self, column: str) -> dict[str, str | None]:
+        """The colours that the file names for *column*, or for the dimension that it is an alias of."""
+        return _known(self.named.get(column, {}), [self.named.get(self._aliases.get(column), {})])
+
+    def scale_of(self, column: str) -> str:
+        """The scale of those labels of *column* that have no colour by their name."""
+        is_ordered = column in self._ordered or column.rpartition('.')[0] in self._aliases
+        return self._said(column) or (ORDERED if is_ordered and column != self._compared else DISTINCT)
+
+    def _said(self, column: str) -> str | None:
+        """The scale that the file names for *column*, or for the dimension that it is an alias of."""
+        return self._scales.get(column) or self._scales.get(self._aliases.get(column))
 
     def of(self, column: str, labels: Sequence[str]) -> dict[str, str | None]:
         """The colour of each of *labels* of *column*, or ``None`` for grey.
 
-        It is its own, or what the same label has in another column, or one that is free.
+        It is its own, or what the same label has in another column, or one that is free. In a column with a scale, it is a
+        step of that, and what a view adds to such a dimension is grey.
         """
+        if self.scale_of(column) != DISTINCT:
+            own = self.given.get(column) or self._fill(column, labels, self._own(column))
+            return {label: own.get(label) for label in labels}
         own = self.given.get(column) or self.named.get(column, {})
-        return self._fill(column, labels, _known(own, [*self.named.values(), *self.given.values()], labels))
+        return self._fill(column, labels, _known(own, [*self.named.values(), *self.given.values()], {*labels}))
 
     def of_terms(self, terms: Sequence[Term]) -> dict[str, str | None]:
         """The colour of each of the *terms* of a balance, in order, or ``None`` for grey.
 
         One that is a label of a sum has the colour of that label, and the
-        first that the data decide, such as a load, is a field.
+        first that the data decide, such as a load, is grey by that name.
         """
         names = [one.name for one in terms]
         summed = [self.given.get(one.dim, {}) for one in terms if one.label is not None]
-        found = self._fill(TERM, names, _known({}, summed, names)) | {_field(terms): FIELD}
+        found = self._fill(TERM, names, _known({}, summed, names)) | {_field(terms): GREY}
         return {one.name: found[one.name] for one in terms}
 
     def of_tile(self, tile: Tile, labels: Mapping[str, Sequence[Any]], rows: pl.DataFrame) -> list[tuple[Any, str]]:
         """Each label with a colour in the chart that *tile* is of *rows*, and that colour. Any other is grey.
 
-        Steps of a time or of a number have the colours in their own order.
+        Steps of a time or of a number go from light to dark, unless the file says so of another scale.
 
         Args:
             tile: What is drawn.
@@ -93,8 +133,8 @@ class Palette:
         steps = [] if column in labels else rows[column].drop_nulls().unique().sort().to_list()
         by_text = {_text(label): label for label in steps or labels.get(column, [])}
         if steps:
-            found = _filled([*by_text], self.named.get(column, {}))
-        elif tile.mark == 'sankey' and len(by_text) > len(COLORS):
+            found = self._fill(column, [*by_text], self._own(column), self._said(column) or ORDERED)
+        elif tile.mark == 'sankey' and len(by_text) > len(COLORS) and self.scale_of(column) == DISTINCT:
             found = self._of_chain(column, by_text)
         else:
             found = self.of(column, [*by_text])
@@ -114,7 +154,14 @@ class Palette:
                 found |= some
         return found or dict.fromkeys(names, COLORS[0])
 
-    def _fill(self, column: str, labels: Sequence[str], known: Mapping[str, str | None]) -> dict[str, str | None]:
+    def _fill(
+        self, column: str, labels: Sequence[str], known: Mapping[str, str | None], scale: str | None = None
+    ) -> dict[str, str | None]:
+        """What is *known* of *column*, and for each other label the step at its place in the *scale*, or a colour that is free."""
+        if (scale := scale or self.scale_of(column)) != DISTINCT:
+            most = SETS.get(scale, len(labels))
+            steps = {label: f'{scale} {at}/{len(labels)}' if at < most else None for at, label in enumerate(labels)}
+            return steps | dict(known)
         if column == self._compared:
             return _filled(labels, known, OF_CASES, self._elsewhere)
         return _filled(labels, known)
@@ -123,19 +170,21 @@ class Palette:
         """The column of ``colors.yaml`` in which *label* of *column* is given another colour: that which it has its own from.
 
         So ``wind`` under ``source`` is ``wind`` under ``generator``, and has
-        its new colour there too. An alias has those of its dimension. A label
-        that only an older run has is none that the file can name.
+        its new colour there too. An alias has those of its dimension, and a
+        column with a scale its own. A label that only an older run has is none
+        that the file can name.
         """
         own = self.given.get(column) or self.named.get(column, {})
         tables = [(column, own), *self.named.items(), *self.given.items()]
-        found = next((name for name, some in tables if label in some), column)
+        has_scale = self.scale_of(column) != DISTINCT
+        found = column if has_scale else next((name for name, some in tables if label in some), column)
         kept = found if found in self.named else self._aliases.get(found) or found
         return kept if self._can_name(kept, label) else None
 
     def _can_name(self, column: str, label: str) -> bool:
-        """Whether ``check`` has nothing against *label* under *column*."""
+        """Whether ``check`` has nothing against *label* under *column*, and it is not the word for all the others."""
         there = self._there.get(column)
-        return (
+        return label != ELSE and (
             not there
             or label in there
             or label in self.named.get(column, {})
@@ -157,16 +206,17 @@ class Palette:
 
     def recolored(
         self, column: str, label: str, color: str | None, *, chart: str, shown: Mapping[str, str]
-    ) -> dict[str, dict[str, str]]:
+    ) -> dict[str, str | dict[str, str]]:
         """What ``colors.yaml`` is to say of each column that changes once *label* has *color*.
 
-        Another label that has it takes the one that *label* had. Every other
-        keeps what it has, by name from then on.
+        Another label that has it takes the one that *label* had, if that has a
+        name. Every other keeps what it has, by name from then on where it has
+        no step of a scale.
 
         Args:
             column: Where the colour is kept, as :meth:`column_of` has it.
             label: The label.
-            color: Its new colour, or ``None`` to have those of all of *column* automatic again, and so none in the file.
+            color: Its new colour, or ``None`` for an automatic one.
             chart: The column of the chart that it was chosen in.
             shown: The colour of each label there.
 
@@ -174,23 +224,55 @@ class Palette:
             ProjectError: The data has no such label any more.
         """
         if color is None:
-            return {column: {}}
+            named = self.named.get(column, {})
+            return {column: self._written(column, {one: had for one, had in named.items() if one != label})}
         if not self._can_name(column, label):
             raise ProjectError(f"{column}: there is no '{label}'. There are: {source.listed([*self._there[column]])}")
-        seen = {one: had for one, had in shown.items() if had == color or self.column_of(chart, one) == column}
-        given = _known(self.named.get(column, {}), [seen if chart == column else {}, self.given.get(column, {})])
-        before = {one: had for one, had in given.items() if self._can_name(column, one)}
+        now = self._recolored(column, label, color, chart, shown)
+        return {column: self._written(column, named) for column, named in now.items()}
+
+    def _recolored(
+        self, column: str, label: str, color: str, chart: str, shown: Mapping[str, str]
+    ) -> dict[str, dict[str, str]]:
+        before = self.named.get(column, {})
+        if self.scale_of(column) == DISTINCT:
+            seen = {one: had for one, had in shown.items() if had == color or self.column_of(chart, one) == column}
+            before = _known(before, [seen if chart == column else {}, self.given.get(column, {})])
+            before = {one: had for one, had in before.items() if self._can_name(column, one)}
         found = {column: _swapped(before, color, before.get(label)) | {label: color}}
         if chart == column:
             return found
-        old, own = shown.get(label), self.named.get(chart, {})
+        own, old = self.named.get(chart, {}), _by_name(shown.get(label))
         if own:
             found[chart] = _swapped(own, color, None if old in own.values() else old)
-        for other in (one for one, had in shown.items() if had == color and one != label):
+        for other in (one for one, had in shown.items() if had == color != GREY and one != label):
             place = self.column_of(chart, other)
-            if old and place in self.given and place not in found:
-                found |= self.recolored(place, other, old, chart=place, shown=self.given[place])
+            if place in self.given and place not in found:
+                taken = {*shown.values(), *self.given[place].values()}
+                free = old or next((one for one in COLORS if one not in taken), GREY)
+                found |= self._recolored(place, other, free, place, self.given[place])
         return found
+
+    def since(self, before: Palette) -> dict[str, dict[str, str | None]]:
+        """The colours of each column that is not as *before*, by label, or ``None`` for grey. A view's own has those of its names alone."""
+        now, old = ({**one.named, **{dim: some for dim, some in one.given.items() if some}} for one in (self, before))
+        return {column: some for column, some in now.items() if some != old.get(column)}
+
+    def rescaled(self, column: str, scale: str | None) -> dict[str, str | dict[str, str]]:
+        """What ``colors.yaml`` is to say of *column* once its labels are drawn in *scale*, or in an automatic one for ``None``.
+
+        A label that stands apart from a scale by its name does so from the next
+        one too. One that has its name beside all the others has it no more.
+        """
+        if scale is None:
+            return {column: {}}
+        stays = self.named.get(column, {}) if self.scale_of(column) != DISTINCT else {}
+        return {column: self._written(column, stays, scale)}
+
+    def _written(self, column: str, named: Mapping[str, str], scale: str | None = None) -> str | dict[str, str]:
+        """What the file has of a *column* with these colours: those, the *scale* of the others, or nothing."""
+        scale = scale or self._scales.get(column)
+        return scale or {} if not named else {**named, ELSE: scale} if scale else dict(named)
 
 
 def _field(terms: Sequence[Term]) -> str | None:
@@ -198,8 +280,15 @@ def _field(terms: Sequence[Term]) -> str | None:
     return next((one.name for one in terms if one.is_data), None)
 
 
+def _by_name(color: str | None) -> str | None:
+    """*color*, unless it is a step of a scale, which the file has no name for."""
+    return None if color is None or '/' in color else color
+
+
 def _swapped(some: Mapping[str, str], color: str, other: str | None) -> dict[str, str]:
-    """*some* with *other* in place of *color*, or without the label that had it."""
+    """*some* with *other* in place of *color*, or without the label that had it. Any number of labels can be grey."""
+    if color == GREY:
+        return dict(some)
     found = {label: other if had == color else had for label, had in some.items()}
     return {label: had for label, had in found.items() if had}
 
@@ -228,28 +317,35 @@ def _known(
     found = dict(own)
     for table in tables:
         for label, color in table.items():
-            if color and (among is None or label in among) and label not in found and color not in found.values():
+            if not color or label in found or (among is not None and label not in among):
+                continue
+            if color == GREY or color not in found.values():
                 found[label] = color
     return found
 
 
-def _dimensions(project: Project, archives: Iterable[Path]) -> dict[str, str | None]:
-    """Every dimension of the project and of its runs, with the one that it is an alias of."""
+def _dimensions(project: Project, archives: Iterable[Path]) -> dict[str, DimensionSpec]:
+    """Every dimension of the project and of its runs, as the first of them that has it declares it."""
     specs = [Model.of_archive(archive).spec for archive in archives]
     if project.solves:
         with suppress(ProjectError):
             specs.insert(0, project.spec)
-    return {name: one.alias for spec in reversed(specs) for name, one in spec.dimensions.items()}
+    return {name: one for spec in reversed(specs) for name, one in spec.dimensions.items()}
 
 
-def _labels(project: Project, archives: Iterable[Path], dim: str) -> list[str]:
-    """The first labels of *dim*: those that the data has now, and then those of older runs. One more than there are colours is enough."""
-    found = dict.fromkeys(runs.labels_of(project, dim) or [])
-    for archive in archives:
-        if len(found) > len(COLORS):
-            break
-        found |= dict.fromkeys(runs.solved_labels(archive, dim) or [])
-    return [*found][: len(COLORS) + 1]
+def _woven(labels: Sequence[str], others: Sequence[str]) -> list[str]:
+    """*labels*, and each of *others* that is none of them at its place: as numbers or dates go up, or else after the one that it follows."""
+    for key in (float, str):
+        with suppress(ValueError):
+            if all([*some] == sorted(some, key=key) for some in (labels, others)):
+                return sorted(dict.fromkeys([*labels, *others]), key=key)
+    last, after = '', {label: [label] for label in ('', *labels)}
+    for label in dict.fromkeys(others):
+        if label in after:
+            last = label
+        else:
+            after[last].append(label)
+    return [label for some in after.values() for label in some][1:]
 
 
 def _text(label: Any) -> str:

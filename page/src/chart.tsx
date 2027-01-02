@@ -29,6 +29,7 @@ import { tooltip } from '@tanstack/charts/tooltip'
 import { createContext, lazy, Suspense, use, useMemo, useRef, useState, type PointerEvent } from 'react'
 
 import type { Cell, DrawnRows, Labels, Project, Row, Table, Tile } from './api'
+import { paint } from './colours'
 import { flowing, thick, type Flow } from './flows'
 import { label, plural, quantity, tick } from './format'
 import { isIn, linesOver, withSteps, type Line } from './lines'
@@ -40,11 +41,8 @@ import { nameOf } from './view'
 const Places = lazy(() => import('./map'))
 const Sankey = lazy(() => import('./sankey'))
 
-/** A colour by its name, which the stylesheet has for light and for dark. A label without one is grey. */
-export const paint = (hue: string | null | undefined) => (hue ? `var(--${hue})` : 'var(--dim)')
-
-/** The compared dimension of the project and the columns that `colors.yaml` has, for every chart. */
-export const ProjectContext = createContext<Pick<Project, 'compared' | 'colored'>>({ compared: 'run', colored: [] })
+/** The compared dimension of the project and what `colors.yaml` has, for every chart. */
+export const ProjectContext = createContext<Pick<Project, 'compared' | 'colored'>>({ compared: 'run', colored: {} })
 
 /** A colour between three, *t* from 0 to 1. The stylesheet picks them for light and dark. */
 const between = (t: number, low: string, high: string, top: string) =>
@@ -196,7 +194,7 @@ function framed(tile: Tile, { columns, duration_unit, is_rate: isRate = false, d
   const noise = Math.max(most, -least) * NOISE
   const [low, high] = axis(tile, Math.abs(least) < noise ? 0 : least, Math.abs(most) < noise ? 0 : most)
   const coloured = tile.color !== null && tile.mark !== 'cells'
-  const colours = new Map(colors.map(([one, hue]) => [String(one), hue]))
+  const colours = new Map(colors.map(([one, hue]) => [String(one), paint(hue)]))
   const frame = {
     tile,
     columns,
@@ -212,7 +210,7 @@ function framed(tile: Tile, { columns, duration_unit, is_rate: isRate = false, d
     beyond: amounts.filter((amount) => amount < low - noise || amount > high + noise).length,
     lines,
     kinds: coloured ? ordered(rows, tile.color!, labels) : [],
-    colour: (kind: string) => paint(coloured ? colours.get(kind) : 'blue'),
+    colour: (kind: string) => (coloured ? colours.get(kind) ?? paint(null) : paint('blue')),
     durationUnit: duration_unit || (tile.duration ?? []).join(' × '),
     isRate,
     widest: Math.min(26, Math.max(8, 78 / Math.sqrt((labels[along] ?? distinct(rows, along)).length))),
@@ -539,11 +537,11 @@ function placed({ tile, value }: Frame, rows: Row[], places: NonNullable<DrawnRo
 function ribboned(frame: Frame, rows: Row[], panels: Cell[], labels: Labels, colors: DrawnRows['colors']) {
   const { tile } = frame
   const found = panels.map((panel) => flowing(frame, tile.facet === null ? rows : rows.filter((row) => row[tile.facet!] === panel), labels))
-  const colours = new Map(colors.map(([one, hue]) => [label(one, stepOf(tile, tile.x!)), hue]))
+  const colours = new Map(colors.map(([one, hue]) => [label(one, stepOf(tile, tile.x!)), paint(hue)]))
   return {
     panels: found.map(({ flows }): Flow[] => flows),
     below: found.reduce((sum, one) => sum + one.below, 0),
-    colour: (name: string) => paint(colours.get(name)),
+    colour: (name: string) => colours.get(name) ?? paint(null),
   }
 }
 
@@ -635,7 +633,7 @@ function leastOf({ tile, sideways, steps, down, kinds }: Frame): number {
 function Legend({ frame: { tile, value, kinds: colours, colour, lines }, table: { colors, colored_by: columns = {} }, pick }: { frame: Frame } & Pick<Charted, 'table' | 'pick'>) {
   const kinds = tile.color === null ? [tile.show === null ? value : nameOf(tile.show)] : colours
   const words = (kind: Cell) => label(kind, tile.color === null ? undefined : stepOf(tile, tile.color))
-  const isGrey = (kind: Cell) => colour(String(kind)) === paint(undefined)
+  const isGrey = (kind: Cell) => colour(String(kind)) === paint(null)
   const greys = kinds.filter(isGrey)
   return (
     <ul className="legend" aria-label={tile.color ?? 'What is drawn'}>
@@ -647,7 +645,7 @@ function Legend({ frame: { tile, value, kinds: colours, colour, lines }, table: 
         return (
           <li key={String(kind)}>
             {column && (
-              <Recolor label={String(kind)} words={words(kind)} column={column} chart={tile.color!} colors={colors}>
+              <Recolor label={String(kind)} words={words(kind)} column={column} chart={tile.color!} colors={colors} size={Object.values(columns).filter((one) => one === column).length}>
                 {mark}
               </Recolor>
             )}

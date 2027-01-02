@@ -42,7 +42,7 @@ of are on the left. Tick two cases, and every chart compares them.
   view has, before and now. Two cases compare the same way.
 - **More** has the *Model*, which is the spec as math and as YAML, and *SQL*, a query over
   every run for what one entry cannot say. *Files* on the Model page changes `spec.yaml`,
-  `solve.yaml` and the CSV files under `sources/` and `data/`.
+  `solve.yaml`, `colors.yaml` and the CSV files under `sources/` and `data/`.
 
 ## Change a dashboard
 
