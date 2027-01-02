@@ -28,22 +28,21 @@ import { scaleUtc } from '@tanstack/charts/scales/time'
 import { tooltip } from '@tanstack/charts/tooltip'
 import { createContext, lazy, Suspense, use, useMemo, useRef, useState, type PointerEvent } from 'react'
 
-import type { Cell, DrawnRows, Labels, Row, Table, Tile } from './api'
+import type { Cell, DrawnRows, Labels, Project, Row, Table, Tile } from './api'
+import { paint } from './colours'
 import { flowing, thick, type Flow } from './flows'
 import { label, plural, quantity, tick } from './format'
 import { isIn, linesOver, withSteps, type Line } from './lines'
 import { useSize } from './parts'
+import { Recolor } from './Recolor'
 import { moment, stepOf } from './steps'
 import { nameOf } from './view'
 
 const Places = lazy(() => import('./map'))
 const Sankey = lazy(() => import('./sankey'))
 
-/** A colour by its name, which the stylesheet has for light and for dark. A label without one is grey. */
-export const paint = (hue: string | null | undefined) => (hue ? `var(--${hue})` : 'var(--dim)')
-
-/** The compared dimension of the project, for every chart. */
-export const ProjectContext = createContext<{ compared: string }>({ compared: 'run' })
+/** The compared dimension of the project and what `colors.yaml` has, for every chart. */
+export const ProjectContext = createContext<Pick<Project, 'compared' | 'colored'>>({ compared: 'run', colored: {} })
 
 /** A colour between three, *t* from 0 to 1. The stylesheet picks them for light and dark. */
 const between = (t: number, low: string, high: string, top: string) =>
@@ -205,7 +204,7 @@ function framed(tile: Tile, { columns, duration_unit, is_rate: isRate = false, d
   const noise = Math.max(most, -least) * NOISE
   const [low, high] = axis(tile, Math.abs(least) < noise ? 0 : least, Math.abs(most) < noise ? 0 : most)
   const coloured = tile.color !== null && tile.mark !== 'cells'
-  const colours = new Map(colors.map(([one, hue]) => [String(one), hue]))
+  const colours = new Map(colors.map(([one, hue]) => [String(one), paint(hue)]))
   const frame = {
     tile,
     columns,
@@ -221,7 +220,7 @@ function framed(tile: Tile, { columns, duration_unit, is_rate: isRate = false, d
     beyond: amounts.filter((amount) => amount < low - noise || amount > high + noise).length,
     lines,
     kinds: coloured ? ordered(rows, tile.color!, labels) : [],
-    colour: (kind: string) => paint(coloured ? colours.get(kind) : 'blue'),
+    colour: (kind: string) => (coloured ? colours.get(kind) ?? paint(null) : paint('blue')),
     durationUnit: duration_unit || (tile.duration ?? []).join(' × '),
     isRate,
     widest: Math.min(26, Math.max(8, 78 / Math.sqrt((labels[along] ?? distinct(rows, along)).length))),
@@ -436,7 +435,7 @@ interface Plot {
   width: number
 }
 
-export type Drawable = Table & Pick<DrawnRows, 'duration_unit' | 'is_rate' | 'places' | 'colors' | 'drawn_lines'>
+export type Drawable = Table & Pick<DrawnRows, 'duration_unit' | 'is_rate' | 'places' | 'colors' | 'colored_by' | 'drawn_lines'>
 
 /** What is drawn of a tile: its rows that have a finite number, as they came and *sorted* as they are drawn, and how many have none, which are *left* out. */
 export function laidOut(asked: Tile, table: Drawable, labels: Labels, compared: string) {
@@ -488,7 +487,7 @@ export function TileChart({ tile: asked, table, labels, height: tall, fills, pic
   const titled = (panel: Cell) => (panel === null ? tile.title : `${tile.title}, ${label(panel, stepOf(tile, tile.facet!))}`)
   return (
     <>
-      {tile.mark === 'cells' || frame.isRate ? <Ramp frame={frame} /> : tile.color !== null || frame.lines.length > 0 ? <Legend frame={frame} pick={pick} /> : null}
+      {tile.mark === 'cells' || frame.isRate ? <Ramp frame={frame} /> : tile.color !== null || frame.lines.length > 0 ? <Legend frame={frame} table={table} pick={pick} /> : null}
       {map && !frame.isRate && <Sizes frame={frame} />}
       {sankey && tile.unit && <p className="scale">in {tile.unit}</p>}
       <Panels frame={frame} count={panels.length} tall={tall} fills={fills}>
@@ -559,11 +558,11 @@ function placed({ tile, value }: Frame, rows: Row[], places: NonNullable<DrawnRo
 function ribboned(frame: Frame, rows: Row[], panels: Cell[], labels: Labels, colors: DrawnRows['colors']) {
   const { tile } = frame
   const found = panels.map((panel) => flowing(frame, tile.facet === null ? rows : rows.filter((row) => row[tile.facet!] === panel), labels))
-  const colours = new Map(colors.map(([one, hue]) => [label(one, stepOf(tile, tile.x!)), hue]))
+  const colours = new Map(colors.map(([one, hue]) => [label(one, stepOf(tile, tile.x!)), paint(hue)]))
   return {
     panels: found.map(({ flows }): Flow[] => flows),
     below: found.reduce((sum, one) => sum + one.below, 0),
-    colour: (name: string) => paint(colours.get(name)),
+    colour: (name: string) => colours.get(name) ?? paint(null),
   }
 }
 
@@ -651,41 +650,53 @@ function leastOf({ tile, sideways, steps, down, kinds }: Frame): number {
   return tile.mark === 'cells' ? 48 + down.length * rowOf(tile)[1] : tile.mark === 'map' ? 180 : tile.mark === 'sankey' ? 40 + steps.length * 18 : 110
 }
 
-/** The labels of a legend with the name of each. Those that no colour is left for come last, after one grey mark for them all. */
-export function legendOf({ tile, value, kinds: colours, colour }: Frame): { kind: string; name: string; isMarked: boolean }[] {
+/** The labels of a legend with the name of each. Those that no colour is left for come last. */
+export function legendOf({ tile, value, kinds: colours, colour }: Frame): { kind: string; name: string; isGrey: boolean }[] {
   const kinds = tile.color === null ? [tile.show === null ? value : nameOf(tile.show)] : colours
-  const isGrey = (kind: Cell) => colour(String(kind)) === paint(undefined)
-  const greys = kinds.filter(isGrey)
-  return [...kinds.filter((kind) => !isGrey(kind)), ...greys].map((kind) => ({
+  const all = kinds.map((kind) => ({
     kind: String(kind),
     name: label(kind, tile.color === null ? undefined : stepOf(tile, tile.color)),
-    isMarked: !isGrey(kind) || kind === greys[0],
+    isGrey: colour(String(kind)) === paint(null),
   }))
+  return [...all.filter(({ isGrey }) => !isGrey), ...all.filter(({ isGrey }) => isGrey)]
 }
 
-/** Which colour is which. */
-function Legend({ frame, pick }: { frame: Frame; pick?: (label: string) => void }) {
+/** Which colour is which. The labels that no colour is left for have one grey mark for them all, or one each where a click on it gives them another. */
+function Legend({ frame, table: { colors, colored_by: columns = {} }, pick }: { frame: Frame } & Pick<Charted, 'table' | 'pick'>) {
   const { tile, colour, lines } = frame
+  const kinds = legendOf(frame)
+  const greys = kinds.filter(({ isGrey }) => isGrey)
   return (
     <ul className="legend" aria-label={tile.color ?? 'What is drawn'}>
-      {legendOf(frame).map(({ kind, name, isMarked }) => {
-        const swatch = isMarked && <span className={tile.mark === 'line' ? 'dot line' : 'dot'} style={{ background: colour(kind) }} />
+      {kinds.map(({ kind, name, isGrey }) => {
+        const column = tile.color !== null && Object.hasOwn(columns, kind) ? columns[kind] : undefined
+        const mark = (column || !isGrey || kind === greys[0]!.kind) && <span className={tile.mark === 'line' ? 'dot line' : 'dot'} style={{ background: colour(kind) }} />
         return (
           <li key={kind}>
+            {column && (
+              <Recolor label={kind} words={name} column={column} chart={tile.color!} colors={colors} size={Object.values(columns).filter((one) => one === column).length}>
+                {mark}
+              </Recolor>
+            )}
             {pick && tile.color !== null ? (
               <button title={`Show ${name} alone, or all again`} onClick={() => pick(kind)}>
-                {swatch}
+                {!column && mark}
                 {name}
               </button>
             ) : (
               <span>
-                {swatch}
+                {!column && mark}
                 {name}
               </span>
             )}
           </li>
         )
       })}
+      {greys.length > 1 && (
+        <li key="greys" className="note">
+          {greys.length} are grey and look alike.{Object.hasOwn(columns, greys[0]!.kind) && ' Click the grey to choose a colour or a scale.'}
+        </li>
+      )}
       {lines.map(({ name, dash }) => (
         <li key={`line ${name}`}>
           <span>

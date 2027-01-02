@@ -25,7 +25,11 @@ export interface Project {
   dashboards: Record<string, string>
   /** The case that the others are compared with, if the project names one. */
   reference: string | null
+  /** What `colors.yaml` has of each column that is in it: the colour of labels by their name, and the scale of the others. */
+  colored: Record<string, { named: Record<string, string>; scale: string | null }>
 }
+/** What the server answers once `colors.yaml` says something else: that, and the colours of each column that has other ones now. */
+type Recolored = Pick<Project, 'colored'> & { colors: Record<string, Colours> }
 
 /** The labels to solve of each dimension that is not solved whole. */
 export type Select = Record<string, string[]>
@@ -120,7 +124,7 @@ export interface Entry {
   /** What a balance adds up, in order, once it is solved, each with its colour. */
   terms: Colours | null
 }
-/** The colour of each label. One that is `null` or not in it is grey. */
+/** The colour of each label, as `paint` takes it. One that is `null` or not in it is grey. */
 export type Colours = Record<string, string | null>
 export interface Dimension {
   name: string
@@ -198,6 +202,8 @@ export interface DrawnRows {
   places?: Record<string, { file: string; at: Record<string, [number, number]> }>
   /** The colour of each label that tells its parts apart, and of each name that a Sankey starts from. One that is not in it is grey. */
   colors: [Cell, string][]
+  /** The column of `colors.yaml` in which a label gets another colour, for each that can have one. */
+  colored_by?: Record<string, string>
   drawn_lines?: DrawnLine[]
 }
 export type DrawnTile = Tile & ({ problem: string } | (Table & DrawnRows))
@@ -423,9 +429,9 @@ const useGet = <T>(key: QueryKey, path = key[0] as string, options: Partial<UseQ
 export const refresh = () => client.invalidateQueries({ predicate: ({ queryKey }) => queryKey[0] !== 'jobs' })
 const reread = (...names: string[]) => Promise.all(names.map((name) => client.invalidateQueries({ queryKey: [name] })))
 /** The same as `refresh`, done once what is *first* on screen is there. The rest asks every case again, which takes longer. */
-const refreshAfter = (first: string) => {
-  void client.invalidateQueries({ predicate: ({ queryKey }) => queryKey[0] !== 'jobs' && queryKey[0] !== first })
-  return reread(first)
+const refreshAfter = (...first: string[]) => {
+  void client.invalidateQueries({ predicate: ({ queryKey }) => !['jobs', ...first].includes(queryKey[0] as string) })
+  return reread(...first)
 }
 /** A change, and what is read *then*, unless nothing came back: everything is read again once the server answers. */
 const useSend = <T, R>(send: (what: T) => Promise<R>, then: () => Promise<unknown>) =>
@@ -608,6 +614,38 @@ export const useSql = () => useMutation({ mutationFn: (query: { sql: string; til
 
 export const useSaveSolving = () =>
   useSend((solving: Pick<Solving, 'digest' | 'arguments'>) => call<{ digest: string }>('solving', post(solving, 'PUT')), () => refreshAfter('solving'))
+
+/** *drawn* in the colours that its labels have *now*, by column. */
+function inColours<T extends DrawnTile>(drawn: T, now: Recolored['colors']): T {
+  if (!('colors' in drawn) || !drawn.colored_by) return drawn
+  const found = new Map(drawn.colors.map((one) => [String(one[0]), one]))
+  for (const [label, column] of Object.entries(drawn.colored_by)) {
+    if (!Object.hasOwn(now, column) || !Object.hasOwn(now[column]!, label)) continue
+    const color = now[column]![label]!
+    if (color === null) found.delete(label)
+    else found.set(label, [found.get(label)?.[0] ?? label, color])
+  }
+  return { ...drawn, colors: [...found.values()] }
+}
+/** A change of `colors.yaml`, each saved after the one before. The charts have its colours once it is saved, and are read again after the last, which takes longer. */
+const useColour = <T>(path: string) =>
+  useMutation({
+    mutationKey: ['colours'],
+    scope: { id: 'colours' },
+    mutationFn: (edited: T) => call<Recolored>(path, post(edited, 'PUT')),
+    onSuccess: ({ colored, colors }) => {
+      client.setQueryData<Project>(['project'], (project) => project && { ...project, colored })
+      client.setQueriesData<DrawnTile>({ queryKey: ['tile'] }, (tile) => tile && inColours(tile, colors))
+      client.setQueriesData<Dashboard>({ queryKey: ['dashboard'] }, (all) => all && { ...all, tiles: all.tiles.map((tile) => inColours(tile, colors)) })
+    },
+    onSettled: (_, error) => {
+      if (!(error instanceof Silent) && client.isMutating({ mutationKey: ['colours'] }) === 1) void refreshAfter('project', 'dashboard', 'tile')
+    },
+  })
+/** Give a label another colour, or `null` for an automatic one, in the file as it is now. */
+export const useRecolor = () => useColour<{ column: string; label: string; color: string | null; chart: string; shown: Record<string, string> }>('colors')
+/** Draw all labels of a column in another scale, or for `null` in an automatic one. */
+export const useRescale = () => useColour<{ column: string; scale: string | null }>('scales')
 /** Solve each of *selects* on its own, one after another. */
 export const useSolve = () => useSend((selects: Select[]) => Promise.all(selects.map((select) => call<Job>('jobs', post({ select })))), () => reread('jobs'))
 export const useCancel = () => useSend((job: number) => call<void>(`jobs/${job}`, { method: 'DELETE' }), () => reread('jobs'))
